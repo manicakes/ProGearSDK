@@ -174,6 +174,8 @@ static void init_bank1_palettes(void) {
     copy_pal_to_bank1(NGVisualAsset_copper_road.palette);
     copy_pal_to_bank1(NGVisualAsset_copper_car.palette);
     copy_pal_to_bank1(NGVisualAsset_copper_water.palette);
+    copy_pal_to_bank1(NGVisualAsset_copper_sun.palette);
+    copy_pal_to_bank1(NGVisualAsset_cloud_mid.palette);
 
     NGPalSetBank(1);
     NGPalRestore(NGVisualAsset_copper_tunnel.palette, tun_warm);
@@ -188,7 +190,7 @@ static void apply_mode_visuals(void) {
         NGParallaxSetVisible(state->clouds_far, 1);
         NGParallaxSetVisible(state->clouds_mid, 1);
         NGActorSetVisible(state->sun_actor, 1);
-        NGActorSetPos(state->sun_actor, FIX(160), FIX(88));
+        NGActorSetPos(state->sun_actor, FIX(160), FIX(80));
         NGActorSetVisible(state->car_actor, 1);
     } else if (state->mode == COPPER_MODE_WATER) {
         NGGraphicSetSource(state->floor_strip, &NGVisualAsset_copper_water,
@@ -197,7 +199,7 @@ static void apply_mode_visuals(void) {
         NGParallaxSetVisible(state->clouds_far, 1);
         NGParallaxSetVisible(state->clouds_mid, 1);
         NGActorSetVisible(state->sun_actor, 1);
-        NGActorSetPos(state->sun_actor, FIX(160), FIX(90));
+        NGActorSetPos(state->sun_actor, FIX(160), FIX(82));
         NGActorSetVisible(state->car_actor, 0);
     } else {
         NGGraphicSetSource(state->floor_strip, &NGVisualAsset_copper_tunnel,
@@ -369,13 +371,13 @@ void CopperDemoInit(void) {
     /* Slatted retro setting sun hovering right above the horizon */
     state->sun_actor = NGActorCreate(&NGVisualAsset_copper_sun);
     NGActorSetAnchor(state->sun_actor, NG_ANCHOR_CENTER);
-    NGActorAddToScene(state->sun_actor, FIX(160), FIX(88), 2);
+    NGActorAddToScene(state->sun_actor, FIX(160), FIX(80), 2);
     NGActorSetScreenSpace(state->sun_actor, 1);
 
     /* Red arcade OutRun sports coupe cruising down the 3D highway */
     state->car_actor = NGActorCreate(&NGVisualAsset_copper_car);
     NGActorSetAnchor(state->car_actor, NG_ANCHOR_CENTER);
-    NGActorAddToScene(state->car_actor, FIX(160), FIX(184), 25);
+    NGActorAddToScene(state->car_actor, FIX(160), FIX(172), 25);
     NGActorSetScreenSpace(state->car_actor, 1);
 
     /* Sticky-chained perspective floor strip (1-write SCB3/SCB4 per band in NeoCopper) */
@@ -498,9 +500,9 @@ u8 CopperDemoUpdate(void) {
         NGCameraMove(FIX((s32)state->steer) >> 6, 0);
         /* Shift the sports coupe subtly with steering + gentle road suspension bounce */
         s16 car_x = (s16)(160 + (state->steer >> 2));
-        s16 car_y = (s16)(184 + ((state->frame >> 3) & 1));
+        s16 car_y = (s16)(172 + ((state->frame >> 3) & 1));
         NGActorSetPos(state->car_actor, FIX(car_x), FIX(car_y));
-        NGActorSetPos(state->sun_actor, FIX((s16)(160 + (state->steer >> 3))), FIX(88));
+        NGActorSetPos(state->sun_actor, FIX((s16)(160 + (state->steer >> 3))), FIX(80));
     }
 
     /* Commit double-buffered NeoCopper command list once floor sprites are allocated */

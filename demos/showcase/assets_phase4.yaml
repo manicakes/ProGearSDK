@@ -1,12 +1,12 @@
 # Phase 4 Showcase Assets (merged via --extra-assets without modifying assets.yaml)
-# Generated artwork created by tools/gen_phase4_assets.py
+# NeoGeo-resolution pixel art quantized to hardware RGB5 15-color palettes
 
 visual_assets:
-  # 320x224 painterly twilight vista compiled across 12 NeoGeo palettes (~180 simultaneous colors)
+  # 320x224 painterly twilight vista compiled across 24 NeoGeo palettes (~360 simultaneous colors)
   - name: highcolor_vista
     source: assets/highcolor_vista.png
     mode: highcolor
-    max_palettes: 12
+    max_palettes: 24
     dither: true
 
   # 96x96 3D sculpted shield relief with tangent-space normal map (60 FPS NGDynLight)

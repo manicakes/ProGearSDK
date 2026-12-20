@@ -399,12 +399,14 @@ u8 BeatSyncDemoUpdate(void) {
     u8 claw_pal = NGVisualAsset_boss_claw.palette;
     u32 tail_tile = NGVisualAsset_boss_tail.tilemap[0];
     u8 tail_pal = NGVisualAsset_boss_tail.palette;
+    u32 joint_tile = NGVisualAsset_boss_joint.tilemap[0];
+    u8 joint_pal = NGVisualAsset_boss_joint.palette;
 
     u8 lpf_level = (u8)((NGMulu16(state->fm_filter, 100u)) >> 6);
     push_meter_column(56, 152, state->fm_level, pillar_tile, pillar_pal, claw_tile, claw_pal);
     push_meter_column(112, 152, state->drum_level, claw_tile, claw_pal, claw_tile, claw_pal);
     push_meter_column(208, 152, state->ssg_level, tail_tile, tail_pal, claw_tile, claw_pal);
-    push_meter_column(264, 152, lpf_level, pillar_tile, NGPAL_BALL_GREEN, tail_tile, tail_pal);
+    push_meter_column(264, 152, lpf_level, joint_tile, joint_pal, tail_tile, tail_pal);
 
     /* Draw 8-beat step sequencer orb row across y = 186 */
     for (u8 b = 0; b < 8; b++) {
@@ -414,8 +416,8 @@ u8 BeatSyncDemoUpdate(void) {
         u8 sv = (u8)((((u16)sh + 1u) << 4) - 1u);
         s16 cx = (s16)(62 + (s16)(b * 28));
         s16 cy = 186;
-        u32 orb_t = active ? claw_tile : tail_tile;
-        u8 orb_p = active ? claw_pal : (downbeat ? NGPAL_BALL_YELLOW : tail_pal);
+        u32 orb_t = active ? claw_tile : (downbeat ? joint_tile : tail_tile);
+        u8 orb_p = active ? claw_pal : (downbeat ? joint_pal : tail_pal);
         NGSpriteBatchPushScaled((s16)(cx - ((sh + 1) >> 1)), (s16)(cy - ((sv + 1) >> 5)), orb_t,
                                 orb_p, sh, sv);
     }

@@ -10,8 +10,8 @@
  *        palette-space lighting (NGDynLight), and 0-CPU hardware auto-anim.
  *
  * Demonstrates three Phase 4 graphics capabilities simultaneously at 60 FPS:
- * 1. Offline multi-palette High-Color tile compiler (12 clustered palettes =
- *    ~180 simultaneous on-screen colors at zero CPU cost via NG_PAL_PER_TILE).
+ * 1. Offline multi-palette High-Color tile compiler (24 clustered palettes =
+ *    ~360 simultaneous on-screen colors at zero CPU cost via NG_PAL_PER_TILE).
  * 2. 60 FPS 3D Blinn-Phong normal-mapped dynamic point lighting across a
  *    sculpted 96x96 relief shield and 64x64 metallic sphere (zero extra sprites).
  * 3. LSPC hardware 4-frame auto-animated plasma crystals (0 CPU, 0 VRAM writes).
@@ -89,7 +89,7 @@ static const char *rig_label(LightRigPreset r) {
 
 static void draw_header(void) {
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "HIGHCOLOR + 3D NORMAL LIGHT");
-    NGTextPrint(NGFixLayoutXY(2, 4), 0, "180-COL BG  RIG:");
+    NGTextPrint(NGFixLayoutXY(2, 4), 0, "360-COL BG  RIG:");
     NGTextPrint(NGFixLayoutXY(18, 4), 0, rig_label(state->rig));
     NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0,
                 "DPAD:MOVE LIGHT  A:RIG  B:AUTOSPD");
@@ -98,14 +98,14 @@ static void draw_header(void) {
 static void apply_light_rig(void) {
     switch (state->rig) {
         case RIG_GOLD_CYAN:
-            NGDynLightSetAmbient(&state->lights, 4, 4, 7);
+            NGDynLightSetAmbient(&state->lights, 6, 6, 9);
             NGDynLightSetPoint(&state->lights, 0, state->light0_x, state->light0_y, 58, 31, 22, 8,
                                220);
             NGDynLightSetPoint(&state->lights, 1, state->light1_x, state->light1_y, 54, 6, 26, 31,
                                200);
             break;
         case RIG_FIRE_STORM:
-            NGDynLightSetAmbient(&state->lights, 5, 2, 4);
+            NGDynLightSetAmbient(&state->lights, 7, 3, 6);
             NGDynLightSetPoint(&state->lights, 0, state->light0_x, state->light0_y, 52, 31, 10, 3,
                                230);
             NGDynLightSetPoint(&state->lights, 1, state->light1_x, state->light1_y, 56, 24, 6, 31,
@@ -113,7 +113,7 @@ static void apply_light_rig(void) {
             break;
         case RIG_STUDIO_WHITE:
         default:
-            NGDynLightSetAmbient(&state->lights, 5, 5, 6);
+            NGDynLightSetAmbient(&state->lights, 7, 7, 9);
             NGDynLightSetPoint(&state->lights, 0, state->light0_x, state->light0_y, 64, 31, 31, 30,
                                250);
             NGDynLightSetPoint(&state->lights, 1, state->light1_x, state->light1_y, 64, 18, 22, 31,
@@ -154,7 +154,7 @@ void DynLightDemoInit(void) {
     NGAutoAnimSetDisable(0);
     NGAutoAnimSetSpeed(AUTO_SPEEDS[state->auto_speed_idx]);
 
-    /* 180-color High-Color backdrop: 12 clustered palettes via NG_PAL_PER_TILE */
+    /* 360-color High-Color backdrop: 24 clustered palettes via NG_PAL_PER_TILE */
     NGGraphicConfig vista_cfg = {
         .width = 320,
         .height = 224,
@@ -186,7 +186,7 @@ void DynLightDemoInit(void) {
     NGActorSetAnchor(state->crystal_r, NG_ANCHOR_CENTER);
     NGActorAddToScene(state->crystal_r, FIX(294), FIX(128), 30);
 
-    NGDynLightWorldInit(&state->lights, 4, 4, 7);
+    NGDynLightWorldInit(&state->lights, 6, 6, 9);
     apply_light_rig();
     NGDynLightApply(&state->lights, &NGDynLightMat_emblem_lit, EMBLEM_X, EMBLEM_Y);
     NGDynLightApply(&state->lights, &NGDynLightMat_orb_lit, ORB_X, ORB_Y);

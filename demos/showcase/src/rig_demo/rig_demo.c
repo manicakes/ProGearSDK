@@ -258,7 +258,7 @@ void RigDemoInit(void) {
     state->impact_y = 156;
     state->shock_timer = 0;
     state->boss_x = 160;
-    state->boss_y = 88;
+    state->boss_y = 96;
     state->target_x = 160;
     state->target_y = 156;
 
@@ -381,7 +381,7 @@ u8 RigDemoUpdate(void) {
     angle_t ha = (angle_t)((state->frame << speed_shift) * 2);
     angle_t hb = (angle_t)(ha * 2);
     s16 hover_x = (s16)(160 + (s16)(NGMuls16(34, (s16)(NGSin(ha) >> 8)) >> 8));
-    s16 hover_y = (s16)(86 + (s16)(NGMuls16(12, (s16)(NGSin(hb) >> 8)) >> 8));
+    s16 hover_y = (s16)(96 + (s16)(NGMuls16(10, (s16)(NGSin(hb) >> 8)) >> 8));
 
     u16 scale_x = 234;
     u16 scale_y = 234;
@@ -536,8 +536,8 @@ u8 RigDemoUpdate(void) {
         s16 rad = (s16)((22 - state->shock_timer) * 3);
         u8 sh = (state->shock_timer > 10) ? 13u : (u8)(4u + state->shock_timer);
         u8 sv = (u8)((((u16)sh + 1u) << 4) - 1u);
-        u32 sp_tile = NGVisualAsset_boss_claw.tilemap[0];
-        u8 sp_pal = NGVisualAsset_boss_claw.palette;
+        u32 sp_tile = NGVisualAsset_boss_tail.tilemap[0];
+        u8 sp_pal = NGVisualAsset_boss_tail.palette;
         for (u8 k = 0; k < 6; k++) {
             angle_t a = (angle_t)(k * 43 + state->shock_timer * 4);
             s16 sx = (s16)(state->impact_x + (s16)(NGMuls16(rad, (s16)(NGCos(a) >> 8)) >> 8));
