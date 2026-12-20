@@ -123,7 +123,9 @@ u8 NG3DScenePush(NG3DScene *scene, s16 wx, s16 wy, s32 wz, u32 scb1_entry, u8 pa
     it->palette = palette;
     it->shrink_h = p.shrink_h;
     it->shrink_v = p.shrink_v;
-    it->_pad = 0;
+    it->_pad[0] = 0;
+    it->_pad[1] = 0;
+    it->_pad[2] = 0;
     scene->order[idx] = idx;
     return 1;
 }
@@ -150,7 +152,9 @@ u8 NG3DScenePushGrounded(NG3DScene *scene, s16 wx, s16 wy_base, s32 wz, u32 scb1
     it->palette = palette;
     it->shrink_h = p.shrink_h;
     it->shrink_v = p.shrink_v;
-    it->_pad = 0;
+    it->_pad[0] = 0;
+    it->_pad[1] = 0;
+    it->_pad[2] = 0;
     scene->order[idx] = idx;
     return 1;
 }
@@ -161,24 +165,30 @@ void NG3DSceneFlush(NG3DScene *scene) {
     }
 
     u8 n = scene->count;
-    NG3DItem *items = scene->items;
-    u8 *ord = scene->order;
+    const NG3DItem *items = scene->items;
+    u16 keys[NG_3D_MAX_SPRITES];
 
-    /* Insertion sort indices by depth descending (far-to-near painter's order).
-     * Swaps only 1-byte indices; ultra-fast for n <= 32 on 68000. */
+    /* Pack (depth << 5) | idx into 16-bit sort keys so insertion sort runs purely
+     * on contiguous u16 words with zero struct indexing inside the inner loop. */
+    for (u8 i = 0; i < n; i++) {
+        keys[i] = (u16)((items[i].depth << 5) | i);
+    }
+
+    /* Insertion sort descending (far-to-near painter's order) */
     for (u8 i = 1; i < n; i++) {
-        u8 key_idx = ord[i];
-        u16 key_d = items[key_idx].depth;
+        u16 key = keys[i];
         s8 j = (s8)(i - 1);
-        while (j >= 0 && items[ord[(u8)j]].depth < key_d) {
-            ord[(u8)(j + 1)] = ord[(u8)j];
+        while (j >= 0 && keys[(u8)j] < key) {
+            keys[(u8)(j + 1)] = keys[(u8)j];
             j--;
         }
-        ord[(u8)(j + 1)] = key_idx;
+        keys[(u8)(j + 1)] = key;
     }
 
     for (u8 i = 0; i < n; i++) {
-        const NG3DItem *it = &items[ord[i]];
+        u8 idx = (u8)(keys[i] & 0x1Fu);
+        scene->order[i] = idx;
+        const NG3DItem *it = &items[idx];
         NGSpriteBatchPushScaled(it->screen_x, it->screen_y, it->scb1_entry, it->palette,
                                 it->shrink_h, it->shrink_v);
     }

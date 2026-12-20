@@ -32,6 +32,7 @@
 #include <ng_fix.h>
 #include <ng_hardware.h>
 #include <ng_input.h>
+#include <ng_interrupt.h>
 #include <ng_math.h>
 #include <ng_palette.h>
 #include <scaler3d.h>
@@ -49,6 +50,8 @@
 #define GATE_SPACING_Z 32
 #define NUM_DRONES     6
 #define MAX_LASERS     6
+#define LASER_SPAWN_DZ 20 /* NG_INV_Z_LUT[20] = 410; 256*256/410 = 160 */
+#define LASER_SPEED    10
 #define GROUND_BANDS   20
 
 typedef struct LaserBolt {
@@ -154,14 +157,30 @@ static void build_copper_horizon(void) {
     NGCopperCommit(&state->copper);
 }
 
+static void scaler3d_vblank_sky(void) {
+    /* Lock top-of-frame sky backdrop in VBlank so bottom floor color never leaks into line 0 */
+    NGPalSetBackdrop(SKY_COLORS[0]);
+}
+
 static void fire_twin_lasers(void) {
+    /* Compute exact screen position of the player starfighter's left & right wing cannons
+     * and invert NG3DProject at dz = LASER_SPAWN_DZ (20 -> inv=410 -> scale factor 160/256)
+     * so laser bolts visibly launch straight out of the ship's wingtips! */
+    s16 ship_x = (s16)(160 + (state->steer_x >> 1));
+    s16 ship_y = (s16)(176 - ((state->steer_y - 30) >> 1));
+    s16 gun_sy = (s16)(ship_y - 6);
+    s16 ry = (s16)(-NGMuls16((s16)(gun_sy - HORIZON_Y), 160) >> 8);
+    s16 wy = (s16)(state->cam.y + ry);
+
     u8 spawned = 0;
     for (u8 i = 0; i < MAX_LASERS && spawned < 2; i++) {
         if (!state->lasers[i].active) {
+            s16 gun_sx = (s16)(ship_x + ((spawned == 0) ? -14 : 14));
+            s16 rx = (s16)(NGMuls16((s16)(gun_sx - 160), 160) >> 8);
             state->lasers[i].active = 1;
-            state->lasers[i].wx = (s16)(state->cam.x + ((spawned == 0) ? -14 : 14));
-            state->lasers[i].wy = (s16)(state->cam.y - 8);
-            state->lasers[i].wz = state->cam.z + 18;
+            state->lasers[i].wx = (s16)(state->cam.x + rx);
+            state->lasers[i].wy = wy;
+            state->lasers[i].wz = state->cam.z + LASER_SPAWN_DZ;
             spawned++;
         }
     }
@@ -232,6 +251,7 @@ void Scaler3DDemoInit(void) {
 
     NGCopperListInit(&state->copper, state->copper_buf0, state->copper_buf1, S3D_COPPER_CAP);
     build_copper_horizon();
+    NGInterruptSetVBlankHandler(scaler3d_vblank_sky);
 
     state->menu = NGMenuCreateDefault(&ng_arena_state, 10);
     NGSceneMenuInit(&state->scene_menu, state->menu, "SUPER-SCALER 3D");
@@ -248,6 +268,11 @@ void Scaler3DDemoInit(void) {
 }
 
 u8 Scaler3DDemoUpdate(void) {
+    /* Update debug HUD early during sky lines so it never crowds late-frame VBlank */
+    if (!state->menu_open) {
+        NGDebugDrawHUD(26);
+    }
+
     if (NGInputPressed(NG_PLAYER_1, NG_BTN_START)) {
         if (state->menu_open) {
             NGMenuHide(state->menu);
@@ -347,12 +372,12 @@ u8 Scaler3DDemoUpdate(void) {
     /* Collect all 3D sprites for Z-sorted Super-Scaler projection */
     NG3DSceneBegin(&state->scene3d, &state->cam);
 
-    /* 1. Twin rows of 8 ground-locked cyber-canyon pylons (constant world Y = -18,
-     * bottom-anchored so bases stay glued to the perspective floor with zero jumping!) */
+    /* 1. Twin rows of 8 ground-locked cyber-canyon pylons pushed far-to-near (pre-sorted!)
+     * so NG3DSceneFlush runs in O(N) best-case time on 68000! */
     u32 pillar_tile = NGVisualAsset_pillar_3d.tilemap[0];
     u8 pillar_pal = NGVisualAsset_pillar_3d.palette;
     s32 first_gate_z = (state->cam.z & ~(s32)(GATE_SPACING_Z - 1)) + GATE_SPACING_Z;
-    for (u8 g = 0; g < NUM_GATES; g++) {
+    for (s8 g = NUM_GATES - 1; g >= 0; g--) {
         s32 gz = first_gate_z + ((s32)g << 5);
         NG3DScenePushGrounded(&state->scene3d, -82, -18, gz, pillar_tile, pillar_pal, 340);
         NG3DScenePushGrounded(&state->scene3d, 82, -18, gz, pillar_tile, pillar_pal, 340);
@@ -381,30 +406,30 @@ u8 Scaler3DDemoUpdate(void) {
         NG3DScenePush(&state->scene3d, wx, wy, dz, tile, drone_pal, 320);
     }
 
-    /* 3. Player receding 3D laser bolts */
+    /* 3. Player receding 3D laser bolts (render first so spawn frame visibly exits wingtips!) */
     u32 laser_tile = NGVisualAsset_bullet.tilemap[0];
+    u8 laser_pal = state->boost ? NGPAL_BALL_CYAN : NGPAL_BALL_YELLOW;
     for (u8 i = 0; i < MAX_LASERS; i++) {
         if (!state->lasers[i].active) {
             continue;
         }
-        state->lasers[i].wz += 11;
         if (state->lasers[i].wz - state->cam.z > NG_3D_Z_MAX) {
             state->lasers[i].active = 0;
             continue;
         }
         NG3DScenePush(&state->scene3d, state->lasers[i].wx, state->lasers[i].wy,
-                      state->lasers[i].wz, laser_tile,
-                      state->boost ? NGPAL_BALL_CYAN : NGPAL_BALL_YELLOW, 260);
+                      state->lasers[i].wz, laser_tile, laser_pal, 260);
+        state->lasers[i].wz += LASER_SPEED;
     }
 
     /* Back-to-front Z-sort and submit to hardware sprite batch */
     NG3DSceneFlush(&state->scene3d);
 
-    NGDebugDrawHUD(26);
     return state->switch_target;
 }
 
 void Scaler3DDemoCleanup(void) {
+    NGInterruptSetVBlankHandler(0);
     NGCopperDisable();
     NGEngineResume();
 

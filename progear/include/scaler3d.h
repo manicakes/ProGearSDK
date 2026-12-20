@@ -61,7 +61,7 @@ typedef struct NG3DItem {
     u8 palette;     /**< Palette index (0-255) */
     u8 shrink_h;    /**< 4-bit horizontal shrink (0..15) */
     u8 shrink_v;    /**< 8-bit vertical shrink (0..255) */
-    u8 _pad;        /**< Alignment padding */
+    u8 _pad[3];     /**< Power-of-two 16-byte stride padding for fast 68000 indexing */
 } NG3DItem;
 
 /** Per-frame back-to-front Z-sorted 3D sprite scene */
