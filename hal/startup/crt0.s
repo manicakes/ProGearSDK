@@ -14,6 +14,14 @@
     .extern ng_timer_handler
     .extern ng_frame_count
 
+| NeoCopper ASM raster command-list state (defined in ng_copper.c)
+    .extern ng_copper_ptr
+    .extern ng_copper_front
+    .extern ng_copper_pending
+    .extern ng_copper_start_ticks
+    .extern ng_copper_vb_flags
+    .extern ng_copper_paused
+
 | Data section bounds (defined in link.ld)
     .extern __data_start
     .extern __data_end
@@ -149,6 +157,37 @@ _vblank:
     move.b  %d0, 0x300001       | Kick watchdog
     addq.l  #1, ng_frame_count  | Increment 32-bit VBlank frame counter
     move.b  #1, 0x10FD8E        | Set vblank flag for NGWaitVBlank
+
+    | NeoCopper VBlank double-buffer swap, hardware auto-reset, and zero-jitter arm
+    tst.b   ng_copper_paused
+    bne.s   _vb_copper_done
+    move.l  ng_copper_pending, %a0
+    cmp.l   #0, %a0
+    beq.s   _vb_copper_no_swap
+    move.l  %a0, ng_copper_front
+    clr.l   ng_copper_pending
+_vb_copper_no_swap:
+    move.l  ng_copper_front, %a0
+    cmp.l   #0, %a0
+    beq.s   _vb_copper_done
+    move.b  ng_copper_vb_flags, %d0
+    btst    #0, %d0
+    beq.s   _vb_copper_no_pb
+    move.b  %d0, 0x3A001F       | Reset Palette Bank 0 for top of frame
+_vb_copper_no_pb:
+    btst    #1, %d0
+    beq.s   _vb_copper_no_sh
+    move.b  %d0, 0x3A0001       | Reset hardware shadow OFF for top of frame
+_vb_copper_no_sh:
+    move.l  %a0, ng_copper_ptr
+    move.l  ng_copper_start_ticks, %d0
+    lea     0x3C0008, %a1
+    swap    %d0
+    move.w  %d0, (%a1)+         | TIMER_HIGH
+    swap    %d0
+    move.w  %d0, (%a1)          | TIMER_LOW (triggers reload)
+_vb_copper_done:
+
     | Check for custom VBlank handler
     move.l  ng_vblank_handler, %a0
     cmp.l   #0, %a0
@@ -166,7 +205,71 @@ _timer:
     movem.l %d0-%d1/%a0-%a1, -(%sp)  | Save registers
     move.w  #2, 0x3C000C        | Acknowledge timer interrupt
     move.b  %d0, 0x300001       | Kick watchdog (prevent reset)
-    | Check for custom Timer handler
+
+    | Fast path: NeoCopper bare-metal command-list interpreter
+    move.l  ng_copper_ptr, %a0
+    cmp.l   #0, %a0
+    beq.w   _timer_c_handler
+
+_copper_loop:
+    move.w  (%a0)+, %d0         | op (0=END, 1=VRAM, 2=PAL, 3=PALBANK, 4=SHADOW, 5=WAIT)
+    beq.w   _copper_end
+    move.w  (%a0)+, %d1         | addr (VRAM addr or Palette byte offset 0..0x1FFE)
+    cmp.w   #1, %d0
+    beq.s   _copper_vram
+    cmp.w   #2, %d0
+    beq.s   _copper_pal
+    cmp.w   #3, %d0
+    beq.s   _copper_palbank
+    cmp.w   #4, %d0
+    beq.s   _copper_shadow
+    addq.l  #2, %a0             | OP_WAIT: skip val word
+    bra.s   _copper_next
+
+_copper_vram:
+    lea     0x3C0000, %a1
+    move.w  %d1, (%a1)          | VRAMADDR = addr
+    move.w  (%a0)+, 2(%a1)      | VRAMDATA = val
+    bra.s   _copper_next
+
+_copper_pal:
+    lea     0x400000, %a1
+    move.w  (%a0)+, (%a1, %d1.w) | Palette RAM[addr] = val (addr in 0..0x1FFE)
+    bra.s   _copper_next
+
+_copper_palbank:
+    tst.w   (%a0)+
+    beq.s   1f
+    move.b  %d0, 0x3A000F       | NG_REG_PALBANK1
+    bra.s   _copper_next
+1:  move.b  %d0, 0x3A001F       | NG_REG_PALBANK0
+    bra.s   _copper_next
+
+_copper_shadow:
+    tst.w   (%a0)+
+    beq.s   1f
+    move.b  %d0, 0x3A0011       | NG_REG_SHADOW
+    bra.s   _copper_next
+1:  move.b  %d0, 0x3A0001       | NG_REG_NOSHADOW
+    | Fall through directly to _copper_next
+
+_copper_next:
+    move.w  (%a0)+, %d0         | wait ticks (0 = execute next op on same scanline!)
+    beq.s   _copper_loop
+    move.l  %a0, ng_copper_ptr
+    lea     0x3C0008, %a1
+    move.w  #0, (%a1)+          | TIMER_HIGH = 0
+    move.w  %d0, (%a1)          | TIMER_LOW = wait ticks (triggers reload)
+    movem.l (%sp)+, %d0-%d1/%a0-%a1
+    rte
+
+_copper_end:
+    clr.l   ng_copper_ptr
+    movem.l (%sp)+, %d0-%d1/%a0-%a1
+    rte
+
+_timer_c_handler:
+    | Check for custom C Timer handler
     move.l  ng_timer_handler, %a0
     cmp.l   #0, %a0
     beq.s   1f                  | No custom handler

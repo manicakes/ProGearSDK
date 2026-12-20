@@ -44,7 +44,8 @@ GAME_SOURCES = src/main.c \
                src/tilemap_demo/tilemap_demo.c \
                src/mvs_demo/mvs_demo.c \
                src/raster_demo/raster_demo.c \
-               src/brawler/brawler.c
+               src/brawler/brawler.c \
+               src/copper_demo/copper_demo.c
 
 # Object files
 GAME_OBJECTS = $(BUILD_DIR)/main.o \
@@ -57,6 +58,7 @@ GAME_OBJECTS = $(BUILD_DIR)/main.o \
                $(BUILD_DIR)/mvs_demo.o \
                $(BUILD_DIR)/raster_demo.o \
                $(BUILD_DIR)/brawler.o \
+               $(BUILD_DIR)/copper_demo.o \
                $(BUILD_DIR)/progear_assets.o
 
 # === ROM Output Files ===
@@ -145,6 +147,9 @@ $(BUILD_DIR)/raster_demo.o: src/raster_demo/raster_demo.c $(GEN_ASSETS_H) | $(BU
 
 $(BUILD_DIR)/brawler.o: src/brawler/brawler.c $(GEN_ASSETS_H) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Isrc/brawler -c $< -o $@
+
+$(BUILD_DIR)/copper_demo.o: src/copper_demo/copper_demo.c $(GEN_ASSETS_H) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -Isrc/copper_demo -c $< -o $@
 
 # === Link ELF ===
 $(ELF_FILE): $(GAME_OBJECTS) $(SDK_LIBS) $(SDK_CRT0)

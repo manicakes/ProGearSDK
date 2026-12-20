@@ -23,12 +23,16 @@ $(BUILD_DIR)/test_terrain: test_terrain.c ../core/src/ng_arena.c ../core/src/ng_
 $(BUILD_DIR)/test_phase3: test_phase3.c ../core/src/ng_rand.c ../hal/src/ng_input.c | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_phase3.c ../core/src/ng_rand.c ../hal/src/ng_input.c -o $@
 
-test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3
+$(BUILD_DIR)/test_phase4: test_phase4.c ../hal/src/ng_copper.c | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_phase4.c ../hal/src/ng_copper.c -o $@
+
+test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3 $(BUILD_DIR)/test_phase4
 	@echo "=== Running Host Unit Tests ==="
 	@./$(BUILD_DIR)/test_hal
 	@./$(BUILD_DIR)/test_math
 	@./$(BUILD_DIR)/test_terrain
 	@./$(BUILD_DIR)/test_phase3
+	@./$(BUILD_DIR)/test_phase4
 	@python3 -m unittest discover -s . -p "test_*.py" -v
 
 clean:

@@ -12,6 +12,7 @@
 #include <lighting.h>
 #include <ng_arena.h>
 #include <ng_color.h>
+#include <ng_copper.h>
 #include <ng_fix.h>
 #include <ng_palette.h>
 
@@ -92,10 +93,12 @@ void NGScreenUpdate(void) {
 
     if (g_auto_cleanup) {
         NGEngineResume();
+        NGCopperDisable();
         NGEngineSetActiveMenu(0);
         NGDebugClearBoxes();
         NGDebugSetEnabled(0);
         NGLightingReset();
+        NGPalSetBank(0);
         NGPalSetShadow(0);
         NGPalSetBackdrop(NG_COLOR_BLACK);
         NGSceneReset();

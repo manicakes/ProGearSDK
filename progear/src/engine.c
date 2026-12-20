@@ -16,6 +16,7 @@
 #include <ui.h>
 #include <lighting.h>
 #include <ng_interrupt.h>
+#include <ng_copper.h>
 #include "sdk_internal.h"
 
 static NGMenuHandle g_active_menu = 0;
@@ -54,6 +55,9 @@ void NGEnginePause(void) {
     if (g_paused_timer_was_enabled) {
         NGTimerDisable();
     }
+    if (NGCopperIsActive()) {
+        NGCopperSetPaused(1);
+    }
 
     _NGGraphicApplyPause(1);
 }
@@ -65,10 +69,12 @@ void NGEngineResume(void) {
 
     _NGGraphicApplyPause(0);
 
-    if (g_paused_timer_was_enabled) {
+    if (NGCopperIsActive()) {
+        NGCopperSetPaused(0);
+    } else if (g_paused_timer_was_enabled) {
         NGTimerEnable();
-        g_paused_timer_was_enabled = 0;
     }
+    g_paused_timer_was_enabled = 0;
 }
 
 u8 NGEngineIsPaused(void) {

@@ -16,6 +16,7 @@
 #include "mvs_demo/mvs_demo.h"
 #include "raster_demo/raster_demo.h"
 #include "brawler/brawler.h"
+#include "copper_demo/copper_demo.h"
 
 int main(void) {
     NGEngineInit();
@@ -31,6 +32,8 @@ int main(void) {
     NGScreenRegister(DEMO_ID_RASTER, "Raster Effects", RasterDemoInit, RasterDemoUpdate,
                      RasterDemoCleanup);
     NGScreenRegister(DEMO_ID_BRAWLER, "Brawler", BrawlerInit, BrawlerUpdate, BrawlerCleanup);
+    NGScreenRegister(DEMO_ID_COPPER, "Copper 3D Road", CopperDemoInit, CopperDemoUpdate,
+                     CopperDemoCleanup);
 
     NGScreenStart(DEMO_ID_BALL);
 

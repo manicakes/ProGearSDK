@@ -7,6 +7,7 @@
 #include <debug.h>
 #include <ng_arena.h>
 #include <ng_hardware.h>
+#include <ng_interrupt.h>
 #include <ng_fix.h>
 #include <camera.h>
 #include <hitbox.h>
@@ -355,12 +356,14 @@ void NGDebugDrawHUD(u8 row) {
 
     u16 font_base = NGTextGetFont();
     u8 x = 1;
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_FIX_VRAM + ((u16)x << 5) + row, 32);
     for (const char *s = buf; s < p && x < NG_FIX_WIDTH; s++, x++) {
         NG_VRAM_WRITE_FAST((u16)(font_base + (u8)*s));
     }
     NG_VRAM_SET_MOD_FAST(1);
+    NGInterruptRestore(sr);
 }
 
 #endif /* !NG_DEBUG_DISABLE */

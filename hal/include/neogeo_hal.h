@@ -82,4 +82,7 @@
 /* P-ROM bankswitching */
 #include <ng_bank.h>
 
+/* NeoCopper bare-metal ASM raster engine */
+#include <ng_copper.h>
+
 #endif /* NG_NEOGEO_HAL_H */
