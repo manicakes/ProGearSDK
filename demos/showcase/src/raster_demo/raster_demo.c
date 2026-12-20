@@ -165,11 +165,11 @@ static void raster_interrupt_handler(void) {
             break;
 
         case EFFECT_HEAT_WAVE:
-            /* Shift the background strip for the band the beam is entering.
-             * The X change takes effect on the following scanlines. */
+            /* Chained strip (NG_GRAPHIC_CHAIN_ON): a single 16-bit SCB4 write
+             * shifts all 24 hardware sprite columns simultaneously in HBlank. */
             if (raster_band < STRIP_BANDS && fx_sprite_count > 0) {
                 s16 x = (s16)(STRIP_X + heat_wave_offset(raster_band));
-                NGSpriteXSetSpaced(fx_sprite_first, fx_sprite_count, x, 16);
+                NGSpriteXSet(fx_sprite_first, x);
                 raster_band++;
                 if (raster_band < STRIP_BANDS) {
                     NGTimerSetReload(NGTimerScanlineToReload(STRIP_BAND_LINES));
@@ -178,11 +178,11 @@ static void raster_interrupt_handler(void) {
             break;
 
         case EFFECT_RAIN:
-            /* Linear shear on the overlay: each band is shifted a little
-             * further right, turning vertical dashes into diagonal streaks */
+            /* Linear shear on the sticky-chained rain overlay: single SCB4
+             * write per band turns vertical dashes into diagonal rain streaks. */
             if (raster_band < STRIP_BANDS && fx_sprite_count > 0) {
                 s16 x = (s16)(STRIP_X + ((rain_x_phase + raster_band * RAIN_SHEAR) & RAIN_X_WRAP));
-                NGSpriteXSetSpaced(fx_sprite_first, fx_sprite_count, x, 16);
+                NGSpriteXSet(fx_sprite_first, x);
                 raster_band++;
                 if (raster_band < STRIP_BANDS) {
                     NGTimerSetReload(NGTimerScanlineToReload(STRIP_BAND_LINES));
@@ -318,6 +318,7 @@ void RasterDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_REPEAT,
         .layer = NG_GRAPHIC_LAYER_BACKGROUND,
         .z_order = 0,
+        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->strip = NGGraphicCreate(&strip_cfg);
     NGGraphicSetSource(state->strip, &NGVisualAsset_checkerboard,
@@ -333,6 +334,7 @@ void RasterDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_REPEAT,
         .layer = NG_GRAPHIC_LAYER_FOREGROUND,
         .z_order = 0,
+        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->rain = NGGraphicCreate(&rain_cfg);
     NGGraphicSetSource(state->rain, &NGVisualAsset_rain_streaks, NGPAL_RAIN_STREAKS);
@@ -398,9 +400,8 @@ u8 RasterDemoUpdate(void) {
                 if (NGGraphicGetSpriteRange(state->strip, &first, &count)) {
                     fx_sprite_first = first;
                     fx_sprite_count = count;
-                    /* Apply band 0 now (during VBlank); the first interrupt
-                     * fires at the band 1 boundary */
-                    NGSpriteXSetSpaced(first, count, (s16)(STRIP_X + heat_wave_offset(0)), 16);
+                    /* Apply band 0 now (during VBlank) via 1-write chained head SCB4 */
+                    NGSpriteXSet(first, (s16)(STRIP_X + heat_wave_offset(0)));
                 } else {
                     fx_sprite_count = 0; /* Not allocated until first draw */
                 }
@@ -418,10 +419,9 @@ u8 RasterDemoUpdate(void) {
                 if (NGGraphicGetSpriteRange(state->rain, &first, &count)) {
                     fx_sprite_first = first;
                     fx_sprite_count = count;
-                    /* Vertical scroll within one texture repeat (SCB3), then
-                     * band 0 X; the first interrupt fires at band 1 */
-                    NGSpriteYSetUniform(first, count, (s16)(rain_y_phase - 64), RAIN_ROWS);
-                    NGSpriteXSetSpaced(first, count, (s16)(STRIP_X + rain_x_phase), 16);
+                    /* Chained strip: single head SCB3 + SCB4 writes update all 24 columns */
+                    NGSpriteYSet(first, (s16)(rain_y_phase - 64), RAIN_ROWS);
+                    NGSpriteXSet(first, (s16)(STRIP_X + rain_x_phase));
                 } else {
                     fx_sprite_count = 0; /* Not allocated until first draw */
                 }

@@ -96,6 +96,21 @@ u8 _NGActorGetHFlip(NGActorHandle actor);
 /** Vertical flip state (1 = mirrored) */
 u8 _NGActorGetVFlip(NGActorHandle actor);
 
+/** Snapshot of actor fields needed for hitbox / debug box resolution in one lookup */
+typedef struct {
+    const NGVisualAsset *asset;
+    const NGFrameBoxes *fb;
+    s16 origin_x;
+    s16 origin_y;
+    s16 width_px;
+    s16 height_px;
+    u8 h_flip;
+    u8 v_flip;
+} NGActorBoxSnap;
+
+/** Resolve actor handle once and populate box snapshot if any requested kind is present */
+u8 _NGActorGetBoxSnap(NGActorHandle actor, u8 kinds, NGActorBoxSnap *out);
+
 /** Destroy all active actors (called by NGSceneReset) */
 void _NGActorDestroyAll(void);
 

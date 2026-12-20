@@ -79,4 +79,7 @@
 /* BIOS calls */
 #include <ng_bios.h>
 
+/* P-ROM bankswitching */
+#include <ng_bank.h>
+
 #endif /* NG_NEOGEO_HAL_H */

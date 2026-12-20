@@ -50,7 +50,8 @@ C_SOURCES = $(SRC_DIR)/ng_color.c \
             $(SRC_DIR)/ng_system.c \
             $(SRC_DIR)/ng_sram.c \
             $(SRC_DIR)/ng_memcard.c \
-            $(SRC_DIR)/ng_bios.c
+            $(SRC_DIR)/ng_bios.c \
+            $(SRC_DIR)/ng_bank.c
 
 H_SOURCES = $(wildcard $(INC_DIR)/*.h)
 

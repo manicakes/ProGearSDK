@@ -137,6 +137,10 @@ void NGTextSetFont(u16 font_base_tile) {
     font_base = font_base_tile;
 }
 
+u16 NGTextGetFont(void) {
+    return font_base;
+}
+
 static u8 str_len(const char *str) {
     u8 len = 0;
     while (*str++)

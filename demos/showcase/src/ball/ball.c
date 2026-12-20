@@ -9,6 +9,7 @@
 #include <ng_audio.h>
 #include <camera.h>
 #include <ng_palette.h>
+#include <ng_rand.h>
 #include <physics.h>
 #include <progear_assets.h>
 
@@ -32,24 +33,7 @@ typedef struct BallSystem {
     Ball *balls; // Allocated from arena
     u8 max_balls;
     u8 ball_count;
-    u16 random_seed;
 } BallSystem;
-
-// Simple pseudo-random number generator
-static u16 random(BallSystemHandle sys) {
-    sys->random_seed = (u16)(sys->random_seed * 25173 + 13849);
-    return sys->random_seed;
-}
-
-static fixed random_range_fix(BallSystemHandle sys, fixed min, fixed max) {
-    u16 r = random(sys);
-    fixed range = max - min;
-    return min + FIX_MUL(range, FIX(r) / 65535);
-}
-
-static s16 random_range(BallSystemHandle sys, s16 min, s16 max) {
-    return (s16)(min + (random(sys) % (max - min + 1)));
-}
 
 // Collision callback - shake camera and play sound when balls collide
 static void on_ball_collision(NGCollision *collision, void *user_data) {
@@ -75,7 +59,7 @@ BallSystemHandle BallSystemCreate(NGArena *arena, u8 max_balls) {
 
     sys->max_balls = max_balls;
     sys->ball_count = 0;
-    sys->random_seed = 12345;
+    NGRandSeed(12345);
 
     for (u8 i = 0; i < max_balls; i++) {
         sys->balls[i].active = 0;
@@ -133,11 +117,11 @@ u8 BallSpawn(BallSystemHandle sys) {
         if (!sys->balls[i].active) {
             Ball *ball = &sys->balls[i];
 
-            fixed x = random_range_fix(sys, FIX(85), FIX(NGVisualAsset_brick.width_pixels - 85));
-            fixed y = random_range_fix(sys, FIX(85), FIX(NGVisualAsset_brick.height_pixels - 85));
+            fixed x = NGRandRangeFix(FIX(85), FIX(NGVisualAsset_brick.width_pixels - 85));
+            fixed y = NGRandRangeFix(FIX(85), FIX(NGVisualAsset_brick.height_pixels - 85));
 
-            fixed vx = FIX(random_range(sys, -3, 3));
-            fixed vy = FIX(random_range(sys, -3, 3));
+            fixed vx = FIX(NGRandRange(-3, 3));
+            fixed vy = FIX(NGRandRange(-3, 3));
             if (vx == 0)
                 vx = FIX(1);
             if (vy == 0)

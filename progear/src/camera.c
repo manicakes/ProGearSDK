@@ -7,6 +7,7 @@
 #include <camera.h>
 #include <actor.h>
 #include <engine.h>
+#include <ng_rand.h>
 
 static struct {
     fixed x;
@@ -22,7 +23,6 @@ static struct {
         u8 timer;
         s8 offset_x;
         s8 offset_y;
-        u16 rand_state;
     } shake;
     struct {
         NGActorHandle actor;
@@ -47,7 +47,6 @@ static struct {
     .zoom.scale = NG_CAM_SCALE_100,
     .zoom.target = NG_CAM_SCALE_100,
     .zoom.step = 2,
-    .shake.rand_state = 0x1234,
     .track.actor = NG_ACTOR_INVALID,
     .track.actor_b = NG_ACTOR_INVALID,
     .track.min_auto_scale = NG_CAM_SCALE_50,
@@ -269,15 +268,6 @@ void NGCameraScreenToWorld(s16 screen_x, s16 screen_y, fixed *world_x, fixed *wo
     *world_y = FIX(unscaled_y) + camera.y;
 }
 
-static u8 shake_random_u8(void) {
-    u16 x = camera.shake.rand_state;
-    x ^= (u16)(x << 7);
-    x ^= (u16)(x >> 9);
-    x ^= (u16)(x << 8);
-    camera.shake.rand_state = x;
-    return (u8)(x >> 8);
-}
-
 void NGCameraShake(u8 intensity, u8 duration) {
     camera.shake.intensity = intensity;
     camera.shake.duration = duration;
@@ -309,11 +299,9 @@ static void update_shake(void) {
         if (current_intensity < 1 && camera.shake.timer > 0)
             current_intensity = 1;
 
-        u16 span = (u16)(current_intensity * 2 + 1);
-        u16 rx = (u16)(((u16)shake_random_u8() * span) >> 8);
-        u16 ry = (u16)(((u16)shake_random_u8() * span) >> 8);
-        camera.shake.offset_x = (s8)((s16)rx - (s16)current_intensity);
-        camera.shake.offset_y = (s8)((s16)ry - (s16)current_intensity);
+        s16 bound = (s16)current_intensity;
+        camera.shake.offset_x = (s8)NGRandRange((s16)-bound, bound);
+        camera.shake.offset_y = (s8)NGRandRange((s16)-bound, bound);
     } else {
         camera.shake.offset_x = 0;
         camera.shake.offset_y = 0;

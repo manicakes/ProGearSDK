@@ -185,6 +185,12 @@ void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 b
 void NGTextSetFont(u16 font_base_tile);
 
 /**
+ * Get current font base tile set by NGTextSetFont().
+ * @return Current font base tile index
+ */
+u16 NGTextGetFont(void);
+
+/**
  * Print a string.
  * @param layout Layout descriptor
  * @param palette Palette index

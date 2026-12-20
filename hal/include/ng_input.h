@@ -6,20 +6,19 @@
 
 /**
  * @file ng_input.h
- * @brief NeoGeo input handling.
+ * @brief NeoGeo input handling with ring buffer and fighting-game motion detection.
  *
- * Provides button state polling with edge detection for responsive controls.
+ * Provides button state polling with edge detection, hold-duration tracking,
+ * a 16-frame circular input history buffer for jump/attack buffering, and
+ * directional motion recognition (QCF, QCB, DP, HCF, HCB, double-tap dashes).
  *
  * @section inputusage Usage
  * 1. Call NGInputInit() once at startup
  * 2. Call NGInputUpdate() once per frame (after vblank)
- * 3. Use NGInputPressed() for actions (jump, shoot)
- * 4. Use NGInputHeld() for continuous input (movement)
- *
- * @section inputedge Edge Detection
- * - NGInputPressed(): True only on first frame button is pressed
- * - NGInputReleased(): True only on frame button is released
- * - NGInputHeld(): True every frame button is down
+ * 3. Use NGInputPressed() / NGInputPressedAny() for edge-triggered actions
+ * 4. Use NGInputHeld() / NGInputHeldAny() for continuous input
+ * 5. Use NGInputBufferedPress() + NGInputConsumeBuffer() for forgiving action windows
+ * 6. Use NGInputCheckMotion() for fighting-game special moves and dashes
  */
 
 #ifndef NG_INPUT_H
@@ -30,7 +29,7 @@
 /**
  * @defgroup input Input Handling
  * @ingroup hal
- * @brief Controller input with edge detection.
+ * @brief Controller input with edge detection, buffering, and motion recognition.
  * @{
  */
 
@@ -70,27 +69,63 @@
 #define NG_PLAYER_2 1 /**< Player 2 */
 /** @} */
 
+/** @name Input History & Motions */
+/** @{ */
+
+/** Number of frames stored in the per-player input ring buffer (power of 2) */
+#define NG_INPUT_HISTORY_LEN 16
+
+/** Standard fighting-game directional motions */
+typedef enum {
+    NG_MOTION_QCF = 0,   /**< Quarter-circle forward: D, DF, F (Hadouken) */
+    NG_MOTION_QCB,       /**< Quarter-circle back: D, DB, B (Tatsumaki) */
+    NG_MOTION_DP,        /**< Dragon punch: F, D, DF (Shoryuken) */
+    NG_MOTION_HCF,       /**< Half-circle forward: B, D, F */
+    NG_MOTION_HCB,       /**< Half-circle back: F, D, B */
+    NG_MOTION_DASH_FWD,  /**< Double-tap forward: F, neutral, F (triggers on 2nd tap) */
+    NG_MOTION_DASH_BACK, /**< Double-tap back: B, neutral, B (triggers on 2nd tap) */
+    NG_MOTION_COUNT      /**< Number of built-in motions */
+} NGInputMotion;
+/** @} */
+
 /** @name System Functions */
 /** @{ */
 
 /**
- * Initialize input system.
+ * Initialize input system and read initial hardware controller state.
  * Call once at startup.
  */
 void NGInputInit(void);
 
 /**
- * Update input state.
+ * Reset all software input state, hold timers, and history ring buffers
+ * without reading hardware registers.
+ */
+void NGInputReset(void);
+
+/**
+ * Update input state from hardware controller registers.
  * Call once per frame after vblank.
  */
 void NGInputUpdate(void);
+
+/**
+ * Feed a synthetic frame of button input for one player.
+ * Updates edge detection, hold timers, and the 16-frame ring buffer without
+ * touching hardware registers. Useful for attract-mode demos, replays, and
+ * deterministic testing.
+ *
+ * @param player Player index (NG_PLAYER_1 or NG_PLAYER_2)
+ * @param raw    Button bitmask (combination of NG_BTN_*)
+ */
+void NGInputInject(u8 player, u16 raw);
 /** @} */
 
 /** @name State Queries */
 /** @{ */
 
 /**
- * Check if buttons are currently held.
+ * Check if ALL specified buttons are currently held.
  * @param player Player index (NG_PLAYER_1 or NG_PLAYER_2)
  * @param buttons Button mask to check
  * @return Non-zero if ALL specified buttons are held
@@ -98,7 +133,15 @@ void NGInputUpdate(void);
 u8 NGInputHeld(u8 player, u16 buttons);
 
 /**
- * Check if buttons were just pressed this frame.
+ * Check if ANY of the specified buttons is currently held.
+ * @param player Player index (NG_PLAYER_1 or NG_PLAYER_2)
+ * @param buttons Button mask to check
+ * @return Non-zero if ANY specified button is held
+ */
+u8 NGInputHeldAny(u8 player, u16 buttons);
+
+/**
+ * Check if ALL specified buttons were just pressed this frame.
  * @param player Player index
  * @param buttons Button mask to check
  * @return Non-zero if ALL specified buttons were just pressed
@@ -106,7 +149,15 @@ u8 NGInputHeld(u8 player, u16 buttons);
 u8 NGInputPressed(u8 player, u16 buttons);
 
 /**
- * Check if buttons were just released this frame.
+ * Check if ANY of the specified buttons was just pressed this frame.
+ * @param player Player index
+ * @param buttons Button mask to check
+ * @return Non-zero if ANY specified button was just pressed
+ */
+u8 NGInputPressedAny(u8 player, u16 buttons);
+
+/**
+ * Check if ALL specified buttons were just released this frame.
  * @param player Player index
  * @param buttons Button mask to check
  * @return Non-zero if ALL specified buttons were just released
@@ -114,11 +165,72 @@ u8 NGInputPressed(u8 player, u16 buttons);
 u8 NGInputReleased(u8 player, u16 buttons);
 
 /**
+ * Check if ANY of the specified buttons was just released this frame.
+ * @param player Player index
+ * @param buttons Button mask to check
+ * @return Non-zero if ANY specified button was just released
+ */
+u8 NGInputReleasedAny(u8 player, u16 buttons);
+
+/**
  * Get raw button state as bitmask.
  * @param player Player index
  * @return Button bitmask
  */
 u16 NGInputGetRaw(u8 player);
+/** @} */
+
+/** @name Input Buffering & Motion Detection */
+/** @{ */
+
+/**
+ * Check if button(s) were newly pressed within the last window_frames frames.
+ * Ideal for jump buffering and attack cancel windows.
+ *
+ * @param player        Player index
+ * @param button        Button mask to check (all bits in mask pressed on same frame)
+ * @param window_frames Lookback window in frames (1 = current frame only, max NG_INPUT_HISTORY_LEN)
+ * @return 1 if pressed within the window, 0 otherwise
+ */
+u8 NGInputBufferedPress(u8 player, u16 button, u8 window_frames);
+
+/**
+ * Clear pending buffered press bits for the given button(s) from history.
+ * Call after consuming a buffered jump or attack so it cannot fire twice.
+ *
+ * @param player Player index
+ * @param button Button mask to clear from buffered press history
+ */
+void NGInputConsumeBuffer(u8 player, u16 button);
+
+/**
+ * Check if the player completed a directional fighting-game motion within
+ * the last window_frames frames.
+ *
+ * @param player        Player index
+ * @param motion        Motion to test (NG_MOTION_*)
+ * @param facing_right  Non-zero if character faces right, 0 if facing left (mirrors L/R)
+ * @param window_frames Lookback window in frames (clamped to NG_INPUT_HISTORY_LEN)
+ * @return 1 if motion was completed within the window, 0 otherwise
+ */
+u8 NGInputCheckMotion(u8 player, NGInputMotion motion, u8 facing_right, u8 window_frames);
+
+/**
+ * Read a historical raw button state from the ring buffer.
+ *
+ * @param player     Player index
+ * @param frames_ago Frames back (0 = current frame, up to NG_INPUT_HISTORY_LEN - 1)
+ * @return Raw button bitmask from that frame, or 0 if out of recorded range
+ */
+u16 NGInputGetHistory(u8 player, u8 frames_ago);
+
+/**
+ * Clear a player's input history ring buffer.
+ * Useful after triggering a special move so the motion cannot re-trigger.
+ *
+ * @param player Player index
+ */
+void NGInputClearHistory(u8 player);
 /** @} */
 
 /** @name Direction Helpers */

@@ -177,6 +177,9 @@ static inline void NGTimerSetScanline(u16 scanlines) {
  * @return Previous status register value for NGInterruptRestore()
  */
 static inline u16 NGInterruptDisable(void) {
+#ifdef __CPPCHECK__
+    return 0;
+#else
     u16 sr;
     __asm__ volatile("move.w %%sr,%0\n"
                      "\tori.w #0x0700,%%sr"
@@ -184,6 +187,7 @@ static inline u16 NGInterruptDisable(void) {
                      :
                      : "cc");
     return sr;
+#endif
 }
 
 /**
@@ -192,7 +196,11 @@ static inline u16 NGInterruptDisable(void) {
  * @param sr Status register value returned by NGInterruptDisable()
  */
 static inline void NGInterruptRestore(u16 sr) {
+#ifdef __CPPCHECK__
+    (void)sr;
+#else
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "cc");
+#endif
 }
 
 /** @} */ /* end of interrupt group */

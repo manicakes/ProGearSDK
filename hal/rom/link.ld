@@ -4,8 +4,9 @@ ENTRY(_start)
 
 MEMORY
 {
-    ROM (rx)  : ORIGIN = 0x000000, LENGTH = 1M
-    RAM (rwx) : ORIGIN = 0x100000, LENGTH = 0xF000  /* Leave top 4KB for BIOS */
+    ROM (rx)      : ORIGIN = 0x000000, LENGTH = 1M      /* Fixed 1 MB P-ROM */
+    RAM (rwx)     : ORIGIN = 0x100000, LENGTH = 0xF000  /* Leave top 4KB for BIOS */
+    BANK_ROM (rx) : ORIGIN = 0x200000, LENGTH = 1M      /* Switchable 1 MB P2 window (0x2FFFF0) */
 }
 
 SECTIONS

@@ -24,6 +24,7 @@
 #include <camera.h>
 #include <debug.h>
 #include <engine.h>
+#include <graphic.h>
 #include <hitbox.h>
 #include <ng_arena.h>
 #include <ng_audio.h>
@@ -31,6 +32,7 @@
 #include <ng_fix.h>
 #include <ng_input.h>
 #include <ng_palette.h>
+#include <ng_rand.h>
 #include <pool.h>
 #include <scene.h>
 #include <ui.h>
@@ -59,6 +61,7 @@
 #define SPARK_LIFE   12
 #define MAX_ENEMIES  4
 #define MAX_SPARKS   4
+#define MAX_BURST_FX 12
 #define ENEMY_HP     2
 
 /* Arenas: where the camera locks and a wave is fought */
@@ -90,6 +93,12 @@ typedef struct {
     u8 life;
 } Spark;
 
+typedef struct {
+    fixed x, y;
+    fixed vx, vy;
+    u8 life;
+} BurstParticle;
+
 typedef struct BrawlerState {
     NGMenuHandle menu;
     NGSceneMenu scene_menu;
@@ -114,6 +123,7 @@ typedef struct BrawlerState {
 
     NGPool enemies;
     NGPool sparks;
+    BurstParticle burst[MAX_BURST_FX];
 } BrawlerState;
 
 static BrawlerState *state;
@@ -141,7 +151,7 @@ static void spawn_enemy(u16 seed) {
     fixed cam = arena_camera_x(state->arena);
     u8 from_left = (u8)(seed & 1);
     e->x = cam + (from_left ? -FIGHTER_HALF_W : FIX(320) + FIGHTER_HALF_W);
-    e->y = FLOOR_TOP + FIX((seed * 37) % 52);
+    e->y = FLOOR_TOP + FIX(NGRandRange(0, 52));
     e->dir = from_left ? 1 : -1;
     e->hp = ENEMY_HP;
     e->flash = 0;
@@ -153,11 +163,24 @@ static void spawn_enemy(u16 seed) {
 
 static void spawn_spark(fixed x, fixed y) {
     Spark *s = NGPoolSpawn(&state->sparks);
-    if (!s) {
-        return;
+    if (s) {
+        s->life = SPARK_LIFE;
+        NGActorSetPos(s->actor, x, y);
     }
-    s->life = SPARK_LIFE;
-    NGActorSetPos(s->actor, x, y);
+
+    /* Fast immediate-mode impact particles via NGSpriteBatch */
+    u8 spawned = 0;
+    for (u8 i = 0; i < MAX_BURST_FX && spawned < 3; i++) {
+        BurstParticle *p = &state->burst[i];
+        if (p->life > 0)
+            continue;
+        p->x = x;
+        p->y = y;
+        p->vx = NGRandRangeFix(FIX(-2.5), FIX(2.5));
+        p->vy = NGRandRangeFix(FIX(-3.0), FIX(-0.5));
+        p->life = (u8)NGRandRange(8, 13);
+        spawned++;
+    }
 }
 
 /* Nothing is alive between waves, so the pools can simply be emptied. */
@@ -205,6 +228,27 @@ static void update_sparks(void) {
         if (--s->life == 0) {
             NGPoolRetire(&state->sparks, s);
         }
+    }
+
+    u32 tile = NGVisualAsset_bullet.tilemap[0];
+    for (u8 i = 0; i < MAX_BURST_FX; i++) {
+        BurstParticle *p = &state->burst[i];
+        if (p->life == 0)
+            continue;
+        p->x += p->vx;
+        p->y += p->vy;
+        p->vy += FIX(0.2);
+        p->life--;
+        if (p->life == 0)
+            continue;
+
+        s16 sx, sy;
+        NGCameraWorldToScreen(p->x, p->y, &sx, &sy);
+        u8 sh = (u8)(4 + p->life);
+        if (sh > 15)
+            sh = 15;
+        NGSpriteBatchPushScaled((s16)(sx - 8), (s16)(sy - 8), tile, NGPAL_BALL_YELLOW, sh,
+                                (u8)(sh << 4));
     }
 }
 
@@ -288,6 +332,10 @@ void BrawlerInit(void) {
     state->walking = 0;
     state->arrow_timer = 0;
     state->phase_timer = 0;
+    for (u8 i = 0; i < MAX_BURST_FX; i++) {
+        state->burst[i].life = 0;
+    }
+    NGRandSeed(0xB4A1E2u);
 
     NGCameraSetPos(0, 0);
     NGCameraSetZoom(NG_CAM_ZOOM_100);

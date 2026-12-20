@@ -45,4 +45,7 @@
 /* String/memory functions (for compiler-generated calls) */
 #include <ng_string.h>
 
+/* Pseudo-random number generator */
+#include <ng_rand.h>
+
 #endif /* NG_NEOGEO_CORE_H */

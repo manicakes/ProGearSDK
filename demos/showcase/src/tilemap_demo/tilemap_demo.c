@@ -20,7 +20,9 @@
 #include <actor.h>
 #include <parallax.h>
 #include <engine.h>
+#include <graphic.h>
 #include <ng_audio.h>
+#include <ng_rand.h>
 #include <hitbox.h>
 #include <debug.h>
 #include <progear_assets.h>
@@ -46,6 +48,7 @@
  */
 #define MAX_BULLETS     4
 #define MAX_WALKERS     3
+#define MAX_SPARKS      12
 #define BULLET_SPEED    FIX(4)
 #define BULLET_LIFETIME 70
 #define WALKER_SPEED    FIX(0.4)
@@ -96,6 +99,13 @@ typedef struct {
     u8 die_timer;
 } Walker;
 
+typedef struct {
+    fixed x, y;
+    fixed vx, vy;
+    u8 life;
+    u8 pal;
+} HitSpark;
+
 typedef struct TilemapDemoState {
     NGMenuHandle menu;
     NGSceneMenu scene_menu;
@@ -110,17 +120,19 @@ typedef struct TilemapDemoState {
     fixed player_y;
     fixed player_vel_x;
     fixed player_vel_y;
+    u16 player_scale_x;
+    u16 player_scale_y;
     u8 menu_open;
     u8 switch_target;
     u8 on_ground;
     u8 coyote_timer;
-    u8 jump_buffer;
     u8 jumping;
     s8 facing;
     u8 pushback; /* frames of shove remaining */
     s8 pushback_dir;
     Bullet bullets[MAX_BULLETS];
     Walker walkers[MAX_WALKERS];
+    HitSpark sparks[MAX_SPARKS];
     u8 defeated;
 } TilemapDemoState;
 
@@ -228,10 +240,50 @@ static void draw_hud(void) {
                  state->defeated, MAX_WALKERS);
 }
 
+static void spawn_sparks(fixed x, fixed y, u8 count, u8 pal) {
+    u8 spawned = 0;
+    for (u8 i = 0; i < MAX_SPARKS && spawned < count; i++) {
+        HitSpark *s = &state->sparks[i];
+        if (s->life > 0)
+            continue;
+        s->x = x;
+        s->y = y;
+        s->vx = NGRandRangeFix(FIX(-2.5), FIX(2.5));
+        s->vy = NGRandRangeFix(FIX(-3.5), FIX(-0.5));
+        s->life = (u8)NGRandRange(8, 14);
+        s->pal = pal;
+        spawned++;
+    }
+}
+
+static void update_sparks(void) {
+    u32 tile = NGVisualAsset_bullet.tilemap[0];
+    for (u8 i = 0; i < MAX_SPARKS; i++) {
+        HitSpark *s = &state->sparks[i];
+        if (s->life == 0)
+            continue;
+        s->x += s->vx;
+        s->y += s->vy;
+        s->vy += FIX(0.22);
+        s->life--;
+        if (s->life == 0)
+            continue;
+
+        s16 sx, sy;
+        NGCameraWorldToScreen(s->x, s->y, &sx, &sy);
+        u8 sh = (u8)(4 + s->life);
+        if (sh > 15)
+            sh = 15;
+        u8 sv = (u8)(sh << 4);
+        NGSpriteBatchPushScaled((s16)(sx - 8), (s16)(sy - 8), tile, s->pal, sh, sv);
+    }
+}
+
 static void defeat_walker(Walker *w) {
     w->dying = 1;
     w->die_timer = DEATH_FRAMES;
     NGActorSetPalette(w->actor, NGPAL_BALL_WHITE);
+    spawn_sparks(w->x, w->y - FIX(16), 6, NGPAL_BALL_YELLOW);
     state->defeated++;
     NGSfxPlay(NGSFX_BALL_HIT);
     draw_hud();
@@ -252,6 +304,7 @@ static void walker_take_hit(Walker *w, s8 dir) {
         defeat_walker(w);
         return;
     }
+    spawn_sparks(w->x, w->y - FIX(16), 4, NGPAL_BALL_WHITE);
     walker_flash(w);
     NGSfxPlay(NGSFX_BALL_HIT);
 }
@@ -375,14 +428,19 @@ void TilemapDemoInit(void) {
     state->player_y = FIX(SPAWN_Y);
     state->player_vel_x = 0;
     state->player_vel_y = 0;
+    state->player_scale_x = NG_GRAPHIC_SCALE_ONE;
+    state->player_scale_y = NG_GRAPHIC_SCALE_ONE;
     state->on_ground = 0;
     state->coyote_timer = 0;
-    state->jump_buffer = 0;
     state->jumping = 0;
+    for (u8 i = 0; i < MAX_SPARKS; i++) {
+        state->sparks[i].life = 0;
+    }
 
-    // Offset sprite so it's centered on collision AABB
+    // Bottom-anchored so hardware squash & stretch keeps feet planted on ground
     state->player = NGActorCreate(&NGVisualAsset_ball);
-    NGActorAddToScene(state->player, state->player_x - FIX(16), state->player_y - FIX(16), 10);
+    NGActorSetAnchor(state->player, NG_ANCHOR_BOTTOM);
+    NGActorAddToScene(state->player, state->player_x, state->player_y + FIX(16), 10);
 
     NGCameraTrackActor(state->player);
     NGCameraSetDeadzone(80, 40);
@@ -508,13 +566,6 @@ u8 TilemapDemoUpdate(void) {
         else if (state->player_vel_x > 0)
             state->facing = 1;
 
-        // Jump buffering: remember presses for a few frames
-        if (NGInputPressed(NG_PLAYER_1, NG_BTN_B)) {
-            state->jump_buffer = JUMP_BUFFER_FRAMES;
-        } else if (state->jump_buffer > 0) {
-            state->jump_buffer--;
-        }
-
         if (NGInputPressed(NG_PLAYER_1, NG_BTN_A)) {
             fire_bullet();
         }
@@ -526,14 +577,18 @@ u8 TilemapDemoUpdate(void) {
             state->coyote_timer--;
         }
 
+        // Jump buffering powered by HAL 16-frame input ring buffer
         u8 can_jump = (state->on_ground || state->coyote_timer > 0);
-        u8 want_jump = (state->jump_buffer > 0);
+        u8 want_jump = NGInputBufferedPress(NG_PLAYER_1, NG_BTN_B, JUMP_BUFFER_FRAMES);
 
         if (can_jump && want_jump) {
             state->player_vel_y = JUMP_FORCE;
             state->jumping = 1;
             state->coyote_timer = 0;
-            state->jump_buffer = 0;
+            NGInputConsumeBuffer(NG_PLAYER_1, NG_BTN_B);
+            /* Stretch tall on launch (hardware per-axis SCB2 shrink) */
+            state->player_scale_x = 208;
+            state->player_scale_y = NG_GRAPHIC_SCALE_ONE;
         }
 
         // Variable jump height: release A early to cut jump short
@@ -558,10 +613,27 @@ u8 TilemapDemoUpdate(void) {
         }
 
         // Resolve collision against the level tilemap
+        u8 was_on_ground = state->on_ground;
         u8 coll =
             NGTilemapResolveAABB(state->tilemap, &state->player_x, &state->player_y, PLAYER_HALF_W,
                                  PLAYER_HALF_H, &state->player_vel_x, &state->player_vel_y);
         state->on_ground = (coll & NG_COLL_BOTTOM) ? 1 : 0;
+
+        /* Squash wide on landing, then ease both axes back to 1.0x */
+        if (!was_on_ground && state->on_ground) {
+            state->player_scale_x = NG_GRAPHIC_SCALE_ONE;
+            state->player_scale_y = 196;
+        }
+        if (state->player_scale_x < NG_GRAPHIC_SCALE_ONE) {
+            state->player_scale_x = (u16)(state->player_scale_x + 8);
+            if (state->player_scale_x > NG_GRAPHIC_SCALE_ONE)
+                state->player_scale_x = NG_GRAPHIC_SCALE_ONE;
+        }
+        if (state->player_scale_y < NG_GRAPHIC_SCALE_ONE) {
+            state->player_scale_y = (u16)(state->player_scale_y + 10);
+            if (state->player_scale_y > NG_GRAPHIC_SCALE_ONE)
+                state->player_scale_y = NG_GRAPHIC_SCALE_ONE;
+        }
 
         if (state->player_x < PLAYER_HALF_W) {
             state->player_x = PLAYER_HALF_W;
@@ -580,7 +652,8 @@ u8 TilemapDemoUpdate(void) {
             state->player_vel_y = 0;
         }
 
-        NGActorSetPos(state->player, state->player_x - FIX(16), state->player_y - FIX(16));
+        NGActorSetPos(state->player, state->player_x, state->player_y + FIX(16));
+        NGActorSetScale(state->player, state->player_scale_x, state->player_scale_y);
 
         /* Box overlay: clear last frame's cells, then redraw */
         NGDebugClearBoxes();
@@ -600,6 +673,7 @@ u8 TilemapDemoUpdate(void) {
         update_bullets();
         update_walkers();
         resolve_hits();
+        update_sparks();
     }
 
     return state->switch_target;

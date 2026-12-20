@@ -25,6 +25,7 @@
 #include <ng_palette.h>
 #include <ng_hardware.h>
 #include <ng_interrupt.h>
+#include <ng_string.h>
 
 /* ============================================================
  * Constants
@@ -2046,10 +2047,7 @@ void _NGGraphicApplyPause(u8 paused) {
  */
 void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
     s16 delta[SCREEN_HEIGHT + 1];
-
-    for (u16 i = 0; i <= SCREEN_HEIGHT; i++) {
-        delta[i] = 0;
-    }
+    memset(delta, 0, sizeof(delta));
 
     for (u8 i = 0; i < render_count; i++) {
         NGGraphic *g = &graphics[render_order[i]];
@@ -2103,18 +2101,22 @@ void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
         delta[y1] = (s16)(delta[y1] - 1);
     }
 
-    u16 peak = 0;
+    s16 peak = 0;
     u16 peak_line = 0;
     s16 run = 0;
+    const s16 *dp = delta;
     for (u16 y = 0; y < SCREEN_HEIGHT; y++) {
-        run = (s16)(run + delta[y]);
-        if (run > (s16)peak) {
-            peak = (u16)run;
-            peak_line = y;
+        s16 d = *dp++;
+        if (d != 0) {
+            run = (s16)(run + d);
+            if (run > peak) {
+                peak = run;
+                peak_line = y;
+            }
         }
     }
 
-    *out_peak = peak;
+    *out_peak = (u16)peak;
     *out_line = peak_line;
 }
 

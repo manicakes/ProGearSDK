@@ -20,11 +20,15 @@ $(BUILD_DIR)/test_math: test_math.c ../core/src/ng_math.c ../progear/src/physics
 $(BUILD_DIR)/test_terrain: test_terrain.c ../core/src/ng_arena.c ../core/src/ng_math.c ../progear/src/tilemap.c ../progear/src/physics.c | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_terrain.c ../core/src/ng_arena.c ../core/src/ng_math.c ../progear/src/tilemap.c ../progear/src/physics.c -o $@
 
-test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain
+$(BUILD_DIR)/test_phase3: test_phase3.c ../core/src/ng_rand.c ../hal/src/ng_input.c | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_phase3.c ../core/src/ng_rand.c ../hal/src/ng_input.c -o $@
+
+test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3
 	@echo "=== Running Host Unit Tests ==="
 	@./$(BUILD_DIR)/test_hal
 	@./$(BUILD_DIR)/test_math
 	@./$(BUILD_DIR)/test_terrain
+	@./$(BUILD_DIR)/test_phase3
 	@python3 -m unittest discover -s . -p "test_*.py" -v
 
 clean:

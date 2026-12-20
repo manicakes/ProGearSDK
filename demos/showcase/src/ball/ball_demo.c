@@ -20,6 +20,7 @@
 #include <ng_palette.h>
 #include <ng_color.h>
 #include <ng_math.h>
+#include <ng_rand.h>
 #include <ng_interrupt.h>
 #include <ng_sprite.h>
 #include <graphic.h>
@@ -55,7 +56,6 @@ typedef struct BallDemoState {
     u8 is_night;
     NGLightingLayerHandle night_preset;
     u16 lightning_timer;
-    u16 rng_state;
 
     /* Raster effects */
     NGGraphic *rain_overlay; /* Transparent streak overlay for storm mode */
@@ -137,11 +137,11 @@ static void raster_fx_handler(void) {
             break;
 
         case FX_RAIN:
-            /* Linear shear: each band shifts a little further right,
-             * turning the overlay's vertical dashes into diagonal streaks */
+            /* Linear shear via sticky-chained strip: single SCB4 write shifts
+             * all 24 columns together into diagonal falling rain streaks */
             if (raster_band < RAIN_BANDS && rain_count > 0) {
                 s16 x = (s16)(RAIN_X + ((rain_x_phase + raster_band * RAIN_SHEAR) & RAIN_X_WRAP));
-                NGSpriteXSetSpaced(rain_first, rain_count, x, 16);
+                NGSpriteXSet(rain_first, x);
                 raster_band++;
                 if (raster_band < RAIN_BANDS) {
                     NGTimerSetReload(NGTimerScanlineToReload(RAIN_BAND_LINES));
@@ -173,10 +173,9 @@ static void update_raster_fx(void) {
         if (NGGraphicGetSpriteRange(state->rain_overlay, &first, &count)) {
             rain_first = first;
             rain_count = count;
-            /* The overlay is not scene-managed, so its vertical scroll
-             * (SCB3) and top-of-frame X are written here during VBlank */
-            NGSpriteYSetUniform(first, count, (s16)(rain_y_phase - 64), RAIN_ROWS);
-            NGSpriteXSetSpaced(first, count, (s16)(RAIN_X + rain_x_phase), 16);
+            /* Chained overlay: one SCB3 write for Y scroll + one SCB4 write for top X */
+            NGSpriteYSet(first, (s16)(rain_y_phase - 64), RAIN_ROWS);
+            NGSpriteXSet(first, (s16)(RAIN_X + rain_x_phase));
         } else {
             rain_count = 0; /* Not allocated until first draw */
         }
@@ -245,22 +244,12 @@ static void set_menu_open(u8 open) {
     }
 }
 
-/* Simple pseudo-random number generator */
-static u16 ball_demo_rand(void) {
-    state->rng_state = (u16)(state->rng_state * 25173 + 13849);
-    return state->rng_state;
-}
-
-static u16 ball_demo_rand_range(u16 min, u16 max) {
-    return (u16)(min + (ball_demo_rand() % (max - min + 1)));
-}
-
 static void update_lightning(void) {
     if (state->lightning_timer > 0) {
         state->lightning_timer--;
     }
     if (state->lightning_timer == 0) {
-        u8 flash_type = (u8)(ball_demo_rand() % 3);
+        s16 flash_type = NGRandRange(0, 2);
         if (flash_type == 0) {
             NGLightingFlash(25, 25, 30, 4);
         } else if (flash_type == 1) {
@@ -269,8 +258,7 @@ static void update_lightning(void) {
         } else {
             NGLightingFlash(12, 12, 18, 8);
         }
-        state->lightning_timer =
-            ball_demo_rand_range(LIGHTNING_MIN_INTERVAL, LIGHTNING_MAX_INTERVAL);
+        state->lightning_timer = (u16)NGRandRange(LIGHTNING_MIN_INTERVAL, LIGHTNING_MAX_INTERVAL);
     }
 }
 
@@ -294,8 +282,7 @@ static void update_day_night_cycle(void) {
         /* Use pre-baked night preset - zero CPU palette transforms! */
         state->night_preset =
             NGLightingPushPreset(NG_LIGHTING_PREBAKED_NIGHT, NIGHT_TRANSITION_FRAMES);
-        state->lightning_timer =
-            ball_demo_rand_range(LIGHTNING_MIN_INTERVAL, LIGHTNING_MAX_INTERVAL);
+        state->lightning_timer = (u16)NGRandRange(LIGHTNING_MIN_INTERVAL, LIGHTNING_MAX_INTERVAL);
         BallSystemSetGravity(state->balls, FIX(-1));
     }
     /* Transition to day */
@@ -325,7 +312,7 @@ void BallDemoInit(void) {
     state->is_night = 0;
     state->night_preset = NG_LIGHTING_INVALID;
     state->lightning_timer = 0;
-    state->rng_state = 12345;
+    NGRandSeed(12345);
 
     NGPalSetBackdrop(NG_COLOR_BLACK);
 
@@ -356,6 +343,7 @@ void BallDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_REPEAT,
         .layer = NG_GRAPHIC_LAYER_FOREGROUND,
         .z_order = 255,
+        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->rain_overlay = NGGraphicCreate(&rain_cfg);
     NGGraphicSetSource(state->rain_overlay, &NGVisualAsset_rain_streaks, NGPAL_RAIN_STREAKS);

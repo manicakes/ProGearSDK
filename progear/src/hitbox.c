@@ -56,34 +56,7 @@ u8 NGActorBoxCount(NGActorHandle actor, u8 kinds) {
     return n;
 }
 
-typedef struct {
-    const NGVisualAsset *asset;
-    const NGFrameBoxes *fb;
-    s16 origin_x;
-    s16 origin_y;
-    s16 width_px;
-    s16 height_px;
-    u8 h_flip;
-    u8 v_flip;
-} ActorBoxCtx;
-
-static u8 init_box_ctx(NGActorHandle actor, u8 kinds, ActorBoxCtx *ctx) {
-    if (!frame_boxes_for(actor, &ctx->asset, &ctx->fb))
-        return 0;
-    if (!(ctx->fb->kinds & kinds))
-        return 0;
-
-    NGPoint anchor = NGActorGetAnchorPixels(actor);
-    ctx->origin_x = (s16)(FIX_INT(NGActorGetX(actor)) - anchor.x);
-    ctx->origin_y = (s16)(FIX_INT(NGActorGetY(actor)) - anchor.y);
-    ctx->width_px = (s16)ctx->asset->width_pixels;
-    ctx->height_px = (s16)ctx->asset->height_pixels;
-    ctx->h_flip = _NGActorGetHFlip(actor);
-    ctx->v_flip = _NGActorGetVFlip(actor);
-    return 1;
-}
-
-static inline void resolve_box_ctx(const ActorBoxCtx *ctx, const NGBox *b, NGRect *out) {
+static inline void resolve_box_ctx(const NGActorBoxSnap *ctx, const NGBox *b, NGRect *out) {
     s16 local_x = ctx->h_flip ? (s16)(ctx->width_px - b->x - (s16)b->w) : b->x;
     s16 local_y = ctx->v_flip ? (s16)(ctx->height_px - b->y - (s16)b->h) : b->y;
     out->x = (s16)(ctx->origin_x + local_x);
@@ -93,8 +66,8 @@ static inline void resolve_box_ctx(const ActorBoxCtx *ctx, const NGBox *b, NGRec
 }
 
 u8 NGActorGetBox(NGActorHandle actor, u8 kinds, u8 index, NGRect *out) {
-    ActorBoxCtx ctx;
-    if (!out || !init_box_ctx(actor, kinds, &ctx))
+    NGActorBoxSnap ctx;
+    if (!out || !_NGActorGetBoxSnap(actor, kinds, &ctx))
         return 0;
 
     const NGBox *boxes = &ctx.asset->boxes[ctx.fb->first_box];
@@ -143,8 +116,8 @@ u8 NGRectOverlap(const NGRect *a, const NGRect *b, NGRect *out) {
 }
 
 u8 NGActorOverlap(NGActorHandle a, u8 kinds_a, NGActorHandle b, u8 kinds_b, NGRect *out) {
-    ActorBoxCtx ctx_a, ctx_b;
-    if (!init_box_ctx(a, kinds_a, &ctx_a) || !init_box_ctx(b, kinds_b, &ctx_b))
+    NGActorBoxSnap ctx_a, ctx_b;
+    if (!_NGActorGetBoxSnap(a, kinds_a, &ctx_a) || !_NGActorGetBoxSnap(b, kinds_b, &ctx_b))
         return 0;
 
     const NGBox *boxes_a = &ctx_a.asset->boxes[ctx_a.fb->first_box];
@@ -197,7 +170,7 @@ void NGCombatClearPair(NGActorHandle attacker, NGActorHandle defender) {
     g_hit_set[atk_slot][def_slot >> 3] &= (u8) ~(1u << (def_slot & 7));
 }
 
-static u8 strike_against_ctx(const ActorBoxCtx *atk_ctx, const ActorBoxCtx *def_ctx, u8 kind,
+static u8 strike_against_ctx(const NGActorBoxSnap *atk_ctx, const NGActorBoxSnap *def_ctx, u8 kind,
                              NGHit *hit) {
     const NGBox *atk_boxes = &atk_ctx->asset->boxes[atk_ctx->fb->first_box];
     const NGBox *def_boxes = &def_ctx->asset->boxes[def_ctx->fb->first_box];
@@ -246,10 +219,10 @@ NGStrikeResult NGCombatStrikeEx(NGActorHandle attacker, NGActorHandle defender, 
     if (hit_set_test(atk_slot, def_slot))
         return NG_STRIKE_NONE;
 
-    ActorBoxCtx atk_ctx, def_ctx;
-    if (!init_box_ctx(attacker, NG_BOX_HIT, &atk_ctx))
+    NGActorBoxSnap atk_ctx, def_ctx;
+    if (!_NGActorGetBoxSnap(attacker, NG_BOX_HIT, &atk_ctx))
         return NG_STRIKE_NONE;
-    if (!init_box_ctx(defender, NG_BOX_GUARD | NG_BOX_HURT, &def_ctx))
+    if (!_NGActorGetBoxSnap(defender, NG_BOX_GUARD | NG_BOX_HURT, &def_ctx))
         return NG_STRIKE_NONE;
 
     if ((def_ctx.fb->kinds & NG_BOX_GUARD) &&

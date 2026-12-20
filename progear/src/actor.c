@@ -433,6 +433,39 @@ u8 _NGActorGetVFlip(NGActorHandle handle) {
     return actor ? actor->v_flip : 0;
 }
 
+u8 _NGActorGetBoxSnap(NGActorHandle handle, u8 kinds, NGActorBoxSnap *out) {
+    Actor *actor = resolve_actor(handle);
+    if (!actor || !actor->asset)
+        return 0;
+
+    const NGVisualAsset *asset = actor->asset;
+    if (!asset->boxes || !asset->frame_boxes)
+        return 0;
+
+    u16 frame;
+    if (actor->manual_frame || !asset->anims || actor->anim_index >= asset->anim_count) {
+        frame = actor->anim_frame;
+    } else {
+        frame = anim_frame_at(&asset->anims[actor->anim_index], actor->anim_frame);
+    }
+    if (frame >= asset->frame_count)
+        return 0;
+
+    const NGFrameBoxes *fb = &asset->frame_boxes[frame];
+    if (!(fb->kinds & kinds))
+        return 0;
+
+    out->asset = asset;
+    out->fb = fb;
+    out->origin_x = (s16)(FIX_INT(actor->x) - actor->anchor_x);
+    out->origin_y = (s16)(FIX_INT(actor->y) - actor->anchor_y);
+    out->width_px = (s16)asset->width_pixels;
+    out->height_px = (s16)asset->height_pixels;
+    out->h_flip = actor->h_flip;
+    out->v_flip = actor->v_flip;
+    return 1;
+}
+
 void NGActorSetPos(NGActorHandle handle, fixed x, fixed y) {
     Actor *actor = resolve_actor(handle);
     if (!actor)
