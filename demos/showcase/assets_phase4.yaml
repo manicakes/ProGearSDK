@@ -28,3 +28,16 @@ visual_assets:
     source: assets/crystal_auto4.png
     frame_size: [32, 32]
     auto_anim: 4
+
+  # Phase 4C: Articulated Skeletal Boss (FK/IK limbs + Verlet energy tail)
+  - name: boss_core
+    source: assets/boss_core.png
+
+  - name: boss_joint
+    source: assets/boss_joint.png
+
+  - name: boss_claw
+    source: assets/boss_claw.png
+
+  - name: boss_tail
+    source: assets/boss_tail.png

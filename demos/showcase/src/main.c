@@ -18,6 +18,7 @@
 #include "brawler/brawler.h"
 #include "copper_demo/copper_demo.h"
 #include "dynlight_demo/dynlight_demo.h"
+#include "rig_demo/rig_demo.h"
 
 int main(void) {
     NGEngineInit();
@@ -37,6 +38,7 @@ int main(void) {
                      CopperDemoCleanup);
     NGScreenRegister(DEMO_ID_DYNLIGHT, "Dynamic Lighting", DynLightDemoInit, DynLightDemoUpdate,
                      DynLightDemoCleanup);
+    NGScreenRegister(DEMO_ID_RIG, "Skeletal Boss", RigDemoInit, RigDemoUpdate, RigDemoCleanup);
 
     NGScreenStart(DEMO_ID_BALL);
 

@@ -51,7 +51,8 @@ C_SOURCES = $(SRC_DIR)/lighting.c \
             $(SRC_DIR)/hitbox.c \
             $(SRC_DIR)/debug.c \
             $(SRC_DIR)/pool.c \
-            $(SRC_DIR)/dynlight.c
+            $(SRC_DIR)/dynlight.c \
+            $(SRC_DIR)/rig.c
 
 H_SOURCES = $(wildcard $(INC_DIR)/*.h)
 

@@ -71,6 +71,7 @@
 #include <dynlight.h>
 
 /* UI and animation */
+#include <rig.h>
 #include <spring.h>
 #include <ui.h>
 

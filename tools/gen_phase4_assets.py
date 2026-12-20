@@ -339,13 +339,155 @@ def gen_crystal_auto4():
     img.save(OUT_DIR / "crystal_auto4.png")
 
 
+def gen_boss_rig_assets():
+    """Generate articulated Mecha-Dragon boss parts for Phase 4C Skeletal Boss scene."""
+    # 1. boss_core.png (64x64): Armored hexagonal reactor hull with crimson trim & cyan eye core
+    w, h = 64, 64
+    core = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    cpx = core.load()
+    # Clean 13-color palette (gunmetal ramp + crimson trim + glowing cyan core)
+    METAL = [
+        (24, 28, 42, 255),
+        (46, 54, 78, 255),
+        (78, 90, 122, 255),
+        (124, 140, 178, 255),
+        (192, 210, 238, 255),
+    ]
+    CRIMSON = [(110, 20, 34, 255), (188, 36, 54, 255), (248, 86, 86, 255)]
+    CYAN = [(24, 148, 218, 255), (86, 224, 255, 255), (232, 252, 255, 255)]
+    GOLD = (248, 206, 82, 255)
+
+    for y in range(h):
+        for x in range(w):
+            dx = x - 31.5
+            dy = y - 31.5
+            ax = abs(dx)
+            ay = abs(dy)
+            # Swept armored mecha-dragon silhouette (horns + wide shoulders + lower carapace)
+            in_body = (ax * 0.85 + ay * 0.95) < 33.0 and ax < 29.0 and ay < 28.0
+            in_horn = (y < 14 and ax > 10.0 and ax < 22.0 and (ax - (14 - y) * 0.7) < 16.0)
+            if not (in_body or in_horn):
+                continue
+
+            # Lighting direction from upper-left
+            shade = 0.55 - (dx * 0.012) - (dy * 0.014)
+            dist_c = math.sqrt(dx * dx + (dy - 4.0) ** 2)
+
+            if dist_c < 9.5:
+                # Glowing central reactor core
+                if dist_c < 3.6:
+                    cpx[x, y] = CYAN[2]
+                elif dist_c < 6.4:
+                    cpx[x, y] = CYAN[1]
+                elif dist_c < 8.2:
+                    cpx[x, y] = CYAN[0]
+                else:
+                    cpx[x, y] = GOLD
+            elif abs(dy + 11.0) < 3.2 and ax < 14.0 and ax > 2.5:
+                # Twin glowing crimson optical visor slits
+                cpx[x, y] = CRIMSON[2] if ax < 9.0 else CRIMSON[1]
+            elif in_horn:
+                cpx[x, y] = GOLD if dy < -24.0 else CRIMSON[1]
+            else:
+                # Armor panel seams and beveled rim
+                edge = max(ax / 29.0, ay / 28.0, (ax * 0.85 + ay * 0.95) / 33.0)
+                if edge > 0.88:
+                    cpx[x, y] = METAL[0]
+                elif edge > 0.78 and (ay < 12.0 or dy > 8.0):
+                    cpx[x, y] = CRIMSON[1] if shade > 0.45 else CRIMSON[0]
+                elif abs(dx) < 1.3 or abs(dy + 4.0) < 1.1:
+                    cpx[x, y] = METAL[0]
+                else:
+                    lvl = max(0, min(4, int(shade * 4.8)))
+                    cpx[x, y] = METAL[lvl]
+    core.save(OUT_DIR / "boss_core.png")
+
+    # 2. boss_joint.png (16x16): Shaded metallic limb segment / shoulder sphere
+    joint = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    jpx = joint.load()
+    for y in range(16):
+        for x in range(16):
+            dx = x - 7.5
+            dy = y - 7.5
+            r = math.sqrt(dx * dx + dy * dy)
+            if r > 7.4:
+                continue
+            if r > 6.3:
+                jpx[x, y] = METAL[0]
+            else:
+                # Specular highlight toward top-left
+                hl = math.sqrt((dx + 2.3) ** 2 + (dy + 2.3) ** 2)
+                if hl < 2.2:
+                    jpx[x, y] = METAL[4]
+                elif hl < 4.5:
+                    jpx[x, y] = METAL[3]
+                elif r < 2.8:
+                    jpx[x, y] = CRIMSON[2]
+                elif dx + dy < 2.5:
+                    jpx[x, y] = METAL[2]
+                else:
+                    jpx[x, y] = METAL[1]
+    joint.save(OUT_DIR / "boss_joint.png")
+
+    # 3. boss_claw.png (16x16): Plasma gauntlet / diamond pincer claw
+    claw = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    clpx = claw.load()
+    CLAW_HOT = [(186, 48, 20, 255), (248, 134, 34, 255), (255, 224, 96, 255), (255, 252, 224, 255)]
+    for y in range(16):
+        for x in range(16):
+            dx = x - 7.5
+            dy = y - 7.5
+            r = abs(dx) + abs(dy)
+            if r > 8.2:
+                continue
+            if r > 7.0:
+                clpx[x, y] = CLAW_HOT[0]
+            elif r > 5.0:
+                clpx[x, y] = CLAW_HOT[1]
+            elif r > 2.6:
+                clpx[x, y] = CLAW_HOT[2]
+            else:
+                clpx[x, y] = CLAW_HOT[3]
+    claw.save(OUT_DIR / "boss_claw.png")
+
+    # 4. boss_tail.png (16x16): Glowing electric cyan-violet energy tail orb
+    tail = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    tpx = tail.load()
+    TAIL_PAL = [
+        (36, 18, 84, 255),
+        (92, 34, 168, 255),
+        (36, 152, 232, 255),
+        (114, 234, 255, 255),
+        (244, 254, 255, 255),
+    ]
+    for y in range(16):
+        for x in range(16):
+            dx = x - 7.5
+            dy = y - 7.5
+            r = math.sqrt(dx * dx + dy * dy)
+            if r > 7.3:
+                continue
+            if r > 6.1:
+                tpx[x, y] = TAIL_PAL[0]
+            elif r > 4.6:
+                tpx[x, y] = TAIL_PAL[1]
+            elif r > 3.1:
+                tpx[x, y] = TAIL_PAL[2]
+            elif r > 1.6:
+                tpx[x, y] = TAIL_PAL[3]
+            else:
+                tpx[x, y] = TAIL_PAL[4]
+    tail.save(OUT_DIR / "boss_tail.png")
+
+
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     gen_highcolor_vista()
     gen_emblem_normal_lit()
     gen_orb_normal_lit()
     gen_crystal_auto4()
-    print(f"Generated Phase 4B showcase assets in {OUT_DIR}")
+    gen_boss_rig_assets()
+    print(f"Generated Phase 4 showcase assets in {OUT_DIR}")
 
 
 if __name__ == "__main__":

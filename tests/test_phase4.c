@@ -16,6 +16,7 @@
 #include <ng_copper.h>
 #include <ng_sprite.h>
 #include <dynlight.h>
+#include <rig.h>
 
 /* Stubs for HAL timer & palette queue calls referenced by ng_copper.c / dynlight.c */
 static u8 stub_timer_enabled = 0;
@@ -36,6 +37,29 @@ void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
     for (int i = 0; i < NG_PAL_SIZE; i++) {
         stub_queued_pal[i] = colors[i];
     }
+}
+
+typedef struct {
+    s16 x, y;
+    u32 tile;
+    u8 pal, sh, sv;
+} StubBatchCall;
+static StubBatchCall stub_batch[64];
+static u8 stub_batch_count = 0;
+
+u8 NGSpriteBatchPushScaled(s16 screen_x, s16 screen_y, u32 scb1_entry, u8 palette, u8 shrink_h,
+                           u8 shrink_v) {
+    if (stub_batch_count < 64) {
+        stub_batch[stub_batch_count].x = screen_x;
+        stub_batch[stub_batch_count].y = screen_y;
+        stub_batch[stub_batch_count].tile = scb1_entry;
+        stub_batch[stub_batch_count].pal = palette;
+        stub_batch[stub_batch_count].sh = shrink_h;
+        stub_batch[stub_batch_count].sv = shrink_v;
+        stub_batch_count++;
+        return 1;
+    }
+    return 0;
 }
 
 static int g_failures = 0;
@@ -165,9 +189,80 @@ static void test_dynlight_normal_shading(void) {
     ASSERT_EQ(NGColorGetRed(spec_pal[3]) >= 28, 1, "Front-facing facet catches bright specular");
 }
 
+static void test_rig_fk_ik_and_verlet(void) {
+    /* 1. Hierarchical FK propagation & rotation inheritance */
+    NGRig rig;
+    NGRigInit(&rig);
+    s8 p0 = NGRigAddPart(&rig, NG_RIG_NO_PARENT, 20, 0x00010000u, 16);
+    s8 p1 = NGRigAddPart(&rig, p0, 20, 0x00020000u, 17);
+    ASSERT_EQ(p0, 0, "Root part gets index 0");
+    ASSERT_EQ(p1, 1, "Child part gets index 1");
+
+    /* p0 points +X (angle 0), p1 turns +90 deg (angle 64) -> world angle 64 (+Y) */
+    NGRigSetPartAngle(&rig, 0, ANGLE_0, 0);
+    NGRigSetPartAngle(&rig, 1, ANGLE_90, 1);
+    NGRigUpdate(&rig, 100, 50);
+
+    ASSERT_EQ(rig.parts[0].world_x, 120, "FK root part X = 100 + 20");
+    ASSERT_EQ(rig.parts[0].world_y, 50, "FK root part Y = 50");
+    ASSERT_EQ(rig.parts[1].world_x, 120, "FK child part X inherits parent X");
+    ASSERT_EQ(rig.parts[1].world_y, 70, "FK child part Y = 50 + 20 (+Y)");
+
+    /* 2. Analytical 2-bone IK solver: reachable target (40, 0) with L1=40, L2=40 */
+    angle_t a1 = 0, a2 = 0;
+    NGRigSolveIK2(100, 100, 140, 100, 40, 40, 1, &a1, &a2);
+    s16 ex = (s16)(100 + (s16)(((s32)40 * (s16)(NGCos(a1) >> 8)) >> 8));
+    s16 ey = (s16)(100 + (s16)(((s32)40 * (s16)(NGSin(a1) >> 8)) >> 8));
+    s16 hx = (s16)(ex + (s16)(((s32)40 * (s16)(NGCos(a2) >> 8)) >> 8));
+    s16 hy = (s16)(ey + (s16)(((s32)40 * (s16)(NGSin(a2) >> 8)) >> 8));
+    ASSERT_EQ(abs(hx - 140) <= 3, 1, "IK2 hand X reaches target within 3px");
+    ASSERT_EQ(abs(hy - 100) <= 3, 1, "IK2 hand Y reaches target within 3px");
+    ASSERT_EQ(ey > 120, 1, "IK2 bend_dir +1 bows elbow in +Y direction");
+
+    /* Opposite bend direction (-1) must bow elbow on the other side */
+    angle_t b1 = 0, b2 = 0;
+    NGRigSolveIK2(100, 100, 140, 100, 40, 40, -1, &b1, &b2);
+    s16 ey_neg = (s16)(100 + (s16)(((s32)40 * (s16)(NGSin(b1) >> 8)) >> 8));
+    ASSERT_EQ(ey_neg < 80, 1, "IK2 bend_dir -1 bows elbow in -Y direction");
+
+    /* Out-of-reach target extends straight along target ray */
+    angle_t ext1 = 0, ext2 = 0;
+    NGRigSolveIK2(100, 100, 300, 100, 40, 40, 1, &ext1, &ext2);
+    ASSERT_EQ(ext1, ANGLE_0, "Out-of-reach IK2 upper limb aims at target");
+    ASSERT_EQ(ext2, ANGLE_0, "Out-of-reach IK2 lower limb aims at target");
+
+    /* 3. Verlet chain simulation & batch submission */
+    NGVerletChain chain;
+    NGVerletInit(&chain, 8, 160, 80, 10, 6);
+    NGVerletImpulse(&chain, 32, 0);
+    for (int f = 0; f < 20; f++) {
+        NGVerletPinHead(&chain, (s16)(160 + f), 80);
+        NGVerletUpdate(&chain);
+    }
+    ASSERT_EQ(chain.nodes[0].x >> NG_VERLET_SHIFT, 179, "Verlet pinned head tracks anchor X");
+    ASSERT_EQ(chain.nodes[0].y >> NG_VERLET_SHIFT, 80, "Verlet pinned head tracks anchor Y");
+    /* Verify segment length constraint stays near rest length (10px = 160 in 12.4) */
+    s16 seg_dx = (s16)((chain.nodes[1].x - chain.nodes[0].x) >> NG_VERLET_SHIFT);
+    s16 seg_dy = (s16)((chain.nodes[1].y - chain.nodes[0].y) >> NG_VERLET_SHIFT);
+    u16 seg_d = NGSqrt((u32)(seg_dx * seg_dx + seg_dy * seg_dy));
+    ASSERT_EQ(seg_d >= 8 && seg_d <= 12, 1, "Verlet distance constraint preserves segment length");
+
+    stub_batch_count = 0;
+    NGRigDrawBatch(&rig, 0, 0);
+    ASSERT_EQ(stub_batch_count, 2, "NGRigDrawBatch emits 1 batch sprite per visible part");
+
+    stub_batch_count = 0;
+    NGVerletDrawBatch(&chain, 0, 0, 0x00100000u, 20, 0x00200000u, 21, 14, 7);
+    ASSERT_EQ(stub_batch_count, 7, "NGVerletDrawBatch emits count-1 sprites");
+    ASSERT_EQ(stub_batch[0].sh, 14, "Verlet head sprite uses head_shrink_h");
+    ASSERT_EQ(stub_batch[6].sh, 7, "Verlet tip sprite tapers to tail_shrink_h");
+    ASSERT_EQ(stub_batch[6].pal, 21, "Verlet tip sprite uses tip_pal");
+}
+
 int main(void) {
     test_copper_abi_and_builder();
     test_dynlight_normal_shading();
+    test_rig_fk_ik_and_verlet();
 
     if (g_failures > 0) {
         fprintf(stderr, "test_phase4: %d failure(s)\n", g_failures);
