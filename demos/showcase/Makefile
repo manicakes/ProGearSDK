@@ -49,7 +49,8 @@ GAME_SOURCES = src/main.c \
                src/copper_demo/copper_demo.c \
                src/dynlight_demo/dynlight_demo.c \
                src/rig_demo/rig_demo.c \
-               src/scaler3d_demo/scaler3d_demo.c
+               src/scaler3d_demo/scaler3d_demo.c \
+               src/beatsync_demo/beatsync_demo.c
 
 # Object files
 GAME_OBJECTS = $(BUILD_DIR)/main.o \
@@ -66,6 +67,7 @@ GAME_OBJECTS = $(BUILD_DIR)/main.o \
                $(BUILD_DIR)/dynlight_demo.o \
                $(BUILD_DIR)/rig_demo.o \
                $(BUILD_DIR)/scaler3d_demo.o \
+               $(BUILD_DIR)/beatsync_demo.o \
                $(BUILD_DIR)/progear_assets.o
 
 # === ROM Output Files ===
@@ -166,6 +168,9 @@ $(BUILD_DIR)/rig_demo.o: src/rig_demo/rig_demo.c $(GEN_ASSETS_H) | $(BUILD_DIR)
 
 $(BUILD_DIR)/scaler3d_demo.o: src/scaler3d_demo/scaler3d_demo.c $(GEN_ASSETS_H) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Isrc/scaler3d_demo -c $< -o $@
+
+$(BUILD_DIR)/beatsync_demo.o: src/beatsync_demo/beatsync_demo.c $(GEN_ASSETS_H) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -Isrc/beatsync_demo -c $< -o $@
 
 # === Link ELF ===
 $(ELF_FILE): $(GAME_OBJECTS) $(SDK_LIBS) $(SDK_CRT0)

@@ -21,6 +21,7 @@
  * - 0x31: Pause music (ADPCM-B or sequenced song)
  * - 0x32: Resume music (ADPCM-B or sequenced song)
  * - 0x33: Stop sequenced song only
+ * - 0x34/0x35: Ping-pong beat-sync telemetry query (FM/Drum/SSG hits + beat)
  * - 0x38-0x3D: Stop SFX channel 0-5
  * - 0x3E: Stop all non-drum SFX channels
  * - 0x40, idx: Play SFX 0-255 (center pan)
@@ -32,6 +33,7 @@
  * - 0x48, vol: Set music volume 0-255 (ADPCM-B + sequenced FM/SSG/drums)
  * - 0x49, frames: Fade music out over 1-255 frames (60Hz Timer A)
  * - 0x4A, frames: Fade music in over 1-255 frames (60Hz Timer A)
+ * - 0x4B, amount: Set live YM2610 FM modulator low-pass filter (0-63)
  * - 0x60, ch, vol: Set ADPCM-A channel 0-5 volume 0-31
  * - 0x61, lo, hi: Set ADPCM-B Delta-N pitch live
  * - 0x62, idx, pan: Play SFX 0-255 with explicit pan
@@ -93,6 +95,18 @@ typedef struct {
     const char *name; /* Music name for debugging */
     u8 index;         /* Music index (0-127) */
 } NGMusicAsset;
+
+/**
+ * Real-time beat-sync & channel activity telemetry polled from the Z80 sequencer.
+ */
+typedef struct NGAudioBeat {
+    u8 beat;      /**< Current quarter-note beat index (0..7 across two 4/4 bars) */
+    u8 beat_edge; /**< 1 on the exact frame the quarter-note beat advances */
+    u8 bar_edge;  /**< 1 on the exact frame a new 4/4 bar starts (beat 0 or 4) */
+    u8 fm_hit;    /**< 1 if any FM channel triggered a note since last poll */
+    u8 drum_hit;  /**< 1 if any ADPCM-A drum triggered since last poll */
+    u8 ssg_hit;   /**< 1 if any SSG chiptune channel triggered since last poll */
+} NGAudioBeat;
 
 /* ============================================================================
  * Initialization
@@ -251,6 +265,30 @@ u8 NGAudioGetCurrentMusic(void);
 
 /** Get current master volume (0-15). */
 u8 NGAudioGetVolume(void);
+
+/* ============================================================================
+ * Real-Time Beat Telemetry & Live YM2610 FM Filter (Phase 4)
+ * ========================================================================== */
+
+/**
+ * Poll real-time beat position and FM/Drum/SSG note trigger flags from the Z80
+ * sequencer using an instant ping-pong NMI query (no stalls, clears hit flags).
+ * @param out Output telemetry struct (may be NULL to just clear flags)
+ * @return 1 if Z80 responded cleanly, 0 on timeout
+ */
+u8 NGAudioPollBeat(NGAudioBeat *out);
+
+/**
+ * Set live YM2610 FM modulator low-pass filter attenuation (0-63).
+ * Attenuates only FM modulator operators while leaving carriers at full volume,
+ * creating a real-time analog low-pass / underwater synth sweep across all 4 FM
+ * channels with zero 68000 overhead.
+ * @param amount Filter attenuation (0 = bright/off, 63 = maximally muffled sine)
+ */
+void NGAudioSetFMFilter(u8 amount);
+
+/** Get current live YM2610 FM modulator low-pass filter amount (0-63). */
+u8 NGAudioGetFMFilter(void);
 
 /** @} */ /* end of audio group */
 

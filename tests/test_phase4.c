@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <ng_audio.h>
 #include <ng_copper.h>
 #include <ng_sprite.h>
 #include <dynlight.h>
@@ -351,6 +352,11 @@ static void test_scaler3d_and_flipbook(void) {
     }
     ASSERT_EQ(NGFlipbookGetFrame(&fb), 3, "Once mode clamps at final frame");
     ASSERT_EQ(NGFlipbookIsFinished(&fb), 1, "Once mode sets finished flag");
+
+    /* 5. NGAudioBeat telemetry struct sanity */
+    NGAudioBeat beat = {3, 1, 0, 1, 1, 0};
+    ASSERT_EQ(beat.beat, 3, "NGAudioBeat beat field");
+    ASSERT_EQ(beat.fm_hit + beat.drum_hit + beat.ssg_hit, 2, "NGAudioBeat hit flags");
 }
 
 int main(void) {

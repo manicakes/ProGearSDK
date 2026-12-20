@@ -23,6 +23,8 @@
 #define CMD_MUSIC_PAUSE  0x31
 #define CMD_MUSIC_RESUME 0x32
 #define CMD_SONG_STOP    0x33
+#define CMD_GET_BEAT_0   0x34
+#define CMD_GET_BEAT_1   0x35
 #define CMD_SFX_STOP_CH  0x38 /* 0x38-0x3D: Stop SFX channel 0-5 */
 #define CMD_SFX_STOP_ALL 0x3E
 #define CMD_STOP_ALL     0x70
@@ -38,6 +40,7 @@
 #define CMD_MUSIC_VOL  0x48
 #define CMD_MUSIC_FOUT 0x49
 #define CMD_MUSIC_FIN  0x4A
+#define CMD_FM_FILTER  0x4B
 
 /* 3-byte commands: [opcode, arg1, arg2] */
 #define CMD_SFX_CH_VOL  0x60
@@ -49,6 +52,9 @@ static u8 current_song_index = 0xFF;
 static u8 music_paused = 0;
 static u8 master_volume = 15;
 static u8 music_volume = 255;
+static u8 fm_filter_amount = 0;
+static u8 last_beat_num = 0;
+static u8 last_beat_valid = 0;
 
 /**
  * Send one byte to the Z80 and wait for a fresh sequence-tagged ACK (0x81..0xFF).
@@ -124,6 +130,9 @@ void NGAudioInit(void) {
     current_music_index = 0xFF;
     current_song_index = 0xFF;
     music_paused = 0;
+    fm_filter_amount = 0;
+    last_beat_num = 0;
+    last_beat_valid = 0;
     NGAudioSetVolume(master_volume);
 }
 
@@ -171,6 +180,8 @@ void NGSongPlay(u8 song_index) {
     current_music_index = 0xFF;
     current_song_index = song_index;
     music_paused = 0;
+    last_beat_num = 0;
+    last_beat_valid = 0;
     audio_send_2(CMD_SONG_PLAY, song_index);
 }
 
@@ -270,4 +281,65 @@ u8 NGAudioGetCurrentMusic(void) {
 
 u8 NGAudioGetVolume(void) {
     return master_volume;
+}
+
+u8 NGAudioPollBeat(NGAudioBeat *out) {
+    /* Pick command parity whose tag (bit 6, with bit 7=0) differs from current port state */
+    u8 prev = NG_REG_SOUND;
+    u8 use_odd = ((prev & 0xC0u) == 0x00u) ? 1u : 0u;
+    u8 cmd = use_odd ? CMD_GET_BEAT_1 : CMD_GET_BEAT_0;
+    u8 expected_tag = use_odd ? 0x40u : 0x00u;
+
+    NG_REG_SOUND = cmd;
+
+    u16 timeout = 0x4000u;
+    u8 reply = 0xFFu;
+    do {
+        u8 r = NG_REG_SOUND;
+        if ((r & 0xC0u) == expected_tag) {
+            reply = r;
+            break;
+        }
+        timeout--;
+    } while (timeout > 0);
+
+    if (reply == 0xFFu) {
+        if (out) {
+            out->beat = last_beat_num;
+            out->beat_edge = 0;
+            out->bar_edge = 0;
+            out->fm_hit = 0;
+            out->drum_hit = 0;
+            out->ssg_hit = 0;
+        }
+        return 0;
+    }
+
+    u8 beat = (u8)((reply >> 3) & 0x07u);
+    u8 beat_edge = (last_beat_valid && beat != last_beat_num) ? 1u : 0u;
+    u8 bar_edge = (beat_edge && ((beat & 0x03u) == 0u)) ? 1u : 0u;
+    last_beat_num = beat;
+    last_beat_valid = 1u;
+
+    if (out) {
+        out->beat = beat;
+        out->beat_edge = beat_edge;
+        out->bar_edge = bar_edge;
+        out->fm_hit = (u8)(reply & 0x01u);
+        out->drum_hit = (u8)((reply >> 1) & 0x01u);
+        out->ssg_hit = (u8)((reply >> 2) & 0x01u);
+    }
+    return 1;
+}
+
+void NGAudioSetFMFilter(u8 amount) {
+    if (amount > 63) {
+        amount = 63;
+    }
+    fm_filter_amount = amount;
+    audio_send_2(CMD_FM_FILTER, amount);
+}
+
+u8 NGAudioGetFMFilter(void) {
+    return fm_filter_amount;
 }

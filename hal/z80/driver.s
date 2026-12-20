@@ -179,6 +179,33 @@ _nmi_check_bios:
     cp      #0x03
     jp      z, cmd_reset
 
+    ;; 0x34 / 0x35: Instant ping-pong beat telemetry query (zero YM2610 I/O!)
+    ;; Reply (bit 7 = 0): (parity << 6) | ((seq_beat_num & 7) << 3) | (seq_hit_flags & 7)
+    cp      #0x34
+    jr      z, _nmi_beat_0
+    cp      #0x35
+    jr      nz, _nmi_not_beat
+    ld      b, #0x40
+    jr      _nmi_beat_reply
+_nmi_beat_0:
+    ld      b, #0x00
+_nmi_beat_reply:
+    ld      a, (seq_beat_num)
+    and     #0x07
+    rlca
+    rlca
+    rlca
+    or      b
+    ld      b, a
+    ld      a, (seq_hit_flags)
+    and     #0x07
+    or      b
+    out     (PORT_TO_68K), a
+    xor     a
+    ld      (seq_hit_flags), a
+    jp      nmi_exit
+
+_nmi_not_beat:
     ;; Determine argument count for multi-byte opcodes:
     ;;   0x40..0x5F -> 1 arg byte
     ;;   0x60..0x6F -> 2 arg bytes
@@ -265,6 +292,10 @@ init_driver:
     ld      (seq_paused), a
     ld      (seq_ntracks), a
     ld      (seq_atten), a
+    ld      (seq_fm_filter), a
+    ld      (seq_beat_tick), a
+    ld      (seq_beat_num), a
+    ld      (seq_hit_flags), a
     ld      (fade_active), a
     ld      (timer_ctrl), a
 
@@ -615,9 +646,21 @@ _c2_49:
 _c2_4a:
     ;; 0x4A: Fade music IN over arg1 frames (1..255)
     cp      #0x4A
-    ret     nz
+    jr      nz, _c2_4b
     ld      a, c
     jp      fade_start_in
+
+_c2_4b:
+    ;; 0x4B: Set live YM2610 FM modulator low-pass filter attenuation (0..63)
+    cp      #0x4B
+    ret     nz
+    ld      a, c
+    cp      #64
+    jr      c, _c2_4b_ok
+    ld      a, #63
+_c2_4b_ok:
+    ld      (seq_fm_filter), a
+    jp      seq_refresh_volumes
 
 ;;; Dispatch 3-byte command: B = opcode, D = arg1, A = arg2
 dispatch_3byte:
@@ -1917,6 +1960,9 @@ seq_start:
     xor     a
     ld      (seq_paused), a
     ld      (seq_drum_mask), a
+    ld      (seq_beat_tick), a
+    ld      (seq_beat_num), a
+    ld      (seq_hit_flags), a
 
     ;; HL = song_table[A]
     ld      a, (seq_song)
@@ -2033,6 +2079,7 @@ _seq_init_fm:
 
     ld      a, c
     call    seq_load_instrument
+    call    seq_apply_volume
 
 _seq_init_next:
     ld      de, #SEQ_SIZE
@@ -2075,6 +2122,25 @@ seq_load_instrument:
     ld      SEQ_CARMASK (ix), a
     pop     hl
 
+    ;; Cache base operator 1..4 TL bytes (patch offset 4..7) for live FM low-pass filter
+    push    hl
+    ld      de, #4
+    add     hl, de
+    ld      a, SEQ_CH (ix)
+    and     #0x03
+    add     a, a
+    add     a, a
+    ld      e, a
+    ld      d, #0
+    push    hl
+    ld      hl, #seq_fm_base_tl
+    add     hl, de
+    ex      de, hl
+    pop     hl
+    ld      bc, #4
+    ldir
+    pop     hl
+
     ld      c, SEQ_CHOFF (ix)
     ld      a, SEQ_PORT (ix)
     call    fm_load_patch
@@ -2094,7 +2160,8 @@ seq_apply_volume:
 
     push    bc
     push    de
-    ;; Effective TL = min(127, SEQ_VOL + seq_atten)
+    push    hl
+    ;; Effective carrier TL = min(127, SEQ_VOL + seq_atten)
     ld      a, (seq_atten)
     add     a, SEQ_VOL (ix)
     cp      #128
@@ -2103,23 +2170,45 @@ seq_apply_volume:
 _sav_tl_ok:
     ld      (seq_tmp_vol), a
 
+    ;; HL = &seq_fm_base_tl[SEQ_CH * 4] for modulator low-pass filter offsets
+    ld      a, SEQ_CH (ix)
+    and     #0x03
+    add     a, a
+    add     a, a
+    ld      e, a
+    ld      d, #0
+    ld      hl, #seq_fm_base_tl
+    add     hl, de
+
     ld      c, SEQ_CARMASK (ix)
     ld      d, #0x40
     ld      e, #4
 _seq_vol_slot:
     rr      c
-    jr      nc, _seq_vol_skip
+    jr      nc, _seq_vol_mod
+    ld      a, (seq_tmp_vol)
+    jr      _seq_vol_wr
+_seq_vol_mod:
+    ;; Modulator TL = min(127, base_tl + seq_fm_filter)
+    ld      a, (seq_fm_filter)
+    add     a, (hl)
+    cp      #128
+    jr      c, _seq_vol_wr
+    ld      a, #127
+_seq_vol_wr:
+    push    af
     ld      a, d
     add     a, SEQ_CHOFF (ix)
     ld      b, a
-    ld      a, (seq_tmp_vol)
+    pop     af
     call    seq_write
-_seq_vol_skip:
+    inc     hl
     ld      a, d
     add     a, #4
     ld      d, a
     dec     e
     jr      nz, _seq_vol_slot
+    pop     hl
     pop     de
     pop     bc
     ret
@@ -2216,6 +2305,21 @@ _seq_poll_track:
     add     ix, de
     pop     bc
     djnz    _seq_poll_track
+
+    ;; Advance quarter-note beat counter (24 ticks per beat, 0..7 = two 4/4 bars)
+    ld      a, (seq_beat_tick)
+    inc     a
+    cp      #24
+    jr      c, _sp_bt_store
+    xor     a
+    ld      (seq_beat_tick), a
+    ld      a, (seq_beat_num)
+    inc     a
+    and     #0x07
+    ld      (seq_beat_num), a
+    ret
+_sp_bt_store:
+    ld      (seq_beat_tick), a
     ret
 
 seq_track_tick:
@@ -2250,7 +2354,7 @@ _seq_not_end:
     inc     hl
     ld      SEQ_DUR (ix), a
     call    seq_note_off
-    jr      _seq_store_ptr
+    jp      _seq_store_ptr
 
 _seq_not_rest:
     cp      #SEQ_OP_INST
@@ -2381,6 +2485,10 @@ seq_note_on:
     or      #0xF0
     call    ym_write_a
 
+    ;; Atomically flag FM note trigger (bit 0) for 68k beat visualizer telemetry
+    ld      hl, #seq_hit_flags
+    set     0, (hl)
+
     pop     hl
     pop     de
     pop     bc
@@ -2479,6 +2587,9 @@ _ssg_set_vol:
     ld      a, #1
     ld      SEQ_KEYON (ix), a
     call    seq_ssg_apply_vol
+    ;; Atomically flag SSG trigger (bit 2) for 68k beat visualizer telemetry
+    ld      hl, #seq_hit_flags
+    set     2, (hl)
 
 _ssg_on_done:
     pop     hl
@@ -2606,6 +2717,10 @@ _sdt_vwr:
     call    chan_bit
     ld      b, #REG_ADPCM_A_CTRL
     call    ym_write_b
+
+    ;; Atomically flag ADPCM-A drum hit (bit 1) for 68k beat visualizer telemetry
+    ld      hl, #seq_hit_flags
+    set     1, (hl)
 
     pop     hl
     pop     de
@@ -2930,6 +3045,16 @@ seq_ssg_scale:
     .ds     1
 seq_tmp_vol:
     .ds     1
+seq_fm_filter:
+    .ds     1
+seq_beat_tick:
+    .ds     1
+seq_beat_num:
+    .ds     1
+seq_hit_flags:
+    .ds     1
+seq_fm_base_tl:
+    .ds     16
 seq_tracks:
     .ds     SEQ_MAX_TRACKS * SEQ_SIZE
 

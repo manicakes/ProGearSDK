@@ -20,6 +20,7 @@
 #include "dynlight_demo/dynlight_demo.h"
 #include "rig_demo/rig_demo.h"
 #include "scaler3d_demo/scaler3d_demo.h"
+#include "beatsync_demo/beatsync_demo.h"
 
 int main(void) {
     NGEngineInit();
@@ -42,6 +43,8 @@ int main(void) {
     NGScreenRegister(DEMO_ID_RIG, "Skeletal Boss", RigDemoInit, RigDemoUpdate, RigDemoCleanup);
     NGScreenRegister(DEMO_ID_SCALER3D, "Super-Scaler 3D", Scaler3DDemoInit, Scaler3DDemoUpdate,
                      Scaler3DDemoCleanup);
+    NGScreenRegister(DEMO_ID_BEATSYNC, "Beat Visualizer", BeatSyncDemoInit, BeatSyncDemoUpdate,
+                     BeatSyncDemoCleanup);
 
     NGScreenStart(DEMO_ID_BALL);
 
