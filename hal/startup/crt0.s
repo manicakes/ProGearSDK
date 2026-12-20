@@ -13,6 +13,7 @@
     .extern ng_vblank_handler
     .extern ng_timer_handler
     .extern ng_frame_count
+    .extern ng_lspcmode_shadow
 
 | NeoCopper ASM raster command-list state (defined in ng_copper.c)
     .extern ng_copper_ptr
@@ -158,9 +159,9 @@ _vblank:
     addq.l  #1, ng_frame_count  | Increment 32-bit VBlank frame counter
     move.b  #1, 0x10FD8E        | Set vblank flag for NGWaitVBlank
 
-    | NeoCopper VBlank double-buffer swap, hardware auto-reset, and zero-jitter arm
+    | NeoCopper VBlank double-buffer swap, hardware auto-reset, and zero-drift RELOAD_ZERO arm
     tst.b   ng_copper_paused
-    bne.s   _vb_copper_done
+    bne.w   _vb_copper_done
     move.l  ng_copper_pending, %a0
     cmp.l   #0, %a0
     beq.s   _vb_copper_no_swap
@@ -169,7 +170,7 @@ _vblank:
 _vb_copper_no_swap:
     move.l  ng_copper_front, %a0
     cmp.l   #0, %a0
-    beq.s   _vb_copper_done
+    beq.w   _vb_copper_done
     move.b  ng_copper_vb_flags, %d0
     btst    #0, %d0
     beq.s   _vb_copper_no_pb
@@ -179,13 +180,41 @@ _vb_copper_no_pb:
     beq.s   _vb_copper_no_sh
     move.b  %d0, 0x3A0001       | Reset hardware shadow OFF for top of frame
 _vb_copper_no_sh:
+    move.w  #2, 0x3C000C        | Clear any stale Timer IRQ from previous frame!
     move.l  %a0, ng_copper_ptr
-    move.l  ng_copper_start_ticks, %d0
+    | Arm initial start countdown using RELOAD_WRITE, then switch to RELOAD_ZERO
+    move.w  ng_lspcmode_shadow, %d0
+    and.w   #0xFF0F, %d0
+    or.w    #0x0030, %d0        | ENABLE (0x10) | RELOAD_WRITE (0x20)
+    move.w  %d0, 0x3C0006
+    move.l  ng_copper_start_ticks, %d1
     lea     0x3C0008, %a1
-    swap    %d0
-    move.w  %d0, (%a1)+         | TIMER_HIGH
-    swap    %d0
-    move.w  %d0, (%a1)          | TIMER_LOW (triggers reload)
+    swap    %d1
+    move.w  %d1, (%a1)+         | TIMER_HIGH
+    swap    %d1
+    move.w  %d1, (%a1)          | TIMER_LOW (triggers immediate start countdown)
+    | Switch to hardware RELOAD_ZERO (0x90) so next TIMER_LOW write ONLY loads latch
+    and.w   #0xFF0F, %d0
+    or.w    #0x0090, %d0        | ENABLE (0x10) | RELOAD_ZERO (0x80)
+    move.w  %d0, 0x3C0006
+    move.w  %d0, ng_lspcmode_shadow
+    | Preload Group 0's wait into RELOAD_ZERO latch (auto-reloaded at exact tick 0!)
+    move.l  %a0, %a1
+_vb_copper_peek:
+    tst.w   (%a1)               | OP_END?
+    beq.s   _vb_copper_nowait
+    move.w  6(%a1), %d0
+    addq.l  #8, %a1
+    tst.w   %d0
+    beq.s   _vb_copper_peek
+    lea     0x3C0008, %a1
+    move.w  #0, (%a1)+          | TIMER_HIGH = 0
+    move.w  %d0, (%a1)          | TIMER_LOW = Group 0 wait (latch only)
+    bra.s   _vb_copper_done
+_vb_copper_nowait:
+    lea     0x3C0008, %a1
+    move.w  #0x00FF, (%a1)+     | Single-group list: harmless long latch until _copper_end
+    move.w  #0xFFFF, (%a1)
 _vb_copper_done:
 
     | Check for custom VBlank handler
@@ -257,14 +286,35 @@ _copper_next:
     move.w  (%a0)+, %d0         | wait ticks (0 = execute next op on same scanline!)
     beq.s   _copper_loop
     move.l  %a0, ng_copper_ptr
+    | Hardware RELOAD_ZERO already loaded current hop's counter at tick 0;
+    | peek ahead and load the NEXT hop's wait into the hardware reload latch.
+    move.l  %a0, %a1
+_copper_peek:
+    tst.w   (%a1)               | OP_END?
+    beq.s   _copper_peek_end
+    move.w  6(%a1), %d0
+    addq.l  #8, %a1
+    tst.w   %d0
+    beq.s   _copper_peek
     lea     0x3C0008, %a1
     move.w  #0, (%a1)+          | TIMER_HIGH = 0
-    move.w  %d0, (%a1)          | TIMER_LOW = wait ticks (triggers reload)
+    move.w  %d0, (%a1)          | TIMER_LOW = next hop wait (latch only!)
+    movem.l (%sp)+, %d0-%d1/%a0-%a1
+    rte
+_copper_peek_end:
+    lea     0x3C0008, %a1
+    move.w  #0x00FF, (%a1)+     | Next group is final group; long latch until _copper_end
+    move.w  #0xFFFF, (%a1)
     movem.l (%sp)+, %d0-%d1/%a0-%a1
     rte
 
 _copper_end:
     clr.l   ng_copper_ptr
+    move.w  ng_lspcmode_shadow, %d0
+    and.w   #0xFF0F, %d0        | Disable timer cleanly until next VBlank
+    move.w  %d0, ng_lspcmode_shadow
+    move.w  %d0, 0x3C0006
+    move.w  #2, 0x3C000C
     movem.l (%sp)+, %d0-%d1/%a0-%a1
     rte
 

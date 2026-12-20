@@ -17,11 +17,11 @@ NGInterruptHandler ng_vblank_handler = 0;
 NGInterruptHandler ng_timer_handler = 0;
 volatile u32 ng_frame_count = 0;
 
-/* Software shadow of write-only REG_LSPCMODE (0x3C0006).
+/* Software shadow of write-only REG_LSPCMODE (0x3C0006), shared with crt0.s.
  * Reading 0x3C0006 returns the raster beam counter, NOT mode bits, so all
  * mode writes MUST go through this shadow to avoid clobbering auto-anim or
  * timer configuration bits. */
-static u16 lspcmode_shadow = 0;
+volatile u16 ng_lspcmode_shadow = 0;
 
 /* Timer state */
 static u8 timer_enabled = 0;
@@ -74,13 +74,15 @@ void NGTimerSetReload(u32 value) {
 }
 
 void NGTimerEnableMode(u8 mode_flags) {
+    u16 sr = NGInterruptDisable();
     /* Clear any pending timer interrupt first */
     NG_REG_IRQACK = 0x0002;
 
-    lspcmode_shadow =
-        (u16)((lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK) | (mode_flags & NG_LSPC_TIMER_MASK));
-    NG_REG_LSPCMODE = lspcmode_shadow;
+    ng_lspcmode_shadow =
+        (u16)((ng_lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK) | (mode_flags & NG_LSPC_TIMER_MASK));
+    NG_REG_LSPCMODE = ng_lspcmode_shadow;
     timer_enabled = (mode_flags & NG_LSPC_TIMER_ENABLE) ? 1 : 0;
+    NGInterruptRestore(sr);
 }
 
 void NGTimerEnable(void) {
@@ -90,10 +92,13 @@ void NGTimerEnable(void) {
 }
 
 void NGTimerDisable(void) {
+    u16 sr = NGInterruptDisable();
     /* Clear timer bits 4-7 in shadow and write to hardware */
-    lspcmode_shadow = (u16)(lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK);
-    NG_REG_LSPCMODE = lspcmode_shadow;
+    ng_lspcmode_shadow = (u16)(ng_lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK);
+    NG_REG_LSPCMODE = ng_lspcmode_shadow;
+    NG_REG_IRQACK = 0x0002;
     timer_enabled = 0;
+    NGInterruptRestore(sr);
 }
 
 u8 NGTimerIsEnabled(void) {
@@ -105,15 +110,19 @@ u8 NGTimerIsEnabled(void) {
  * ========================================================================== */
 
 void NGAutoAnimSetSpeed(u8 speed) {
-    lspcmode_shadow = (u16)((lspcmode_shadow & 0x00FF) | ((u16)speed << 8));
-    NG_REG_LSPCMODE = lspcmode_shadow;
+    u16 sr = NGInterruptDisable();
+    ng_lspcmode_shadow = (u16)((ng_lspcmode_shadow & 0x00FF) | ((u16)speed << 8));
+    NG_REG_LSPCMODE = ng_lspcmode_shadow;
+    NGInterruptRestore(sr);
 }
 
 void NGAutoAnimSetDisable(u8 disabled) {
+    u16 sr = NGInterruptDisable();
     if (disabled) {
-        lspcmode_shadow |= NG_LSPC_AUTOANIM_DISABLE;
+        ng_lspcmode_shadow |= NG_LSPC_AUTOANIM_DISABLE;
     } else {
-        lspcmode_shadow = (u16)(lspcmode_shadow & (u16)~NG_LSPC_AUTOANIM_DISABLE);
+        ng_lspcmode_shadow = (u16)(ng_lspcmode_shadow & (u16)~NG_LSPC_AUTOANIM_DISABLE);
     }
-    NG_REG_LSPCMODE = lspcmode_shadow;
+    NG_REG_LSPCMODE = ng_lspcmode_shadow;
+    NGInterruptRestore(sr);
 }
