@@ -2124,8 +2124,13 @@ void _NGGraphicApplyPause(u8 paused) {
  * every scanline of every graphic.
  */
 void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
-    s16 delta[SCREEN_HEIGHT + 1];
-    memset(delta, 0, sizeof(delta));
+    /* Pad to an even number of u32s so we can clear & scan 2 scanlines per step */
+    u32 delta_u32[(SCREEN_HEIGHT + 2) / 2];
+    s16 *delta = (s16 *)delta_u32;
+    u32 *zp = delta_u32;
+    for (u16 i = (SCREEN_HEIGHT + 2) / 2; i > 0; i--) {
+        *zp++ = 0;
+    }
 
     for (u8 i = 0; i < render_count; i++) {
         NGGraphic *g = &graphics[render_order[i]];
@@ -2179,17 +2184,28 @@ void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
         delta[y1] = (s16)(delta[y1] - 1);
     }
 
+    /* Scan two scanlines at a time via u32; empty pairs skip in 1 check */
     s16 peak = 0;
     u16 peak_line = 0;
     s16 run = 0;
-    const s16 *dp = delta;
-    for (u16 y = 0; y < SCREEN_HEIGHT; y++) {
-        s16 d = *dp++;
-        if (d != 0) {
-            run = (s16)(run + d);
+    const u32 *dp32 = delta_u32;
+    for (u16 y = 0; y < SCREEN_HEIGHT; y = (u16)(y + 2u)) {
+        if (*dp32++ == 0)
+            continue;
+        s16 d0 = delta[y];
+        if (d0 != 0) {
+            run = (s16)(run + d0);
             if (run > peak) {
                 peak = run;
                 peak_line = y;
+            }
+        }
+        s16 d1 = delta[y + 1u];
+        if (d1 != 0) {
+            run = (s16)(run + d1);
+            if (run > peak) {
+                peak = run;
+                peak_line = (u16)(y + 1u);
             }
         }
     }

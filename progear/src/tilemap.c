@@ -615,9 +615,47 @@ void NGTilemapApplyDynLight(NGTilemapHandle handle, const NGDynLightWorld *world
         rem = (s16)(rem + (s16)tm->zone_count);
     u8 slot = (u8)rem;
 
+    NGColor amb_pal[NG_PAL_SIZE];
+    u8 amb_valid = 0;
+
     s16 zone_wx = (s16)(tm_wx + first_zone * zone_px + half_zone_px);
     for (u8 i = 0; i < tm->zone_count; i++) {
-        NGDynLightApplyToPalette(world, mat, zone_wx, ref_y, (u8)(tm->zone_base_pal + slot));
+        u8 target_pal = (u8)(tm->zone_base_pal + slot);
+
+        /* Fast AABB check: only run full Blinn-Phong if at least one active light
+         * can reach this zone; unlit zones share a single cached ambient palette. */
+        u8 any_hit = 0;
+        for (u8 li = 0; li < NG_DYNLIGHT_MAX; li++) {
+            const NGDynLight *l = &world->lights[li];
+            if (!l->active)
+                continue;
+            if (l->radius == 0) {
+                any_hit = 1;
+                break;
+            }
+            u16 eff_rad = (u16)(l->radius - (l->radius >> 3));
+            s16 dx = (s16)(l->x - zone_wx);
+            if (dx < 0)
+                dx = (s16)-dx;
+            s16 dy = (s16)(l->y - ref_y);
+            if (dy < 0)
+                dy = (s16)-dy;
+            if ((u16)dx < eff_rad && (u16)dy < eff_rad) {
+                any_hit = 1;
+                break;
+            }
+        }
+
+        if (any_hit) {
+            NGDynLightApplyToPalette(world, mat, zone_wx, ref_y, target_pal);
+        } else {
+            if (!amb_valid) {
+                NGDynLightComputeAmbient(world, mat, amb_pal);
+                amb_valid = 1;
+            }
+            NGPalQueueSet(target_pal, amb_pal);
+        }
+
         zone_wx = (s16)(zone_wx + zone_px);
         slot++;
         if (slot == tm->zone_count)

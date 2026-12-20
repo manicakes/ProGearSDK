@@ -33,6 +33,8 @@ static u8 g_zone_base_pal = 0;
 static u8 g_zone_count = 0;
 static u8 g_zone_width = 0;
 static int g_dynlight_calls = 0;
+static int g_ambient_calls = 0;
+static int g_pal_queue_calls = 0;
 static s16 g_dynlight_x[16];
 static s16 g_dynlight_y[16];
 static u8 g_dynlight_pal[16];
@@ -100,6 +102,20 @@ void NGDynLightApplyToPalette(const NGDynLightWorld *world, const NGDynLightMate
         g_dynlight_pal[g_dynlight_calls] = palette;
     }
     g_dynlight_calls++;
+}
+void NGDynLightComputeAmbient(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                              NGColor out_pal[NG_PAL_SIZE]) {
+    (void)world;
+    (void)mat;
+    for (int i = 0; i < NG_PAL_SIZE; i++) {
+        out_pal[i] = 0;
+    }
+    g_ambient_calls++;
+}
+void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
+    (void)palette;
+    (void)colors;
+    g_pal_queue_calls++;
 }
 fixed NGCameraGetRenderX(void) {
     return g_cam_x;
@@ -298,16 +314,31 @@ static void test_terrain_collision_and_slopes(void) {
 
     NGDynLightWorld lworld = {0};
     NGDynLightMaterial lmat = {0};
+    /* Directional light (radius=0) hits every visible zone */
+    lworld.lights[0].active = 1;
+    lworld.lights[0].radius = 0;
     g_cam_x = FIX(500); /* first_col = 31 -> first_zone = 10 -> slot = 2, world_x = 10*48 + 24 = 504 */
     g_dynlight_calls = 0;
     NGTilemapApplyDynLight(tm, &lworld, &lmat, 144);
-    ASSERT_EQ(g_dynlight_calls, 8, "all 8 spatial zones evaluated");
+    ASSERT_EQ(g_dynlight_calls, 8, "all 8 spatial zones evaluated for directional light");
     ASSERT_EQ(g_dynlight_pal[0], 42, "first scrolled zone maps to slot (10 % 8) = pal 42");
     ASSERT_EQ(g_dynlight_x[0], 504, "first scrolled zone world center X == 504");
     ASSERT_EQ(g_dynlight_y[0], 144, "zone Y uses caller ref_y");
     ASSERT_EQ(g_dynlight_pal[6], 40, "wrapped zone gz=16 maps to slot 0 = pal 40");
     ASSERT_EQ(g_dynlight_x[6], 16 * 48 + 24, "wrapped zone gz=16 world center X == 792");
     ASSERT_EQ(g_dynlight_pal[7], 41, "zone gz=17 maps to slot 1 = pal 41");
+
+    /* Localized point light: only nearby zones run Blinn-Phong; distant zones share 1x ambient */
+    lworld.lights[0].x = 504;
+    lworld.lights[0].y = 144;
+    lworld.lights[0].radius = 60;
+    g_dynlight_calls = 0;
+    g_ambient_calls = 0;
+    g_pal_queue_calls = 0;
+    NGTilemapApplyDynLight(tm, &lworld, &lmat, 144);
+    ASSERT_EQ(g_dynlight_calls, 2, "point light radius=60 only shades 2 overlapping zones");
+    ASSERT_EQ(g_ambient_calls, 1, "unlit zones compute ambient palette exactly once");
+    ASSERT_EQ(g_pal_queue_calls, 6, "remaining 6 unlit zones reuse cached ambient palette");
     g_cam_x = 0;
 
     u8 pal_mask[32] = {0};

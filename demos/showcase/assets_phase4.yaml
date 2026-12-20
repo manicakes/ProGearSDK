@@ -73,3 +73,43 @@ visual_assets:
   # Player starfighter for Super-Scaler 3D canyon
   - name: ship_3d
     source: assets/ship_3d.png
+
+  # Tilemap Demo: Normal-mapped cyberpunk rooftop + indoor hallway tileset & animated characters
+  - name: tiles_cyber
+    source: assets/tiles_cyber_diffuse.png
+    normal_map: assets/tiles_cyber_normal.png
+    mode: normal_lit
+    specular: 0
+    palette_slots: 6
+
+  - name: tilemap_hero
+    source: assets/tilemap_hero_diffuse.png
+    normal_map: assets/tilemap_hero_normal.png
+    frame_size: [32, 32]
+    mode: normal_lit
+    specular: 0
+    animations:
+      idle: { frames: [0-1], speed: 24, loop: true }
+      walk: { frames: [2-5], speed: 7, loop: true }
+      jump: { frame: 6, speed: 1, loop: false }
+      shoot: { frame: 7, speed: 1, loop: false }
+
+  - name: tilemap_walker
+    source: assets/tilemap_walker_diffuse.png
+    normal_map: assets/tilemap_walker_normal.png
+    frame_size: [32, 32]
+    mode: normal_lit
+    specular: 0
+    palette_slots: 3
+    animations:
+      walk: { frames: [0-3], speed: 9, loop: true }
+    boxes:
+      default:
+        hurt: auto
+        body: [7, 10, 18, 20]
+        user1: [5, 2, 22, 9]
+
+tilemaps:
+  - name: tilemap_cyber_level
+    source: assets/tilemap_cyber_level.tmx
+    tileset: tiles_cyber

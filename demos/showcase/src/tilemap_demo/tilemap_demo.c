@@ -21,6 +21,7 @@
 #include <parallax.h>
 #include <engine.h>
 #include <graphic.h>
+#include <dynlight.h>
 #include <ng_audio.h>
 #include <ng_rand.h>
 #include <hitbox.h>
@@ -29,36 +30,32 @@
 
 #define PLAYER_HALF_W FIX(6)
 #define PLAYER_HALF_H FIX(12)
-#define PLAYER_SPEED  FIX(2)
+#define PLAYER_SPEED  FIX(2.2)
 
-// Tuned jump physics (inspired by Celeste/Hollow Knight)
-#define JUMP_FORCE         FIX(-6.5) // Initial jump velocity
-#define GRAVITY_UP         FIX(0.35) // Gravity while rising
-#define GRAVITY_DOWN       FIX(0.55) // Gravity while falling (faster)
-#define JUMP_CUT_MULT      FIX(0.4)  // Velocity multiplier when releasing jump early
-#define MAX_FALL_SPEED     FIX(10)   // Terminal velocity
-#define COYOTE_FRAMES      6         // Frames after leaving ground you can still jump
-#define JUMP_BUFFER_FRAMES 6         // Frames before landing a jump press is remembered
+/* Tuned jump physics (inspired by Celeste/Hollow Knight) */
+#define JUMP_FORCE         FIX(-6.5) /* Initial jump velocity */
+#define GRAVITY_UP         FIX(0.35) /* Gravity while rising */
+#define GRAVITY_DOWN       FIX(0.55) /* Gravity while falling (faster) */
+#define JUMP_CUT_MULT      FIX(0.4)  /* Velocity multiplier when releasing jump early */
+#define MAX_FALL_SPEED     FIX(10)   /* Terminal velocity */
+#define COYOTE_FRAMES      6         /* Frames after leaving ground you can still jump */
+#define JUMP_BUFFER_FRAMES 6         /* Frames before landing a jump press is remembered */
 
-/* --- Hitbox showcase ---------------------------------------------------
- * B jumps, A shoots. Bullets carry NG_BOX_HIT and walkers NG_BOX_HURT, so a
- * shot is just NGCombatStrike(). A stomp uses the walker's user1 box - the
- * strip across its shoulders - tested against the player's feet, which is why
- * landing on one kills it while walking into it does not.
+/* --- Hitbox & Dynamic Bullet Lighting Showcase -------------------------
+ * A shoots glowing plasma bolts that act as real-time 3D point lights via
+ * NGDynLight + NGTilemapSetZonePalettes (8 x 48px cycling hardware palettes).
+ * Walk right into the dark riveted hallway and fire to watch shots illuminate
+ * the pillars, pipes, riveted walls, ceiling girders, floor, hero, and droids.
+ * B jumps (stomp a droid from above via its user1 box). C toggles hitboxes.
  */
 #define MAX_BULLETS     4
 #define MAX_WALKERS     3
-#define MAX_SPARKS      12
-#define BULLET_SPEED    FIX(4)
-#define BULLET_LIFETIME 70
-#define WALKER_SPEED    FIX(0.4)
-/* Patrol half-width. The walkers sit on the x 192-367 ground run and are
- * 32px wide, so 20 keeps even the outermost one (330) fully on it:
- * 330 + 20 + 16 = 366. They have no terrain collision, so this is what
- * stops them walking out over the edges. */
-#define WALKER_RANGE FIX(20)
-/* Feel: a stomp launches you higher than a normal jump, and higher still if
- * you are holding the jump button as you land - the Mario rule. */
+#define MAX_SPARKS      14
+#define BULLET_SPEED    FIX(4.5)
+#define BULLET_LIFETIME 90
+#define WALKER_SPEED    FIX(0.45)
+#define WALKER_RANGE    FIX(36)
+
 #define STOMP_BOUNCE      FIX(-6.0)
 #define STOMP_BOUNCE_HELD FIX(-8.5)
 
@@ -67,17 +64,31 @@
 #define HIT_FLASH_FRAMES 5  /* white frames on impact */
 #define DEATH_FRAMES     30 /* blink-out on defeat */
 
-/* Body contact shoves the player away. The timer overrides walk input for a
- * few frames so the shove reads as a shove rather than being cancelled by the
- * stick on the very next frame. */
 #define PUSHBACK_SPEED  FIX(3.0)
 #define PUSHBACK_LIFT   FIX(-1.75)
 #define PUSHBACK_FRAMES 10
 
-/* Spawn: column 1 (x 16-31) is one of only four columns clear from the top of
- * the map to the ground, and it keeps the camera clamped at x=0. */
-#define SPAWN_X 24
-#define SPAWN_Y 120
+#define SHOOT_POSE_FRAMES   10 /* hold braced shoot animation briefly on shot */
+#define MUZZLE_FLASH_FRAMES 6  /* intense muzzle point light pulse duration */
+#define IMPACT_FLASH_FRAMES 7  /* bright wall/enemy hit flash light duration */
+
+/* Spatial tilemap dynamic lighting: 6 zones x 4 tiles (64px) = 384px > 320px screen */
+#define LIGHT_ZONE_WIDTH_TILES 4
+#define LIGHT_HALLWAY_REF_Y    148
+#define BULLET_LIGHT_RADIUS    92
+#define BULLET_LIGHT_Z         26
+
+/* Spawn on opening outdoor rooftop facing right toward the indoor hallway entrance */
+#define SPAWN_X 48
+#define SPAWN_Y 156
+
+enum {
+    HERO_ANIM_NONE = 0xFF,
+    HERO_ANIM_IDLE = NG_ANIM_TILEMAP_HERO_IDLE,
+    HERO_ANIM_WALK = NG_ANIM_TILEMAP_HERO_WALK,
+    HERO_ANIM_JUMP = NG_ANIM_TILEMAP_HERO_JUMP,
+    HERO_ANIM_SHOOT = NG_ANIM_TILEMAP_HERO_SHOOT,
+};
 
 typedef struct {
     NGActorHandle actor;
@@ -85,6 +96,7 @@ typedef struct {
     s8 dir;
     u8 alive;
     u8 life;
+    u8 flash; /* initial muzzle-burst brightness pulse on the bullet light */
 } Bullet;
 
 typedef struct {
@@ -97,6 +109,8 @@ typedef struct {
     u8 flash; /* frames left of the white impact flash */
     u8 dying; /* death animation running; no longer collidable */
     u8 die_timer;
+    u8 pal; /* dedicated normal-lit hardware palette for this instance */
+    u8 lit; /* 1 if palette currently holds dynamic lighting instead of ambient */
 } Walker;
 
 typedef struct {
@@ -113,7 +127,6 @@ typedef struct TilemapDemoState {
     NGTilemapHandle tilemap;
     NGParallaxHandle clouds_far;
     NGParallaxHandle clouds_mid;
-    NGParallaxHandle clouds_near;
     u16 level_width;
     u16 level_height;
     fixed player_x;
@@ -128,8 +141,21 @@ typedef struct TilemapDemoState {
     u8 coyote_timer;
     u8 jumping;
     s8 facing;
+    u8 hero_anim;
+    u8 shoot_pose_timer;
     u8 pushback; /* frames of shove remaining */
     s8 pushback_dir;
+    u8 show_boxes;
+    /* Real-time dynamic bullet / muzzle / impact lighting state */
+    u8 impact_flash;
+    s16 impact_x, impact_y;
+    u8 lights_dirty;
+    u8 prev_had_lights;
+    u8 hero_lit;
+    s16 prev_cam_zone;
+    u8 boot_frames;
+    NGColor hero_amb[NG_PAL_SIZE];
+    NGColor walker_amb[NG_PAL_SIZE];
     Bullet bullets[MAX_BULLETS];
     Walker walkers[MAX_WALKERS];
     HitSpark sparks[MAX_SPARKS];
@@ -140,31 +166,59 @@ static TilemapDemoState *state;
 
 #define ACT_RESUME 0
 
-/* The menu panel, terrain and all three cloud layers can stack past the
- * hardware's 96 sprites per scanline, which drops the highest-numbered
- * sprites - the UI panel. Hide the widest cloud layer while the menu is
- * open to stay under the limit. */
 static void set_menu_open(u8 open) {
     state->menu_open = open;
-    NGParallaxSetVisible(state->clouds_near, !open);
+    if (!open) {
+        state->lights_dirty = 1;
+    }
 }
 
-/* Fire from the player's centre in the direction last moved. */
+static void set_hero_anim(u8 anim) {
+    if (state->hero_anim != anim) {
+        state->hero_anim = anim;
+        NGActorSetAnim(state->player, anim);
+    }
+}
+
+static void spawn_sparks(fixed x, fixed y, u8 count, u8 pal) {
+    u8 spawned = 0;
+    for (u8 i = 0; i < MAX_SPARKS && spawned < count; i++) {
+        HitSpark *s = &state->sparks[i];
+        if (s->life > 0)
+            continue;
+        s->x = x;
+        s->y = y;
+        s->vx = NGRandRangeFix(FIX(-2.5), FIX(2.5));
+        s->vy = NGRandRangeFix(FIX(-3.5), FIX(-0.5));
+        s->life = (u8)NGRandRange(8, 14);
+        s->pal = pal;
+        spawned++;
+    }
+}
+
+static void trigger_impact_flash(fixed x, fixed y) {
+    state->impact_flash = IMPACT_FLASH_FRAMES;
+    state->impact_x = FIX_INT(x);
+    state->impact_y = FIX_INT(y);
+}
+
+/* Fire from the hero's plasma rifle barrel and trigger a bright muzzle flash light. */
 static void fire_bullet(void) {
     for (u8 i = 0; i < MAX_BULLETS; i++) {
         Bullet *b = &state->bullets[i];
         if (b->alive)
             continue;
-        b->x = state->player_x;
-        b->y = state->player_y;
+        b->x = state->player_x + (state->facing > 0 ? FIX(13) : FIX(-13));
+        b->y = state->player_y - FIX(3);
         b->dir = state->facing;
         b->life = BULLET_LIFETIME;
+        b->flash = MUZZLE_FLASH_FRAMES;
         b->alive = 1;
         NGActorSetVisible(b->actor, 1);
         NGActorSetPos(b->actor, b->x, b->y);
-        /* A fresh attack instance, so this bullet can hit a walker that a
-         * previous bullet already struck. */
         NGCombatBeginAttack(b->actor);
+
+        state->shoot_pose_timer = SHOOT_POSE_FRAMES;
         NGSfxPlay(NGSFX_BALL_HIT);
         return;
     }
@@ -186,19 +240,22 @@ static void update_bullets(void) {
             retire_bullet(b);
             continue;
         }
+        /* Stop bullets on solid walls/bulkheads with sparks + impact flash light */
+        if (NGTilemapGetCollision(state->tilemap, b->x, b->y) & NG_TILE_SOLID) {
+            spawn_sparks(b->x, b->y, 4, NGPAL_BALL_YELLOW);
+            trigger_impact_flash(b->x, b->y);
+            retire_bullet(b);
+            continue;
+        }
         NGActorSetPos(b->actor, b->x, b->y);
     }
 }
 
-/* Impact flash: swap to a white palette for a few frames, then back. Cheap
- * feedback that needs no extra animation frames. */
 static void walker_flash(Walker *w) {
     w->flash = HIT_FLASH_FRAMES;
     NGActorSetPalette(w->actor, NGPAL_BALL_WHITE);
 }
 
-/* Death: blink out over half a second, accelerating, then leave the scene.
- * The walker stops moving and stops colliding the moment it starts dying. */
 static void walker_update_death(Walker *w) {
     w->die_timer--;
     u8 period = (w->die_timer > DEATH_FRAMES / 2) ? 4 : 2;
@@ -221,7 +278,8 @@ static void update_walkers(void) {
         }
 
         if (w->flash && --w->flash == 0) {
-            NGActorSetPalette(w->actor, NGPAL_WALKER);
+            NGActorSetPalette(w->actor, w->pal);
+            w->lit = 1; /* refresh palette cleanly after white impact flash */
         }
 
         w->x += w->dir > 0 ? WALKER_SPEED : -WALKER_SPEED;
@@ -236,24 +294,8 @@ static void update_walkers(void) {
 }
 
 static void draw_hud(void) {
-    NGTextPrintf(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, -1, 1), 0, "DEFEATED %d/%d",
+    NGTextPrintf(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, -1, 1), 0, "DROIDS %d/%d",
                  state->defeated, MAX_WALKERS);
-}
-
-static void spawn_sparks(fixed x, fixed y, u8 count, u8 pal) {
-    u8 spawned = 0;
-    for (u8 i = 0; i < MAX_SPARKS && spawned < count; i++) {
-        HitSpark *s = &state->sparks[i];
-        if (s->life > 0)
-            continue;
-        s->x = x;
-        s->y = y;
-        s->vx = NGRandRangeFix(FIX(-2.5), FIX(2.5));
-        s->vy = NGRandRangeFix(FIX(-3.5), FIX(-0.5));
-        s->life = (u8)NGRandRange(8, 14);
-        s->pal = pal;
-        spawned++;
-    }
 }
 
 static void update_sparks(void) {
@@ -283,15 +325,13 @@ static void defeat_walker(Walker *w) {
     w->dying = 1;
     w->die_timer = DEATH_FRAMES;
     NGActorSetPalette(w->actor, NGPAL_BALL_WHITE);
-    spawn_sparks(w->x, w->y - FIX(16), 6, NGPAL_BALL_YELLOW);
+    spawn_sparks(w->x, w->y - FIX(16), 7, NGPAL_BALL_YELLOW);
+    trigger_impact_flash(w->x, w->y - FIX(16));
     state->defeated++;
     NGSfxPlay(NGSFX_BALL_HIT);
     draw_hud();
 }
 
-/* One bullet's worth of damage: knock the walker back, flash it, and finish
- * it on the third hit. The knockback is clamped to the patrol span so a hit
- * cannot shove it off the ledge it lives on. */
 static void walker_take_hit(Walker *w, s8 dir) {
     w->x += dir > 0 ? HIT_KNOCKBACK : -HIT_KNOCKBACK;
     if (w->x > w->home_x + WALKER_RANGE)
@@ -304,24 +344,12 @@ static void walker_take_hit(Walker *w, s8 dir) {
         defeat_walker(w);
         return;
     }
-    spawn_sparks(w->x, w->y - FIX(16), 4, NGPAL_BALL_WHITE);
+    spawn_sparks(w->x, w->y - FIX(16), 5, NGPAL_BALL_WHITE);
+    trigger_impact_flash(w->x, w->y - FIX(16));
     walker_flash(w);
     NGSfxPlay(NGSFX_BALL_HIT);
 }
 
-/*
- * Both defeat routes go through the hitbox system, and the difference between
- * them is only which boxes are compared.
- *
- * A shot is the textbook case: the bullet's NG_BOX_HIT against the walker's
- * NG_BOX_HURT, resolved by NGCombatStrike so one bullet cannot kill two
- * walkers on the same frame it already resolved against one.
- *
- * A stomp asks a different question - is the player descending onto the strip
- * across the walker's shoulders (its user1 box)? Because that box is separate
- * from the hurtbox, walking into the walker's side does nothing, which is
- * exactly the Mario rule.
- */
 static void resolve_hits(void) {
     for (u8 i = 0; i < MAX_WALKERS; i++) {
         Walker *w = &state->walkers[i];
@@ -341,9 +369,7 @@ static void resolve_hits(void) {
         if (w->dying)
             continue;
 
-        /* Stomp, only while falling: rising into a walker from below must not
-         * count, or a jump under a platform would kill it. A stomp always
-         * finishes a walker regardless of remaining hit points. */
+        /* Stomp, only while falling */
         NGRect stomp;
         if (state->player_vel_y > 0 && NGActorGetBox(w->actor, NG_BOX_USER1, 0, &stomp)) {
             NGRect feet;
@@ -361,9 +387,7 @@ static void resolve_hits(void) {
             }
         }
 
-        /* Body contact: shove the player away from the walker's centre.
-         * Uses the walker's NG_BOX_BODY rather than its hurtbox, so brushing
-         * the sprite's edges does not shove you. */
+        /* Body contact shove */
         NGRect body;
         if (!NGActorGetBox(w->actor, NG_BOX_BODY, 0, &body))
             continue;
@@ -385,45 +409,173 @@ static void resolve_hits(void) {
     }
 }
 
+static u8 obj_in_light_range(const NGDynLightWorld *world, s16 ox, s16 oy) {
+    for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
+        const NGDynLight *l = &world->lights[i];
+        if (!l->active)
+            continue;
+        if (l->radius == 0)
+            return 1;
+        u16 eff_rad = (u16)(l->radius - (l->radius >> 3));
+        s16 dx = (s16)(l->x - ox);
+        if (dx < 0)
+            dx = (s16)-dx;
+        s16 dy = (s16)(l->y - oy);
+        if (dy < 0)
+            dy = (s16)-dy;
+        if ((u16)dx < eff_rad && (u16)dy < eff_rad)
+            return 1;
+    }
+    return 0;
+}
+
+/* Evaluate 3D Blinn-Phong dynamic lighting across the 6 spatial tilemap hallway
+ * zones, the hero, and visible patrol droids from active bullets + flash pulses. */
+static void update_dynamic_lighting(void) {
+    NGDynLightWorld lworld;
+    /* Moody nocturnal ambient so hallway details stay readable while gunfire pops */
+    NGDynLightWorldInit(&lworld, 5, 6, 10);
+
+    u8 slot = 0;
+
+    /* High-priority transient wall/droid impact flash */
+    if (state->impact_flash > 0 && slot < NG_DYNLIGHT_MAX) {
+        u8 f = state->impact_flash;
+        u8 lr = (u8)(12 + (f * 3));
+        u8 lg = (u8)(8 + (f * 2));
+        u8 lb = (u8)(3 + f);
+        if (lr > 30)
+            lr = 30;
+        if (lg > 22)
+            lg = 22;
+        if (lb > 10)
+            lb = 10;
+        NGDynLightSetPoint(&lworld, slot++, state->impact_x, state->impact_y, 24, lr, lg, lb,
+                           (u16)(76 + f * 6));
+        state->impact_flash--;
+    }
+
+    /* All active flying plasma bolts cast warm focused point lights, pulsing
+     * brighter on their opening frames for an atomic single-light muzzle burst. */
+    for (u8 i = 0; i < MAX_BULLETS && slot < NG_DYNLIGHT_MAX; i++) {
+        Bullet *b = &state->bullets[i];
+        if (!b->alive)
+            continue;
+        u8 lr = 30, lg = 23, lb = 10;
+        u16 rad = BULLET_LIGHT_RADIUS;
+        if (b->flash > 0) {
+            u8 f = b->flash;
+            lr = 31;
+            lg = (u8)(22 + f * 2);
+            if (lg > 29)
+                lg = 29;
+            lb = (u8)(10 + f * 2);
+            if (lb > 20)
+                lb = 20;
+            b->flash--;
+        }
+        NGDynLightSetPoint(&lworld, slot++, FIX_INT(b->x), FIX_INT(b->y), BULLET_LIGHT_Z, lr, lg,
+                           lb, rad);
+    }
+
+    s16 cam_x_px = FIX_INT(NGCameraGetX());
+    s16 cam_zone = (s16)(cam_x_px / (LIGHT_ZONE_WIDTH_TILES * NG_TILE_SIZE));
+    u8 has_lights = (slot > 0) ? 1 : 0;
+    u8 force_refresh = state->lights_dirty;
+
+    /* Skip recomputation when scene is purely ambient and no zone scrolled */
+    if (!has_lights && !state->prev_had_lights && !force_refresh &&
+        cam_zone == state->prev_cam_zone) {
+        return;
+    }
+
+    state->prev_had_lights = has_lights;
+    state->prev_cam_zone = cam_zone;
+    state->lights_dirty = 0;
+
+    /* 1. Light all 6 cycling 64px hallway/rooftop zones (unlit zones share 1x ambient) */
+    NGTilemapApplyDynLight(state->tilemap, &lworld, &NGDynLightMat_tiles_cyber,
+                           LIGHT_HALLWAY_REF_Y);
+
+    /* 2. Light hero with H-flip normal awareness only when within a light radius */
+    s16 px = FIX_INT(state->player_x);
+    s16 py = FIX_INT(state->player_y);
+    if (has_lights && obj_in_light_range(&lworld, px, py)) {
+        NGDynLightApplyFlipped(&lworld, &NGDynLightMat_tilemap_hero, px, py, NGPAL_TILEMAP_HERO,
+                               state->facing < 0, 0);
+        state->hero_lit = 1;
+    } else if (state->hero_lit || force_refresh) {
+        NGPalQueueSet(NGPAL_TILEMAP_HERO, state->hero_amb);
+        state->hero_lit = 0;
+    }
+
+    /* 3. Light on-screen living sentry droids independently when in light range */
+    for (u8 i = 0; i < MAX_WALKERS; i++) {
+        Walker *w = &state->walkers[i];
+        if (!w->alive || w->dying || w->flash > 0)
+            continue;
+        s16 wx = FIX_INT(w->x);
+        s16 wy = (s16)(FIX_INT(w->y) - 16);
+        u8 on_screen = (wx >= (s16)(cam_x_px - 32) && wx <= (s16)(cam_x_px + 352));
+        if (has_lights && on_screen && obj_in_light_range(&lworld, wx, wy)) {
+            NGDynLightApplyFlipped(&lworld, &NGDynLightMat_tilemap_walker, wx, wy, w->pal,
+                                   w->dir < 0, 0);
+            w->lit = 1;
+        } else if (w->lit || force_refresh) {
+            NGPalQueueSet(w->pal, state->walker_amb);
+            w->lit = 0;
+        }
+    }
+}
+
+/* Darken shared daytime cloud palettes via VBlank queue (runs after NGParallaxCreate) */
+static void tint_night_cloud_palette(u8 pal_idx, const u16 src[NG_PAL_SIZE], u8 scale_r, u8 scale_g,
+                                     u8 scale_b) {
+    NGColor out[NG_PAL_SIZE];
+    out[0] = NG_COLOR_REFERENCE;
+    for (u8 i = 1; i < NG_PAL_SIZE; i++) {
+        u8 r = (u8)((NGColorGetRed(src[i]) * scale_r) >> 5);
+        u8 g = (u8)((NGColorGetGreen(src[i]) * scale_g) >> 5);
+        u8 b = (u8)((NGColorGetBlue(src[i]) * scale_b) >> 5);
+        out[i] = NG_RGB(r, g, b);
+    }
+    NGPalQueueSet(pal_idx, out);
+}
+
 void TilemapDemoInit(void) {
     state = NG_ARENA_ALLOC(&ng_arena_state, TilemapDemoState);
     state->switch_target = 0;
     state->menu_open = 0;
+    state->show_boxes = 0;
 
     NGCameraSetPos(0, 0);
     NGCameraSetZoom(NG_CAM_ZOOM_100);
 
-    NGPalSetBackdrop(NG_RGB8(96, 168, 232)); /* daytime sky blue */
+    /* Deep midnight Neo-Tokyo sky so hallway gunfire pops dramatically */
+    NGPalSetBackdrop(NG_RGB8(8, 12, 26));
 
-    NGPalSet(NGPAL_TILES_SIMPLE, NGPal_tiles_simple);
-
-    /* Three overlapping cloud bands: each one both drifts on its own
-     * (wind) and tracks the camera at a different parallax rate, so the
-     * sky separates into depth planes as soon as anything moves. */
+    /* Two nocturnal cloud layers in the upper sky (keeps sprite load well below 96/line) */
     state->clouds_far = NGParallaxCreate(&NGVisualAsset_cloud_far, NG_PARALLAX_WIDTH_INFINITE, 0,
-                                         FIX(0.10), FIX(0.05));
+                                         FIX(0.12), FIX(0.05));
     NGParallaxSetAutoScroll(state->clouds_far, FIX(0.08), 0);
-    NGParallaxAddToScene(state->clouds_far, 0, 4, 0);
+    NGParallaxAddToScene(state->clouds_far, 0, 2, 0);
 
     state->clouds_mid = NGParallaxCreate(&NGVisualAsset_cloud_mid, NG_PARALLAX_WIDTH_INFINITE, 0,
-                                         FIX(0.30), FIX(0.15));
-    NGParallaxSetAutoScroll(state->clouds_mid, FIX(0.22), 0);
-    NGParallaxAddToScene(state->clouds_mid, 0, 36, 1);
+                                         FIX(0.30), FIX(0.12));
+    NGParallaxSetAutoScroll(state->clouds_mid, FIX(0.20), 0);
+    NGParallaxAddToScene(state->clouds_mid, 0, 26, 1);
 
-    state->clouds_near = NGParallaxCreate(&NGVisualAsset_cloud_near, NG_PARALLAX_WIDTH_INFINITE, 0,
-                                          FIX(0.60), FIX(0.30));
-    NGParallaxSetAutoScroll(state->clouds_near, FIX(0.45), 0);
-    NGParallaxAddToScene(state->clouds_near, 0, 62, 2);
+    /* Queue dark midnight tint AFTER NGParallaxCreate so it overrides default daytime palette */
+    tint_night_cloud_palette(NGPAL_CLOUD_FAR, NGPal_cloud_far, 4, 6, 12);
+    tint_night_cloud_palette(NGPAL_CLOUD_MID, NGPal_cloud_mid, 3, 4, 9);
 
-    // Create and add the level tilemap
-    state->tilemap = NGTilemapCreate(&NGTilemapAsset_tilemap_demo_level);
+    /* Create normal-mapped rooftop + indoor hallway tilemap with 6 x 64px lighting zones */
+    state->tilemap = NGTilemapCreate(&NGTilemapAsset_tilemap_cyber_level);
+    NGTilemapSetZonePalettes(state->tilemap, NGPAL_TILES_CYBER, NGPAL_TILES_CYBER_SLOTS,
+                             LIGHT_ZONE_WIDTH_TILES);
     NGTilemapAddToScene(state->tilemap, 0, 0, 0);
     NGTilemapGetDimensions(state->tilemap, &state->level_width, &state->level_height);
 
-    /* Column 29 (x 464-479) is clear from the top of the map down to the
-     * ground at row 12, so the player lands on the same plane the walkers
-     * patrol on. Neighbouring columns carry ledges at rows 5 and 7; spawning
-     * inside one leaves the player embedded in solid terrain. */
     state->player_x = FIX(SPAWN_X);
     state->player_y = FIX(SPAWN_Y);
     state->player_vel_x = 0;
@@ -433,18 +585,36 @@ void TilemapDemoInit(void) {
     state->on_ground = 0;
     state->coyote_timer = 0;
     state->jumping = 0;
+    state->facing = 1;
+    state->hero_anim = HERO_ANIM_NONE;
+    state->shoot_pose_timer = 0;
+    state->pushback = 0;
+    state->pushback_dir = 1;
+    state->impact_flash = 0;
+    state->lights_dirty = 1;
+    state->prev_had_lights = 0;
+    state->hero_lit = 1;
+    state->prev_cam_zone = -1;
+    state->boot_frames = 3;
+    {
+        NGDynLightWorld amb_world;
+        NGDynLightWorldInit(&amb_world, 5, 6, 10);
+        NGDynLightComputeAmbient(&amb_world, &NGDynLightMat_tilemap_hero, state->hero_amb);
+        NGDynLightComputeAmbient(&amb_world, &NGDynLightMat_tilemap_walker, state->walker_amb);
+    }
     for (u8 i = 0; i < MAX_SPARKS; i++) {
         state->sparks[i].life = 0;
     }
 
-    // Bottom-anchored so hardware squash & stretch keeps feet planted on ground
-    state->player = NGActorCreate(&NGVisualAsset_ball);
+    /* Animated normal-mapped cyber-commando hero, bottom-anchored to floor */
+    state->player = NGActorCreate(&NGVisualAsset_tilemap_hero);
     NGActorSetAnchor(state->player, NG_ANCHOR_BOTTOM);
-    NGActorAddToScene(state->player, state->player_x, state->player_y + FIX(16), 10);
+    set_hero_anim(HERO_ANIM_IDLE);
+    NGActorAddToScene(state->player, state->player_x, state->player_y + PLAYER_HALF_H + FIX(1), 10);
 
     NGCameraTrackActor(state->player);
-    NGCameraSetDeadzone(80, 40);
-    NGCameraSetFollowSpeed(FIX(0.12));
+    NGCameraSetDeadzone(72, 40);
+    NGCameraSetFollowSpeed(FIX(0.14));
     NGCameraSetBounds(state->level_width, state->level_height);
 
     state->menu = NGMenuCreateDefault(&ng_arena_state, 10);
@@ -454,11 +624,7 @@ void TilemapDemoInit(void) {
     NGMenuSetDefaultSounds(state->menu);
     NGEngineSetActiveMenu(state->menu);
 
-    /* Bullets: anchored centre so a shot is positioned by where it *is*,
-     * not by a corner. Parked off-screen until fired. */
-    state->facing = 1;
-    state->pushback = 0;
-    state->pushback_dir = 1;
+    /* Glowing emissive plasma bullets */
     for (u8 i = 0; i < MAX_BULLETS; i++) {
         Bullet *b = &state->bullets[i];
         b->actor = NGActorCreate(&NGVisualAsset_bullet);
@@ -468,37 +634,42 @@ void TilemapDemoInit(void) {
         b->alive = 0;
     }
 
-    /* Walkers patrol a short beat on the ground. Anchored bottom-centre, so
-     * their position is their feet and they sit on the floor line directly. */
-    static const s16 walker_x[MAX_WALKERS] = {230, 280, 330};
+    /* Three armored sentry droids patrolling inside the dark indoor corridors */
+    static const s16 walker_x[MAX_WALKERS] = {272, 464, 848};
     state->defeated = 0;
     for (u8 i = 0; i < MAX_WALKERS; i++) {
         Walker *w = &state->walkers[i];
-        w->actor = NGActorCreate(&NGVisualAsset_walker);
+        w->pal = (u8)(NGPAL_TILEMAP_WALKER + i);
+        w->actor = NGActorCreate(&NGVisualAsset_tilemap_walker);
+        NGActorSetPalette(w->actor, w->pal);
         NGActorSetAnchor(w->actor, NG_ANCHOR_BOTTOM);
         NGActorSetAnimByName(w->actor, "walk");
         w->home_x = FIX(walker_x[i]);
         w->x = w->home_x;
         w->y = FIX(192); /* ground line, row 12 */
-        w->dir = (i & 1) ? -1 : 1;
+        w->dir = (i & 1) ? 1 : -1;
         w->alive = 1;
         w->hp = WALKER_HP;
         w->flash = 0;
         w->dying = 0;
         w->die_timer = 0;
+        w->lit = 1;
         NGActorAddToScene(w->actor, w->x, w->y, 9);
     }
 
-    NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "TILEMAP DEMO");
+    /* Prime ambient nocturnal lighting before first rendered frame */
+    update_dynamic_lighting();
+
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_TOP, 1, 1), 0, "TILEMAP + DYNLIGHT");
     NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0,
-                "B:JUMP  A:SHOOT  STOMP FROM ABOVE");
+                "A:SHOOT  B:JUMP  C:BOXES");
 
     draw_hud();
 
     NGDebugSetEnabled(1);
     NGDebugResetPeaks();
 
-    /* Distinct fix palettes (1..3) so hitboxes and hurtboxes read apart at a glance */
+    /* Distinct fix palettes (1..3) when debug hitbox overlay is toggled with C */
     NGPalSetColor(1, 1, NG_COLOR_RED);
     NGPalSetColor(1, 2, NG_COLOR_BLACK);
     NGPalSetColor(2, 1, NG_COLOR_GREEN);
@@ -509,7 +680,7 @@ void TilemapDemoInit(void) {
     NGDebugSetBoxPalette(NG_BOX_HURT, 2);
     NGDebugSetBoxPalette(NG_BOX_USER1, 3);
 
-    /* Sequenced FM stage theme - note data in M1 ROM, not streamed samples */
+    /* Sequenced FM stage theme */
     NGSongPlay(NGSONG_DOWNTOWN);
 }
 
@@ -546,10 +717,24 @@ u8 TilemapDemoUpdate(void) {
             }
         }
     } else {
+        if (state->boot_frames > 0) {
+            state->boot_frames--;
+            if (state->boot_frames == 0) {
+                NGDebugResetPeaks();
+            }
+        }
+        NGDebugDrawHUD(26);
+
+        if (NGInputPressed(NG_PLAYER_1, NG_BTN_C)) {
+            state->show_boxes = !state->show_boxes;
+            if (!state->show_boxes) {
+                NGDebugClearBoxes();
+            }
+        }
+
         state->player_vel_x = 0;
 
         if (state->pushback > 0) {
-            /* Being shoved: ignore the stick so the knock reads clearly */
             state->pushback--;
             state->player_vel_x = state->pushback_dir > 0 ? PUSHBACK_SPEED : -PUSHBACK_SPEED;
         } else {
@@ -570,14 +755,14 @@ u8 TilemapDemoUpdate(void) {
             fire_bullet();
         }
 
-        // Coyote time: allow jumping briefly after leaving ground
+        /* Coyote time: allow jumping briefly after leaving ground */
         if (state->on_ground) {
             state->coyote_timer = COYOTE_FRAMES;
         } else if (state->coyote_timer > 0) {
             state->coyote_timer--;
         }
 
-        // Jump buffering powered by HAL 16-frame input ring buffer
+        /* Jump buffering powered by HAL 16-frame input ring buffer */
         u8 can_jump = (state->on_ground || state->coyote_timer > 0);
         u8 want_jump = NGInputBufferedPress(NG_PLAYER_1, NG_BTN_B, JUMP_BUFFER_FRAMES);
 
@@ -586,12 +771,10 @@ u8 TilemapDemoUpdate(void) {
             state->jumping = 1;
             state->coyote_timer = 0;
             NGInputConsumeBuffer(NG_PLAYER_1, NG_BTN_B);
-            /* Stretch tall on launch (hardware per-axis SCB2 shrink) */
-            state->player_scale_x = 208;
+            state->player_scale_x = 216;
             state->player_scale_y = NG_GRAPHIC_SCALE_ONE;
         }
 
-        // Variable jump height: release A early to cut jump short
         if (state->jumping && state->player_vel_y < 0 && !NGInputHeld(NG_PLAYER_1, NG_BTN_B)) {
             state->player_vel_y = FIX_MUL(state->player_vel_y, JUMP_CUT_MULT);
             state->jumping = 0;
@@ -601,7 +784,6 @@ u8 TilemapDemoUpdate(void) {
             state->jumping = 0;
         }
 
-        // Asymmetric gravity: lower while rising, higher while falling
         if (state->player_vel_y < 0) {
             state->player_vel_y += GRAVITY_UP;
         } else {
@@ -612,7 +794,6 @@ u8 TilemapDemoUpdate(void) {
             state->player_vel_y = MAX_FALL_SPEED;
         }
 
-        // Resolve collision against the level tilemap
         u8 was_on_ground = state->on_ground;
         u8 coll =
             NGTilemapResolveAABB(state->tilemap, &state->player_x, &state->player_y, PLAYER_HALF_W,
@@ -622,7 +803,7 @@ u8 TilemapDemoUpdate(void) {
         /* Squash wide on landing, then ease both axes back to 1.0x */
         if (!was_on_ground && state->on_ground) {
             state->player_scale_x = NG_GRAPHIC_SCALE_ONE;
-            state->player_scale_y = 196;
+            state->player_scale_y = 204;
         }
         if (state->player_scale_x < NG_GRAPHIC_SCALE_ONE) {
             state->player_scale_x = (u16)(state->player_scale_x + 8);
@@ -645,35 +826,48 @@ u8 TilemapDemoUpdate(void) {
         }
 
         if (state->player_y > FIX(250)) {
-            /* Reuse the verified-clear spawn column; the old fallback of
-             * x=80 sits under the row-5 ledge. */
             state->player_x = FIX(SPAWN_X);
             state->player_y = FIX(SPAWN_Y);
             state->player_vel_y = 0;
         }
 
-        NGActorSetPos(state->player, state->player_x, state->player_y + FIX(16));
+        /* Hero animation state machine */
+        if (state->shoot_pose_timer > 0) {
+            state->shoot_pose_timer--;
+        }
+        if (!state->on_ground) {
+            set_hero_anim(HERO_ANIM_JUMP);
+        } else if (state->shoot_pose_timer > 0) {
+            set_hero_anim(HERO_ANIM_SHOOT);
+        } else if (state->player_vel_x != 0) {
+            set_hero_anim(HERO_ANIM_WALK);
+        } else {
+            set_hero_anim(HERO_ANIM_IDLE);
+        }
+
+        NGActorSetHFlip(state->player, state->facing < 0);
+        NGActorSetPos(state->player, state->player_x, state->player_y + PLAYER_HALF_H + FIX(1));
         NGActorSetScale(state->player, state->player_scale_x, state->player_scale_y);
-
-        /* Box overlay: clear last frame's cells, then redraw */
-        NGDebugClearBoxes();
-        for (u8 i = 0; i < MAX_WALKERS; i++) {
-            if (state->walkers[i].alive && !state->walkers[i].dying) {
-                NGDebugDrawBoxes(state->walkers[i].actor, NG_BOX_HURT | NG_BOX_USER1);
-            }
-        }
-        for (u8 i = 0; i < MAX_BULLETS; i++) {
-            if (state->bullets[i].alive) {
-                NGDebugDrawBoxes(state->bullets[i].actor, NG_BOX_HIT);
-            }
-        }
-
-        NGDebugDrawHUD(26);
 
         update_bullets();
         update_walkers();
         resolve_hits();
         update_sparks();
+        update_dynamic_lighting();
+
+        if (state->show_boxes) {
+            NGDebugClearBoxes();
+            for (u8 i = 0; i < MAX_WALKERS; i++) {
+                if (state->walkers[i].alive && !state->walkers[i].dying) {
+                    NGDebugDrawBoxes(state->walkers[i].actor, NG_BOX_HURT | NG_BOX_USER1);
+                }
+            }
+            for (u8 i = 0; i < MAX_BULLETS; i++) {
+                if (state->bullets[i].alive) {
+                    NGDebugDrawBoxes(state->bullets[i].actor, NG_BOX_HIT);
+                }
+            }
+        }
     }
 
     return state->switch_target;
@@ -682,9 +876,6 @@ u8 TilemapDemoUpdate(void) {
 void TilemapDemoCleanup(void) {
     NGSongStop();
 
-    /* Anything this demo put on the fix layer has to go, or it bleeds through
-     * into whatever comes next - the layer is not part of the scene and is not
-     * cleared by resetting it. */
     NGDebugClearBoxes();
     NGFixClear(0, 3, 40, 1);
     NGFixClear(0, 4, 40, 1);
@@ -693,8 +884,6 @@ void TilemapDemoCleanup(void) {
 
     NGCameraStopTracking();
 
-    NGParallaxRemoveFromScene(state->clouds_near);
-    NGParallaxDestroy(state->clouds_near);
     NGParallaxRemoveFromScene(state->clouds_mid);
     NGParallaxDestroy(state->clouds_mid);
     NGParallaxRemoveFromScene(state->clouds_far);
@@ -703,10 +892,6 @@ void TilemapDemoCleanup(void) {
     NGActorRemoveFromScene(state->player);
     NGActorDestroy(state->player);
 
-    /* Hand-managed arrays have to be torn down by hand. Leaving these alive
-     * kept their actors in the scene after the demo ended, so they carried on
-     * drawing over whatever ran next. This is the bookkeeping NGPool exists to
-     * take over - the brawler's equivalents need no teardown at all. */
     for (u8 i = 0; i < MAX_BULLETS; i++) {
         NGActorRemoveFromScene(state->bullets[i].actor);
         NGActorDestroy(state->bullets[i].actor);
@@ -721,6 +906,9 @@ void TilemapDemoCleanup(void) {
 
     NGMenuDestroy(state->menu);
 
+    /* Restore shared cloud palettes for other scenes */
+    NGPalSet(NGPAL_CLOUD_FAR, NGPal_cloud_far);
+    NGPalSet(NGPAL_CLOUD_MID, NGPal_cloud_mid);
     NGPalSetBackdrop(NG_COLOR_BLACK);
 
     NGCameraSetPos(0, 0);

@@ -148,6 +148,18 @@ void NGDynLightComputePaletteFlipped(const NGDynLightWorld *world, const NGDynLi
                                      NGColor out_pal[NG_PAL_SIZE]);
 
 /**
+ * Evaluate ambient-only shading for a material (zero point-light work).
+ * Used as a fast path when a material or tilemap zone is outside all active
+ * light radii.
+ *
+ * @param world   Active lighting rig (reads amb_r, amb_g, amb_b)
+ * @param mat     Normal-mapped material descriptor
+ * @param out_pal Output 16-color NeoGeo palette (entry 0 set to 0x8000 reference)
+ */
+void NGDynLightComputeAmbient(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                              NGColor out_pal[NG_PAL_SIZE]);
+
+/**
  * Evaluate lighting for a normal-mapped material and queue its palette for
  * atomic VBlank commit via NGPalQueueSet().
  *
