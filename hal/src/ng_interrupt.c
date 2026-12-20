@@ -12,9 +12,16 @@
 #include <ng_interrupt.h>
 #include <ng_hardware.h>
 
-/* Custom interrupt handlers (called from crt0.s) */
+/* Custom interrupt handlers and VBlank counter (referenced from crt0.s) */
 NGInterruptHandler ng_vblank_handler = 0;
 NGInterruptHandler ng_timer_handler = 0;
+volatile u32 ng_frame_count = 0;
+
+/* Software shadow of write-only REG_LSPCMODE (0x3C0006).
+ * Reading 0x3C0006 returns the raster beam counter, NOT mode bits, so all
+ * mode writes MUST go through this shadow to avoid clobbering auto-anim or
+ * timer configuration bits. */
+static u16 lspcmode_shadow = 0;
 
 /* Timer state */
 static u8 timer_enabled = 0;
@@ -66,30 +73,47 @@ void NGTimerSetReload(u32 value) {
     *timer_low = (u16)(value & 0xFFFF);
 }
 
-void NGTimerEnable(void) {
-    /*
-     * LSPCMODE (0x3C0006) timer bits (from timer_interrupt wiki):
-     * - Bit 4 (0x10): Enable timer interrupt
-     * - Bit 5 (0x20): Reload on TIMERLOW write
-     * - Bit 6 (0x40): Reload at vblank
-     * - Bit 7 (0x80): Reload when counter reaches 0
-     */
-    volatile u16 *irqack = (volatile u16 *)0x3C000C;
-
+void NGTimerEnableMode(u8 mode_flags) {
     /* Clear any pending timer interrupt first */
-    *irqack = 0x0002;
+    NG_REG_IRQACK = 0x0002;
 
+    lspcmode_shadow =
+        (u16)((lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK) | (mode_flags & NG_LSPC_TIMER_MASK));
+    NG_REG_LSPCMODE = lspcmode_shadow;
+    timer_enabled = (mode_flags & NG_LSPC_TIMER_ENABLE) ? 1 : 0;
+}
+
+void NGTimerEnable(void) {
     /* Enable: interrupt (4), reload on write (5), reload at vblank (6) */
-    NG_REG_LSPCMODE |= 0x0070;
-    timer_enabled = 1;
+    NGTimerEnableMode(NG_LSPC_TIMER_ENABLE | NG_LSPC_TIMER_RELOAD_WRITE |
+                      NG_LSPC_TIMER_RELOAD_VBLANK);
 }
 
 void NGTimerDisable(void) {
-    /* Clear timer bits 4-7 */
-    NG_REG_LSPCMODE &= ~0x00F0;
+    /* Clear timer bits 4-7 in shadow and write to hardware */
+    lspcmode_shadow = (u16)(lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK);
+    NG_REG_LSPCMODE = lspcmode_shadow;
     timer_enabled = 0;
 }
 
 u8 NGTimerIsEnabled(void) {
     return timer_enabled;
+}
+
+/* ============================================================================
+ * Hardware Auto-Animation Control (via LSPCMODE shadow)
+ * ========================================================================== */
+
+void NGAutoAnimSetSpeed(u8 speed) {
+    lspcmode_shadow = (u16)((lspcmode_shadow & 0x00FF) | ((u16)speed << 8));
+    NG_REG_LSPCMODE = lspcmode_shadow;
+}
+
+void NGAutoAnimSetDisable(u8 disabled) {
+    if (disabled) {
+        lspcmode_shadow |= NG_LSPC_AUTOANIM_DISABLE;
+    } else {
+        lspcmode_shadow = (u16)(lspcmode_shadow & (u16)~NG_LSPC_AUTOANIM_DISABLE);
+    }
+    NG_REG_LSPCMODE = lspcmode_shadow;
 }

@@ -9,20 +9,15 @@
  * @brief NeoGeo backup SRAM implementation
  *
  * SRAM access notes:
- * - SRAM is at 0xD00000-0xD0FFFF (64KB address space)
- * - Only odd bytes are accessible (8-bit data bus)
- * - Effective storage is 32KB
- * - Write protection controlled via REG_SRAMLOCK (0x380011)
+ * - MVS Backup RAM is at 0xD00000-0xD0FFFF (64KB, full 16-bit data bus)
+ * - Write protection controlled via REG_SRAMLOCK (0x3A000D) / REG_SRAMUNLOCK (0x3A001D)
  */
 
 #include <ng_sram.h>
+#include <ng_hardware.h>
 
-/* SRAM control register */
-#define REG_SRAM_LOCK   (*(vu8 *)0x380011)
-#define REG_SRAM_UNLOCK (*(vu8 *)0x3A0001)
-
-/* SRAM base pointer (odd bytes only) */
-#define SRAM_BASE ((vu8 *)0xD00001)
+/* SRAM base pointer (full 16-bit wide 64KB address space) */
+#define SRAM_BASE ((vu8 *)NG_SRAM_BASE)
 
 /* Track lock state */
 static u8 sram_unlocked = 0;
@@ -32,14 +27,14 @@ static u8 sram_unlocked = 0;
  * ========================================================================== */
 
 void NGSramUnlock(void) {
-    /* Write to unlock register enables SRAM writes */
-    REG_SRAM_UNLOCK = 1;
+    /* Odd byte write to REG_SRAMUNLOCK (0x3A001D) enables Backup RAM writes */
+    NG_REG_SRAMUNLOCK = 0;
     sram_unlocked = 1;
 }
 
 void NGSramLock(void) {
-    /* Write to lock register disables SRAM writes */
-    REG_SRAM_LOCK = 1;
+    /* Odd byte write to REG_SRAMLOCK (0x3A000D) write-protects Backup RAM */
+    NG_REG_SRAMLOCK = 0;
     sram_unlocked = 0;
 }
 
@@ -52,14 +47,13 @@ u8 NGSramIsUnlocked(void) {
  * ========================================================================== */
 
 u8 NGSramReadByte(u16 offset) {
-    /* Each logical byte is at offset*2 in SRAM address space (odd bytes) */
-    return SRAM_BASE[offset * 2];
+    return SRAM_BASE[offset];
 }
 
 void NGSramWriteByte(u16 offset, u8 value) {
     if (!sram_unlocked)
         return;
-    SRAM_BASE[offset * 2] = value;
+    SRAM_BASE[offset] = value;
 }
 
 /* ============================================================================

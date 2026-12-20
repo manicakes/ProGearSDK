@@ -9,7 +9,9 @@
  * @brief NeoGeo memory card support
  *
  * The NeoGeo memory card provides portable save data storage.
- * Cards are accessed through a serial protocol at 0x800000-0x8FFFFF.
+ * On AES/MVS cartridge systems, 8-bit JEIDA cards are mapped at 0x800000-0xBFFFFF
+ * via 16-bit word accesses (low byte D0-D7, gated by /UDS) with write unlocks via
+ * REG_CRDUNLOCK1/2 and presence/write-protect via REG_STATUS_B.
  *
  * Memory cards have limited space (typically 2KB-8KB usable).
  * Each game should claim a small slot for its save data.

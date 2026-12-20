@@ -12,11 +12,26 @@
 #include <ng_bios.h>
 #include <ng_hardware.h>
 
-/* BIOS RAM addresses */
-#define BIOS_CREDITS  (*(vu8 *)0x10FE00)            /* Credit count */
-#define BIOS_TITLE    ((const char *)0x10F800)      /* Game title */
-#define BIOS_VERSION  (*(vu8 *)0x10FDFA)            /* BIOS version */
-#define BIOS_SOFT_DIP ((const NGSoftDip *)0x10FD84) /* Soft DIP settings */
+/* BIOS RAM / Backup RAM addresses */
+#define BIOS_MVS_P1CREDITS (*(vu8 *)0xD00034)            /* MVS P1 credits (BCD, Backup RAM) */
+#define BIOS_AES_P1CREDITS (*(vu8 *)0x10FE00)            /* AES/dev credits workspace */
+#define BIOS_TITLE         ((const char *)0x10F800)      /* Game title */
+#define BIOS_VERSION       (*(vu8 *)0x10FDFA)            /* BIOS version */
+#define BIOS_SOFT_DIP      ((const NGSoftDip *)0x10FD84) /* Soft DIP settings */
+
+static inline u8 bcd_to_u8(u8 bcd) {
+    u8 hi = (u8)(bcd >> 4);
+    u8 lo = (u8)(bcd & 0x0F);
+    return (u8)(hi * 10 + lo);
+}
+
+static inline u8 u8_to_bcd(u8 val) {
+    if (val > 99)
+        val = 99;
+    u8 tens = (u8)(val / 10);
+    u8 ones = (u8)(val - tens * 10);
+    return (u8)((tens << 4) | ones);
+}
 
 /* BIOS entry points (as function pointers) */
 typedef void (*BiosVoidFunc)(void);
@@ -57,21 +72,37 @@ void NGBiosEyecatcher(void) {
  * ========================================================================== */
 
 u8 NGBiosGetCredits(void) {
-    return BIOS_CREDITS;
+    if (NG_BIOS_MVS_FLAG) {
+        return bcd_to_u8(BIOS_MVS_P1CREDITS);
+    }
+    return BIOS_AES_P1CREDITS;
 }
 
 void NGBiosAddCredits(u8 count) {
-    u8 credits = BIOS_CREDITS;
-    u16 total = (u16)credits + count;
+    u16 total = (u16)NGBiosGetCredits() + count;
     if (total > 99)
         total = 99;
-    BIOS_CREDITS = (u8)total;
+    if (NG_BIOS_MVS_FLAG) {
+        NG_REG_SRAMUNLOCK = 0;
+        BIOS_MVS_P1CREDITS = u8_to_bcd((u8)total);
+        NG_REG_SRAMLOCK = 0;
+    } else {
+        BIOS_AES_P1CREDITS = (u8)total;
+    }
 }
 
 u8 NGBiosUseCredit(void) {
-    if (BIOS_CREDITS == 0)
+    u8 credits = NGBiosGetCredits();
+    if (credits == 0)
         return 0;
-    BIOS_CREDITS--;
+    credits--;
+    if (NG_BIOS_MVS_FLAG) {
+        NG_REG_SRAMUNLOCK = 0;
+        BIOS_MVS_P1CREDITS = u8_to_bcd(credits);
+        NG_REG_SRAMLOCK = 0;
+    } else {
+        BIOS_AES_P1CREDITS = credits;
+    }
     return 1;
 }
 

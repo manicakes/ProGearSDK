@@ -9,9 +9,10 @@
     .global _start
     .global NGWaitVBlank
 
-| External interrupt handler pointers (defined in ng_interrupt.c)
+| External interrupt handler pointers and frame counter (defined in ng_interrupt.c)
     .extern ng_vblank_handler
     .extern ng_timer_handler
+    .extern ng_frame_count
 
 | Data section bounds (defined in link.ld)
     .extern __data_start
@@ -146,7 +147,8 @@ _vblank:
 1:
     move.w  #4, 0x3C000C        | Acknowledge VBlank interrupt
     move.b  %d0, 0x300001       | Kick watchdog
-    move.b  #1, 0x10FD8E        | Set vblank flag for NG_waitVBlank
+    addq.l  #1, ng_frame_count  | Increment 32-bit VBlank frame counter
+    move.b  #1, 0x10FD8E        | Set vblank flag for NGWaitVBlank
     | Check for custom VBlank handler
     move.l  ng_vblank_handler, %a0
     cmp.l   #0, %a0

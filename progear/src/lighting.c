@@ -643,17 +643,12 @@ static void recalc_combined_transform(void) {
     g_lighting.additive_tint_b = clamp_tint(add_b);
 }
 
-/* Extract a NeoGeo color into 5-bit (0-31) R/G/B components, expanding the
- * 4-bit channels with the shared low bit. ADD is used for the doubling (a cycle
- * cheaper than LSL #1 on the 68000). */
+/* Extract a NeoGeo color into exact 5-bit (0-31) R/G/B components:
+ * R0=bit 14, G0=bit 13, B0=bit 12; R4..1=bits 11..8, G4..1=bits 7..4, B4..1=bits 3..0. */
 static inline void unpack_color5(NGColor c, u16 *r, u16 *g, u16 *b) {
-    u16 cr = (c >> 8) & 0x0F;
-    u16 cg = (c >> 4) & 0x0F;
-    u16 cb = c & 0x0F;
-    u16 d = (c >> 12) & 0x01;
-    *r = (u16)((cr + cr) | d);
-    *g = (u16)((cg + cg) | d);
-    *b = (u16)((cb + cb) | d);
+    *r = NGColorGetRed(c);
+    *g = NGColorGetGreen(c);
+    *b = NGColorGetBlue(c);
 }
 
 /* Clamp a single 5-bit color channel to 0-31. */
@@ -690,8 +685,8 @@ static void apply_additive_to_current_palettes(s16 add_r, s16 add_g, s16 add_b, 
             u16 sg = (u16)clamp_channel5((s16)g + add_g);
             u16 sb = (u16)clamp_channel5((s16)b + add_b);
 
-            /* Pack back to NeoGeo format (shared dark bit carries red's low bit) */
-            pal[c] = (u16)(((sr & 1) << 15) | ((sr >> 1) << 8) | ((sg >> 1) << 4) | (sb >> 1));
+            /* Pack back to NeoGeo 16-bit format (bits 14/13/12 = R0/G0/B0, dark bit 15 = 0) */
+            pal[c] = NG_RGB((u8)sr, (u8)sg, (u8)sb);
         }
     }
 }

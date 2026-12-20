@@ -9,7 +9,7 @@
  * @brief NeoGeo color definitions and utilities.
  *
  * NeoGeo uses a 16-bit color format:
- * - Bit 15: Dark bit (shared LSB for all channels)
+ * - Bit 15: Dark bit (when set, subtracts 0.5 LSB from all channels — makes color darker)
  * - Bit 14: R0 (red LSB)
  * - Bit 13: G0 (green LSB)
  * - Bit 12: B0 (blue LSB)
@@ -17,7 +17,8 @@
  * - Bits 7-4: G4-G1 (green upper nibble)
  * - Bits 3-0: B4-B1 (blue upper nibble)
  *
- * Each channel has 5 bits + 1 shared dark bit = 32 shades per channel.
+ * Each channel has 5 bits (0-31) plus 1 shared dark bit.
+ * Pure brightest white is 0x7FFF = NG_RGB(31, 31, 31).
  */
 
 #ifndef NG_COLOR_H
@@ -64,14 +65,14 @@ typedef u16 NGColor;
 
 #define NG_COLOR_REFERENCE 0x8000 /**< Reference/backdrop marker */
 
-#define NG_COLOR_BLACK   NG_RGB4(0x0, 0x0, 0x0) /**< Pure black */
-#define NG_COLOR_WHITE   NG_RGB4(0xF, 0xF, 0xF) /**< Pure white */
-#define NG_COLOR_RED     NG_RGB4(0xF, 0x0, 0x0) /**< Bright red */
-#define NG_COLOR_GREEN   NG_RGB4(0x0, 0xF, 0x0) /**< Bright green */
-#define NG_COLOR_BLUE    NG_RGB4(0x0, 0x0, 0xF) /**< Bright blue */
-#define NG_COLOR_YELLOW  NG_RGB4(0xF, 0xF, 0x0) /**< Yellow */
-#define NG_COLOR_CYAN    NG_RGB4(0x0, 0xF, 0xF) /**< Cyan */
-#define NG_COLOR_MAGENTA NG_RGB4(0xF, 0x0, 0xF) /**< Magenta */
+#define NG_COLOR_BLACK   NG_RGB(0, 0, 0)    /**< Pure black */
+#define NG_COLOR_WHITE   NG_RGB(31, 31, 31) /**< Pure white (0x7FFF) */
+#define NG_COLOR_RED     NG_RGB(31, 0, 0)   /**< Bright red */
+#define NG_COLOR_GREEN   NG_RGB(0, 31, 0)   /**< Bright green */
+#define NG_COLOR_BLUE    NG_RGB(0, 0, 31)   /**< Bright blue */
+#define NG_COLOR_YELLOW  NG_RGB(31, 31, 0)  /**< Yellow */
+#define NG_COLOR_CYAN    NG_RGB(0, 31, 31)  /**< Cyan */
+#define NG_COLOR_MAGENTA NG_RGB(31, 0, 31)  /**< Magenta */
 
 #define NG_COLOR_DARK_RED     NG_RGB4(0x8, 0x0, 0x0) /**< Dark red */
 #define NG_COLOR_DARK_GREEN   NG_RGB4(0x0, 0x8, 0x0) /**< Dark green */
@@ -93,10 +94,10 @@ typedef u16 NGColor;
 #define NG_COLOR_SKY_BLUE      NG_RGB4(0x4, 0x8, 0xF) /**< Sky blue */
 #define NG_COLOR_LIME          NG_RGB4(0x8, 0xF, 0x0) /**< Lime green */
 
-#define NG_COLOR_WHITE_BRIGHT NG_RGB4_DARK(0xF, 0xF, 0xF) /**< Brightest white */
-#define NG_COLOR_RED_BRIGHT   NG_RGB4_DARK(0xF, 0x0, 0x0) /**< Brightest red */
-#define NG_COLOR_GREEN_BRIGHT NG_RGB4_DARK(0x0, 0xF, 0x0) /**< Brightest green */
-#define NG_COLOR_BLUE_BRIGHT  NG_RGB4_DARK(0x0, 0x0, 0xF) /**< Brightest blue */
+#define NG_COLOR_WHITE_BRIGHT NG_RGB(31, 31, 31) /**< Brightest white (0x7FFF) */
+#define NG_COLOR_RED_BRIGHT   NG_RGB(31, 0, 0)   /**< Brightest red */
+#define NG_COLOR_GREEN_BRIGHT NG_RGB(0, 31, 0)   /**< Brightest green */
+#define NG_COLOR_BLUE_BRIGHT  NG_RGB(0, 0, 31)   /**< Brightest blue */
 /** @} */
 
 /** @name Color Extraction */

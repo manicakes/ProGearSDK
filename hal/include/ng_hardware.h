@@ -42,17 +42,48 @@
 /** @{ */
 
 /* Video / LSPC registers */
-#define NG_REG_LSPCMODE (*(vu16 *)0x3C0006) /**< LSPC mode register */
+#define NG_REG_LSPCMODE (*(vu16 *)0x3C0006) /**< LSPC mode (W) / raster counter (R) */
 #define NG_REG_IRQACK   (*(vu16 *)0x3C000C) /**< IRQ acknowledge */
 
+/* LSPCMODE write bits (NG_REG_LSPCMODE is write-only for mode; maintain shadow) */
+#define NG_LSPC_AUTOANIM_DISABLE    0x0008 /**< Disable hardware auto-animation */
+#define NG_LSPC_TIMER_ENABLE        0x0010 /**< Enable raster timer interrupt */
+#define NG_LSPC_TIMER_RELOAD_WRITE  0x0020 /**< Reload timer on TIMERLOW write */
+#define NG_LSPC_TIMER_RELOAD_VBLANK 0x0040 /**< Reload timer at start of VBlank */
+#define NG_LSPC_TIMER_RELOAD_ZERO   0x0080 /**< Auto-reload timer when it reaches 0 */
+#define NG_LSPC_TIMER_MASK          0x00F0 /**< All timer control bits */
+
 /* System registers */
-#define NG_REG_WATCHDOG (*(vu8 *)0x300001) /**< Watchdog kick */
+#define NG_REG_WATCHDOG (*(vu8 *)0x300001) /**< Watchdog kick (W) */
+#define NG_REG_DIPSW    (*(vu8 *)0x300001) /**< DIP switches (R, active-low) */
+
+/* System control latches (0x3A0000-0x3A001F, odd byte writes, data ignored) */
+#define NG_REG_NOSHADOW   (*(vu8 *)0x3A0001) /**< Disable global screen shadow */
+#define NG_REG_SHADOW     (*(vu8 *)0x3A0011) /**< Enable global screen shadow (darken) */
+#define NG_REG_CRDUNLOCK1 (*(vu8 *)0x3A0005) /**< Memory card write unlock 1 */
+#define NG_REG_CRDLOCK1   (*(vu8 *)0x3A0015) /**< Memory card write lock 1 */
+#define NG_REG_CRDLOCK2   (*(vu8 *)0x3A0007) /**< Memory card write lock 2 */
+#define NG_REG_CRDUNLOCK2 (*(vu8 *)0x3A0017) /**< Memory card write unlock 2 */
+#define NG_REG_SRAMLOCK   (*(vu8 *)0x3A000D) /**< MVS Backup RAM write lock */
+#define NG_REG_SRAMUNLOCK (*(vu8 *)0x3A001D) /**< MVS Backup RAM write unlock */
+#define NG_REG_PALBANK1   (*(vu8 *)0x3A000F) /**< Select Palette RAM Bank 1 */
+#define NG_REG_PALBANK0   (*(vu8 *)0x3A001F) /**< Select Palette RAM Bank 0 (default) */
+
+/* MVS NEO-I0 coin counter & lockout registers (odd byte writes, data ignored) */
+#define NG_REG_RESETCC1 (*(vu8 *)0x380061) /**< Deactivate coin counter 1 */
+#define NG_REG_RESETCC2 (*(vu8 *)0x380063) /**< Deactivate coin counter 2 */
+#define NG_REG_RESETCL1 (*(vu8 *)0x380065) /**< Disable coin lockout 1 */
+#define NG_REG_RESETCL2 (*(vu8 *)0x380067) /**< Disable coin lockout 2 */
+#define NG_REG_SETCC1   (*(vu8 *)0x3800E1) /**< Activate coin counter 1 */
+#define NG_REG_SETCC2   (*(vu8 *)0x3800E3) /**< Activate coin counter 2 */
+#define NG_REG_SETCL1   (*(vu8 *)0x3800E5) /**< Enable coin lockout 1 */
+#define NG_REG_SETCL2   (*(vu8 *)0x3800E7) /**< Enable coin lockout 2 */
 
 /* Input registers (directly mapped, active-low) */
 #define NG_REG_P1CNT    (*(vu8 *)0x300000) /**< Player 1 controller: UDLRABCD */
 #define NG_REG_P2CNT    (*(vu8 *)0x340000) /**< Player 2 controller: UDLRABCD */
 #define NG_REG_STATUS_A (*(vu8 *)0x320001) /**< Status A: Coin1, Coin2, Service */
-#define NG_REG_STATUS_B (*(vu8 *)0x380000) /**< Status B: Start/Select P1 & P2 */
+#define NG_REG_STATUS_B (*(vu8 *)0x380000) /**< Status B: Start/Select, MemCard, MVS */
 
 /* Audio registers (68k/Z80 communication) */
 #define NG_REG_SOUND       (*(vu8 *)0x320000) /**< Sound cmd (W) / reply (R) */
@@ -86,18 +117,15 @@
 /**
  * Declare and initialize the VRAM base register.
  * Call once at the start of a function that does multiple VRAM operations.
- * Uses register a5 which is typically caller-saved.
- *
- * Note: The __asm__ syntax is GCC-specific. A fallback is provided for
- * static analysis tools (cppcheck) that don't understand this syntax.
+ * GCC allocates an address register (preferring caller-saved a0/a1 when free)
+ * for indexed VRAM accesses.
  */
 #ifdef __CPPCHECK__
-/* cppcheck-compatible fallback (no register binding) */
 #define NG_VRAM_DECLARE_BASE() volatile u16 *_ng_vram_base = (volatile u16 *)NG_VRAM_BASE
 #else
-/* GCC optimized version: binds _ng_vram_base to register a5 */
-#define NG_VRAM_DECLARE_BASE() \
-    register volatile u16 *_ng_vram_base __asm__("a5") = (volatile u16 *)NG_VRAM_BASE
+#define NG_VRAM_DECLARE_BASE()   \
+    volatile u16 *_ng_vram_base; \
+    __asm__("lea 0x3C0000, %0" : "=a"(_ng_vram_base))
 #endif
 
 /**
@@ -145,18 +173,22 @@
         }                                      \
     } while (0)
 #else
-#define NG_VRAM_CLEAR_FAST(count)                               \
-    do {                                                        \
-        u16 _ng_n = (u16)(count);                               \
-        if (_ng_n) { /* count 0 would underflow dbf to 65536 */ \
-            register u16 _cnt __asm__("d0") = (u16)(_ng_n - 1); \
-            __asm__ volatile("1:\n\t"                           \
-                             "    clr.w 2(%[base])\n\t"         \
-                             "    dbf %[cnt], 1b\n\t"           \
-                             : [cnt] "+d"(_cnt)                 \
-                             : [base] "a"(_ng_vram_base)        \
-                             : "memory");                       \
-        }                                                       \
+/* Avoid CLR.W on 68000 VRAM: CLR performs a dummy read before writing 0,
+ * wasting bus cycles and issuing a spurious read to VRAMDATA. */
+#define NG_VRAM_CLEAR_FAST(count)                                    \
+    do {                                                             \
+        u16 _ng_n = (u16)(count);                                    \
+        if (_ng_n) { /* count 0 would underflow dbf to 65536 */      \
+            u16 _cnt = (u16)(_ng_n - 1);                             \
+            u16 _zero;                                               \
+            __asm__ volatile("moveq #0, %[zero]\n\t"                 \
+                             "1:\n\t"                                \
+                             "    move.w %[zero], 2(%[base])\n\t"    \
+                             "    dbf %[cnt], 1b\n\t"                \
+                             : [cnt] "+d"(_cnt), [zero] "=&d"(_zero) \
+                             : [base] "a"(_ng_vram_base)             \
+                             : "memory");                            \
+        }                                                            \
     } while (0)
 #endif
 
@@ -180,8 +212,8 @@
     do {                                                                  \
         u16 _ng_n = (u16)(count);                                         \
         if (_ng_n) { /* count 0 would underflow dbf to 65536 */           \
-            register u16 _val __asm__("d1") = (u16)(value);               \
-            register u16 _cnt __asm__("d0") = (u16)(_ng_n - 1);           \
+            u16 _val = (u16)(value);                                      \
+            u16 _cnt = (u16)(_ng_n - 1);                                  \
             __asm__ volatile("1:\n\t"                                     \
                              "    move.w %[val], 2(%[base])\n\t"          \
                              "    dbf %[cnt], 1b\n\t"                     \
@@ -211,6 +243,17 @@
  */
 void NGWaitVBlank(void);
 
+/** Monotonic 32-bit VBlank counter (incremented every VBlank in crt0.s) */
+extern volatile u32 ng_frame_count;
+
+/**
+ * Get monotonic VBlank frame counter.
+ * @return Total VBlank interrupts since boot
+ */
+static inline u32 NGGetFrameCount(void) {
+    return ng_frame_count;
+}
+
 /**
  * Kick the watchdog timer.
  * Must be called regularly to prevent system reset.
@@ -218,6 +261,46 @@ void NGWaitVBlank(void);
 static inline void NGWatchdogKick(void) {
     NG_REG_WATCHDOG = 0;
 }
+
+/**
+ * Read current LSPC raster line counter (0-511).
+ * Bits 15-7 of REG_LSPCMODE read return the current vertical beam position
+ * (visible active area on NTSC starts around line 0x110 = 272).
+ * @return 9-bit hardware raster line counter
+ */
+static inline u16 NGSystemGetRasterLine(void) {
+    return (u16)(NG_REG_LSPCMODE >> 7);
+}
+
+/**
+ * Check if the NeoGeo LSPC is running in PAL (50Hz) mode.
+ * @return 1 if PAL (50Hz), 0 if NTSC (60Hz)
+ */
+static inline u8 NGSystemIsPAL(void) {
+    return (u8)((NG_REG_LSPCMODE >> 3) & 1);
+}
+
+/**
+ * Read current hardware auto-animation counter (0-7).
+ * @return 3-bit hardware auto-animation frame index
+ */
+static inline u8 NGAutoAnimGetCounter(void) {
+    return (u8)(NG_REG_LSPCMODE & 7);
+}
+
+/**
+ * Set hardware auto-animation speed (frames per step, 0-255).
+ * Writes through the LSPCMODE software shadow so timer bits are preserved.
+ * @param speed Number of frames minus 1 per auto-animation step (0 = fastest)
+ */
+void NGAutoAnimSetSpeed(u8 speed);
+
+/**
+ * Enable or disable hardware sprite auto-animation.
+ * Writes through the LSPCMODE software shadow so timer bits are preserved.
+ * @param disabled 1 to freeze auto-animation, 0 to run normally
+ */
+void NGAutoAnimSetDisable(u8 disabled);
 /** @} */
 
 /** @name 68000 Optimization Helpers
@@ -311,12 +394,12 @@ static inline void NGWatchdogKick(void) {
         remainder = (u16)((dividend) % (divisor));        \
     } while (0)
 #else
-#define NG_DIVU16(dividend, divisor, quotient, remainder)                                \
-    do {                                                                                 \
-        u32 _tmp = (u32)(dividend);                                                      \
-        __asm__ volatile("divu.w %2, %0" : "+d"(_tmp) : "0"(_tmp), "d"((u16)(divisor))); \
-        quotient = (u16)_tmp;                                                            \
-        remainder = (u16)(_tmp >> 16);                                                   \
+#define NG_DIVU16(dividend, divisor, quotient, remainder)                     \
+    do {                                                                      \
+        u32 _tmp = (u32)(dividend);                                           \
+        __asm__ volatile("divu.w %1, %0" : "+d"(_tmp) : "d"((u16)(divisor))); \
+        quotient = (u16)_tmp;                                                 \
+        remainder = (u16)(_tmp >> 16);                                        \
     } while (0)
 #endif
 /** @} */

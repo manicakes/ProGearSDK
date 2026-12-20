@@ -210,6 +210,22 @@ NGColor NGPalGetBackdrop(void) {
     return NG_REG_BACKDROP;
 }
 
+void NGPalSetBank(u8 bank) {
+    if (bank) {
+        NG_REG_PALBANK1 = 0;
+    } else {
+        NG_REG_PALBANK0 = 0;
+    }
+}
+
+void NGPalSetShadow(u8 enabled) {
+    if (enabled) {
+        NG_REG_SHADOW = 0;
+    } else {
+        NG_REG_NOSHADOW = 0;
+    }
+}
+
 void NGPalInitDefault(void) {
     volatile u16 *pal = NGPalGetPtr(0);
 

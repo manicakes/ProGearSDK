@@ -12,20 +12,6 @@
 #include <ng_system.h>
 #include <ng_hardware.h>
 
-/* Hardware register addresses */
-#define REG_DIPSW      (*(vu8 *)0x300001) /* DIP switches (directly mapped) */
-#define REG_COIN_LOCK  (*(vu8 *)0x300001) /* Coin lockout (directly mapped to output) */
-#define REG_LED_MARKER (*(vu8 *)0x380000) /* LED/Marker output register */
-
-/* System output port bits */
-#define COIN_COUNTER_1 0x01
-#define COIN_COUNTER_2 0x02
-#define COIN_LOCKOUT_1 0x04
-#define COIN_LOCKOUT_2 0x08
-
-/* Track coin lockout state (we need to read-modify-write) */
-static u8 coin_lockout_state = 0;
-
 /* ============================================================================
  * System Detection
  * ========================================================================== */
@@ -43,12 +29,12 @@ u8 NGSystemGetCountry(void) {
  * ========================================================================== */
 
 u8 NGDipReadRaw(void) {
-    return REG_DIPSW;
+    return NG_REG_DIPSW;
 }
 
 u8 NGDipIsSet(NGDipBit bit) {
     /* DIP switches are active-low, invert for convenience */
-    return (REG_DIPSW & bit) ? 0 : 1;
+    return (NG_REG_DIPSW & bit) ? 0 : 1;
 }
 
 u8 NGDipTestMode(void) {
@@ -60,62 +46,53 @@ u8 NGDipFreePlay(void) {
 }
 
 /* ============================================================================
- * Coin Counters and Lockouts (MVS only)
+ * Coin Counters and Lockouts (MVS only, NEO-I0 registers)
  * ========================================================================== */
 
-/* Internal: pulse a coin counter by toggling the bit */
-static void pulse_counter(u8 bit) {
-    volatile u8 *output = (volatile u8 *)0x3A0001;
+/* Internal: pulse a coin counter via NEO-I0 SET/RESET register pair */
+static void pulse_counter(volatile u8 *set_reg, volatile u8 *reset_reg) {
     u8 i;
 
-    /* Set bit high (counter active) */
-    *output = bit;
+    *set_reg = 0;
 
     /* Brief delay (~50us) for mechanical counter */
     for (i = 0; i < 50; i++) {
         __asm__ volatile("nop");
     }
 
-    /* Set bit low */
-    *output = 0;
+    *reset_reg = 0;
 }
 
 void NGCoinCounterP1(void) {
     if (!NGSystemIsMVS())
         return;
-    pulse_counter(COIN_COUNTER_1);
+    pulse_counter(&NG_REG_SETCC1, &NG_REG_RESETCC1);
 }
 
 void NGCoinCounterP2(void) {
     if (!NGSystemIsMVS())
         return;
-    pulse_counter(COIN_COUNTER_2);
+    pulse_counter(&NG_REG_SETCC2, &NG_REG_RESETCC2);
 }
 
 void NGCoinLockoutP1(u8 locked) {
-    volatile u8 *output = (volatile u8 *)0x3A0011;
     if (!NGSystemIsMVS())
         return;
-
     if (locked) {
-        coin_lockout_state |= COIN_LOCKOUT_1;
+        NG_REG_SETCL1 = 0;
     } else {
-        coin_lockout_state &= ~COIN_LOCKOUT_1;
+        NG_REG_RESETCL1 = 0;
     }
-    *output = coin_lockout_state;
 }
 
 void NGCoinLockoutP2(u8 locked) {
-    volatile u8 *output = (volatile u8 *)0x3A0011;
     if (!NGSystemIsMVS())
         return;
-
     if (locked) {
-        coin_lockout_state |= COIN_LOCKOUT_2;
+        NG_REG_SETCL2 = 0;
     } else {
-        coin_lockout_state &= ~COIN_LOCKOUT_2;
+        NG_REG_RESETCL2 = 0;
     }
-    *output = coin_lockout_state;
 }
 
 /* ============================================================================

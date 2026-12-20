@@ -17,7 +17,7 @@
 #   lint         - Run static analysis on all source files
 #   check        - Run all checks (format-check + lint)
 
-.PHONY: all core hal progear showcase template hal-template clean docs format format-check lint check help
+.PHONY: all core hal progear showcase template hal-template clean docs format format-check lint check test help
 
 # Default target
 all: progear showcase template hal-template
@@ -63,6 +63,7 @@ clean:
 	@$(MAKE) -C demos/showcase clean
 	@$(MAKE) -C demos/template clean
 	@$(MAKE) -C demos/hal-template clean
+	@$(MAKE) -C tests clean
 	@echo "Clean complete."
 
 # === Documentation ===
@@ -103,8 +104,12 @@ lint:
 	@$(MAKE) -C demos/showcase lint
 	@echo "All static analysis passed."
 
+# Run host unit tests
+test:
+	@$(MAKE) -C tests test
+
 # Run all checks
-check: format-check lint
+check: format-check lint test
 	@echo ""
 	@echo "All checks passed!"
 

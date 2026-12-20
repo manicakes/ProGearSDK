@@ -64,8 +64,11 @@
 /** Sticky bit for SCB3 (sprite inherits Y/height from previous sprite) */
 #define NG_SPRITE_STICKY_BIT 0x40
 
-/** Maximum sprite height in tiles */
+/** Maximum normal sprite height in tiles */
 #define NG_SPRITE_MAX_HEIGHT 32
+
+/** Hardware wraparound height (33 = infinite 512px vertical wrap of all 32 SCB1 slots) */
+#define NG_SPRITE_HEIGHT_WRAP 33
 /** @} */
 
 /** @name Inline Utility Functions */
@@ -99,8 +102,9 @@ static inline s16 NGSpriteScreenToHardwareY(s16 screen_y) {
  * @return Adjusted height in tiles (1-32)
  */
 static inline u8 NGSpriteAdjustedHeight(u8 rows, u8 v_shrink) {
-    /* Ceiling division: (rows * v_shrink + 254) / 255 */
-    u16 adjusted = (u16)(((u16)rows * v_shrink + 254) / 255);
+    /* Ceiling division by 256: ((rows * (v_shrink + 1)) + 255) >> 8.
+     * Exact for v_shrink=255 (returns rows) and avoids slow 68000 division. */
+    u16 adjusted = (u16)(((u16)rows * ((u16)v_shrink + 1) + 255) >> 8);
     if (adjusted < 1)
         adjusted = 1;
     if (adjusted > NG_SPRITE_MAX_HEIGHT)
@@ -348,20 +352,21 @@ static inline void NGSpriteXWriteNext(s16 screen_x) {
 /** @{ */
 
 /**
- * Setup all position registers for a multi-column sprite strip.
- * Sets shrink (SCB2), Y position as chain (SCB3), and spaced X (SCB4).
+ * Setup all position registers for a chained multi-column sprite strip.
+ * Sets shrink (SCB2), Y position as chain (SCB3), and head X (SCB4).
+ * Chained follower sprites inherit X automatically from the hardware, so
+ * only first_sprite's SCB4 needs to be written.
  * Does NOT write tile data (SCB1) - call NGSpriteTile* separately.
  *
  * @param first_sprite First hardware sprite index
  * @param num_cols     Number of columns
  * @param screen_x     Screen X of leftmost column
  * @param screen_y     Screen Y position
- * @param height       Sprite height in tiles
- * @param tile_width   Pixel width per column (for X spacing)
+ * @param height       Sprite height in tiles (1-32, or NG_SPRITE_HEIGHT_WRAP)
  * @param shrink       Packed shrink: (h_shrink_8bit << 8) | v_shrink_8bit
  */
 void NGSpriteSetupStrip(u16 first_sprite, u8 num_cols, s16 screen_x, s16 screen_y, u8 height,
-                        s16 tile_width, u16 shrink);
+                        u16 shrink);
 
 /**
  * Setup position registers for independent columns (non-chained).

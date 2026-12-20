@@ -103,11 +103,7 @@ NGInterruptHandler NGInterruptGetTimerHandler(void);
 /**
  * Set timer reload value (32-bit)
  * The timer counts down at 6MHz (pixel clock) and fires at zero.
- *
- * Approximate values for scanline timing (NTSC):
- * - ~2286 ticks per scanline (6MHz / 60fps / 264 lines ≈ 379, but
- *   actually 6MHz * 63.5µs per line ≈ 381 pixels * 6 = 2286)
- * - To fire after N scanlines: reload = N * 2286
+ * Each scanline is 384 pixel-clock ticks (use NGTimerScanlineToReload()).
  *
  * Value must be > 4 or CPU gets flooded with interrupts.
  *
@@ -116,10 +112,21 @@ NGInterruptHandler NGInterruptGetTimerHandler(void);
 void NGTimerSetReload(u32 value);
 
 /**
- * Enable the timer interrupt
- * The timer will fire when it counts down to zero.
+ * Enable the timer interrupt with default mode
+ * (enable + reload on TIMERLOW write + reload at VBlank).
+ * Writes through the LSPCMODE shadow so auto-animation settings are preserved.
  */
 void NGTimerEnable(void);
+
+/**
+ * Enable the timer interrupt with explicit LSPCMODE timer mode flags.
+ * Combine NG_LSPC_TIMER_ENABLE, NG_LSPC_TIMER_RELOAD_WRITE,
+ * NG_LSPC_TIMER_RELOAD_VBLANK, and NG_LSPC_TIMER_RELOAD_ZERO (auto-reload
+ * every N scanlines with zero CPU reload writes).
+ *
+ * @param mode_flags Bitmask of NG_LSPC_TIMER_* flags
+ */
+void NGTimerEnableMode(u8 mode_flags);
 
 /**
  * Disable the timer interrupt

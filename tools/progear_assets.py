@@ -722,21 +722,24 @@ def tile_to_crom(tile):
     c1_data = bytearray(64)
     c2_data = bytearray(64)
 
-    # Block coordinates: (start_x, start_y)
+    # NeoGeo C-ROM 8x8 block order: Top-Right, Bottom-Right, Top-Left, Bottom-Left.
+    # Within each 8-pixel row byte, bit 0 (LSB) is the leftmost pixel and bit 7
+    # (MSB) is the rightmost pixel. Encoding in native hardware order means
+    # hw h_flip=0 displays tiles unflipped.
     blocks = [
-        (0, 0),   # Block 1: top-left
-        (0, 8),   # Block 2: bottom-left
-        (8, 0),   # Block 3: top-right
-        (8, 8),   # Block 4: bottom-right
+        (8, 0),   # Block 1: top-right
+        (8, 8),   # Block 2: bottom-right
+        (0, 0),   # Block 3: top-left
+        (0, 8),   # Block 4: bottom-left
     ]
 
     byte_idx = 0
     for block_x, block_y in blocks:
         for row in range(8):
-            # Collect 8 pixels for this row (reversed - MSB is leftmost)
+            # Collect 8 pixels left-to-right (LSB = leftmost pixel)
             pixels = []
             for col in range(8):
-                x = block_x + (7 - col)
+                x = block_x + col
                 y = block_y + row
                 pixels.append(tile[y][x])
 
@@ -1010,10 +1013,9 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
         frame_base = frame_idx * tiles_per_frame
         for ty in range(tiles_y):
             for tx in range(tiles_x):
-                # C-ROM tile offset = column-major within frame
+                # C-ROM tile offset = column-major within frame (native orientation)
                 tile_offset = tx * tiles_y + ty
-                # Add HFLIP flag for NeoGeo convention
-                tilemap.append((frame_base + tile_offset) | 0x8000)
+                tilemap.append(frame_base + tile_offset)
 
     total_tiles = frame_count * tiles_per_frame
 

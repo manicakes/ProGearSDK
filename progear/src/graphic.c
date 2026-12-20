@@ -309,17 +309,6 @@ static void get_tile_column_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u
     u8 src_tiles_w = g->src_tiles_w;
     u8 src_tiles_h = g->src_tiles_h;
 
-    /* Mirror the graphic by reading its columns (or rows) in reverse and
-     * flipping each tile. Without this a tilemap-backed actor cannot face the
-     * other way: only the per-tile flip bits baked into the tilemap applied,
-     * and NGGraphicSetFlip did nothing at all. */
-    if (g->flip & NG_GRAPHIC_FLIP_H) {
-        col = (u8)(g->num_cols - 1 - col);
-    }
-    if (g->flip & NG_GRAPHIC_FLIP_V) {
-        row = (u8)(g->num_rows - 1 - row);
-    }
-
     /* Apply source offset (in tiles) with proper negative handling */
     s16 offset_col = g->src_offset_x >> TILE_SHIFT;
     s16 offset_row = g->src_offset_y >> TILE_SHIFT;
@@ -346,9 +335,8 @@ static void get_tile_column_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u
     /* effective_base already includes base_tile + frame_offset */
     u16 tile = (u16)(g->effective_base + (src_col * src_tiles_h) + src_row);
 
-    /* Build attributes: palette + flip bits */
-    /* Default h_flip=1 for correct NeoGeo display, invert when user flips */
-    u8 hw_h_flip = (g->flip & NG_GRAPHIC_FLIP_H) ? 0 : 1;
+    /* Build attributes: palette + native flip bits */
+    u8 hw_h_flip = (g->flip & NG_GRAPHIC_FLIP_H) ? 1 : 0;
     u8 hw_v_flip = (g->flip & NG_GRAPHIC_FLIP_V) ? 1 : 0;
 
     u8 pal = g->tile_to_palette ? g->tile_to_palette[tile & 0xFFF] : g->palette;
@@ -414,14 +402,18 @@ static void get_tile_row_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 
     u8 pal;
 
     if (g->tilemap8) {
-        /* 8-bit tilemap (terrain): simple index lookup, no flip flags */
+        /* 8-bit tilemap (terrain): simple index lookup, native orientation */
         u8 tile_idx = g->tilemap8[idx];
         tile = g->effective_base + tile_idx;
         pal = g->tile_to_palette ? g->tile_to_palette[tile_idx] : g->palette;
 
-        /* Default h_flip for correct display, no v_flip */
+        u16 attr = (u16)((u16)pal << 8);
+        if (g->flip & NG_GRAPHIC_FLIP_H)
+            attr |= 0x01;
+        if (g->flip & NG_GRAPHIC_FLIP_V)
+            attr |= 0x02;
         *out_tile = tile;
-        *out_attr = (u16)(((u16)pal << 8) | 0x01);
+        *out_attr = attr;
         return;
     }
 
@@ -537,8 +529,8 @@ static void flush_tiles_column_major(NGGraphic *g) {
     u8 flip_h = (g->flip & NG_GRAPHIC_FLIP_H) != 0;
     u8 flip_v = (g->flip & NG_GRAPHIC_FLIP_V) != 0;
 
-    /* Default h_flip=1 for correct NeoGeo display, inverted when user flips */
-    u16 base_attr = (u16)(((u16)g->palette << 8) | (flip_v ? 0x02 : 0) | (flip_h ? 0 : 0x01));
+    /* Native C-ROM orientation: h_flip=0 is normal, h_flip=1 is horizontally mirrored */
+    u16 base_attr = (u16)(((u16)g->palette << 8) | (flip_v ? 0x02 : 0) | (flip_h ? 0x01 : 0));
 
     u8 start_col = wrap_tile_coord((s16)(g->src_offset_x >> TILE_SHIFT), src_tiles_w);
     u8 start_row = wrap_tile_coord((s16)(g->src_offset_y >> TILE_SHIFT), src_tiles_h);
@@ -956,8 +948,7 @@ static void load_tilemap8_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 p
             u16 tile = effective_base + tile_idx;
             u8 pal = tile_to_palette ? tile_to_palette[tile_idx] : default_pal;
 
-            /* Default h_flip for correct display */
-            NGSpriteTileWrite(tile, pal, 1, 0);
+            NGSpriteTileWrite(tile, pal, 0, 0);
         }
 
         display_row++;
@@ -1022,7 +1013,7 @@ static void update_tilemap8_row(NGGraphic *g, s16 src_row, u8 slot) {
             u8 tile_idx = tilemap8[row_base + (u16)src_col];
             u16 tile = effective_base + tile_idx;
             u8 pal = tile_to_palette ? tile_to_palette[tile_idx] : default_pal;
-            u16 attr = (u16)(((u16)pal << 8) | 0x01); /* Default h_flip */
+            u16 attr = (u16)((u16)pal << 8);
 
             NG_VRAM_WRITE_FAST(tile);
             NG_VRAM_WRITE_FAST(attr);

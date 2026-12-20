@@ -176,6 +176,26 @@ void NGPalSetBackdrop(NGColor color);
 NGColor NGPalGetBackdrop(void);
 /** @} */
 
+/** @name Hardware Palette Bank & Global Shadow */
+/** @{ */
+
+/**
+ * Select active hardware Palette RAM bank (0 or 1).
+ * The NeoGeo has two independent 8KB Palette RAM banks (256 palettes each).
+ * Switching banks is a single write and takes effect immediately (zero CPU copy).
+ * @param bank 0 for default bank (REG_PALBANK0), non-zero for bank 1 (REG_PALBANK1)
+ */
+void NGPalSetBank(u8 bank);
+
+/**
+ * Enable or disable hardware global screen shadow (REG_SHADOW / REG_NOSHADOW).
+ * Darkens the entire display (sprites + fix + backdrop) in hardware at zero CPU cost.
+ * Ideal for pause screens, menus, and dramatic hit-stop/super flashes.
+ * @param enabled 1 to enable global shadow darkening, 0 for normal brightness
+ */
+void NGPalSetShadow(u8 enabled);
+/** @} */
+
 /** @name Direct Access */
 /** @{ */
 

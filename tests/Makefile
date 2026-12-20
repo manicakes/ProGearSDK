@@ -1,0 +1,23 @@
+# Host unit tests for ProGearSDK
+
+HOST_CC ?= cc
+HOST_CFLAGS = -Wall -Wextra -Werror -Wno-int-to-pointer-cast -std=c11 -I../core/include -I../hal/include -I../progear/include
+BUILD_DIR = build
+
+.PHONY: all test clean
+
+all: test
+
+$(BUILD_DIR):
+	@mkdir -p $(BUILD_DIR)
+
+$(BUILD_DIR)/test_hal: test_hal.c | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) $< -o $@
+
+test: $(BUILD_DIR)/test_hal
+	@echo "=== Running Host Unit Tests ==="
+	@./$(BUILD_DIR)/test_hal
+	@python3 -m unittest discover -s . -p "test_*.py" -v
+
+clean:
+	rm -rf $(BUILD_DIR)

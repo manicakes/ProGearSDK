@@ -34,34 +34,40 @@ void NGSpriteShrinkSet(u16 first_sprite, u8 count, u16 shrink) {
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB2_BASE + first_sprite, 1);
 
-    u8 h_shrink_8 = (u8)(shrink >> 8); /* Full 8-bit horizontal */
+    u8 h_shrink_8 = (u8)(shrink >> 8); /* Full 8-bit horizontal (0-255, 255=16px) */
     u8 v_shrink = (u8)(shrink & 0xFF); /* 8-bit vertical */
 
-    /* Single sprite: no distribution needed */
+    /* Hardware 4-bit horizontal shrink h (0..15) renders width = h + 1 pixels
+     * (1..16 px). Convert 8-bit scale shrink (0..255 -> 1..16 px) to 4.4 fixed-point
+     * hardware h (0x00 = 0.0 -> 1px, 0x70 = 7.0 -> 8px, 0xF0 = 15.0 -> 16px). */
+    u8 h_fp4 = (h_shrink_8 >= 15) ? (u8)(h_shrink_8 - 15) : 0;
+
+    /* Single sprite: round to nearest 4-bit hardware shrink */
     if (count == 1) {
-        u16 scb2 = (u16)(((h_shrink_8 >> 4) << 8) | v_shrink);
+        u8 h = (u8)((h_fp4 + 8) >> 4);
+        if (h > 15)
+            h = 15;
+        u16 scb2 = (u16)(((u16)h << 8) | v_shrink);
         NG_VRAM_WRITE_FAST(scb2);
         return;
     }
 
-    /* Distribute h_shrink across sprites using error accumulation.
-     * This achieves smooth scaling by varying per-sprite h_shrink
-     * values to approximate the full 8-bit precision, even though
-     * hardware only supports 4-bit h_shrink per sprite.
+    /* Distribute 4.4 horizontal shrink across sprites using Bresenham error
+     * accumulation with modulus 16 (matching the 4 fractional bits of h_fp4).
      * See: https://wiki.neogeodev.org/index.php?title=Scaling_sprite_groups */
-    u8 base_h = h_shrink_8 >> 4; /* Integer part (0-15) */
-    u8 frac = h_shrink_8 & 0x0F; /* Fractional part (0-15) */
-    u8 error = count >> 1;       /* Start centered for even distribution */
+    u8 base_h = (u8)(h_fp4 >> 4); /* Integer part (0-15) */
+    u8 frac = (u8)(h_fp4 & 0x0F); /* Fractional part (0-15, over 16) */
+    u8 error = 8;                 /* Start centered (16 / 2) for balanced spacing */
 
     for (u8 i = 0; i < count; i++) {
         u8 h = base_h;
-        error += frac;
-        if (error >= count) {
-            error -= count;
+        error = (u8)(error + frac);
+        if (error >= 16) {
+            error = (u8)(error - 16);
             if (h < 15)
                 h++;
         }
-        u16 scb2 = (u16)((h << 8) | v_shrink);
+        u16 scb2 = (u16)(((u16)h << 8) | v_shrink);
         NG_VRAM_WRITE_FAST(scb2);
     }
 }
@@ -125,10 +131,10 @@ void NGSpriteXSetSpaced(u16 first_sprite, u8 count, s16 base_x, s16 spacing) {
  * ============================================================ */
 
 void NGSpriteSetupStrip(u16 first_sprite, u8 num_cols, s16 screen_x, s16 screen_y, u8 height,
-                        s16 tile_width, u16 shrink) {
+                        u16 shrink) {
     NGSpriteShrinkSet(first_sprite, num_cols, shrink);
     NGSpriteYSetChain(first_sprite, num_cols, screen_y, height);
-    NGSpriteXSetSpaced(first_sprite, num_cols, screen_x, tile_width);
+    NGSpriteXSet(first_sprite, screen_x);
 }
 
 void NGSpriteSetupGrid(u16 first_sprite, u8 num_cols, s16 screen_x, s16 screen_y, u8 height,

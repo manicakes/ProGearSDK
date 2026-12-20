@@ -8,11 +8,13 @@
  * @file ng_sram.h
  * @brief NeoGeo backup RAM (SRAM) save/load functionality
  *
- * The NeoGeo has 64KB of backup SRAM at 0xD00000-0xD0FFFF.
- * Only odd bytes are usable (8-bit data bus), giving 32KB effective storage.
+ * The NeoGeo MVS has 64KB of 16-bit battery-backed SRAM at 0xD00000-0xD0FFFF.
+ * (Note: BIOS bookkeeping occupies the lower region; user save data should use
+ * game-allocated offsets or SRAM space above BIOS structures.)
  *
- * SRAM is write-protected by default. Use NGSramUnlock() before writing
- * and NGSramLock() after to prevent accidental corruption.
+ * SRAM is write-protected by default via REG_SRAMLOCK (0x3A000D) /
+ * REG_SRAMUNLOCK (0x3A001D). Use NGSramUnlock() before writing and
+ * NGSramLock() after to prevent accidental corruption.
  *
  * Usage example:
  * @code
@@ -40,8 +42,8 @@
 
 /* SRAM address range */
 #define NG_SRAM_BASE           0xD00000 /**< SRAM base address */
-#define NG_SRAM_SIZE           0x10000  /**< Total SRAM size (64KB address space) */
-#define NG_SRAM_EFFECTIVE_SIZE 0x8000   /**< Usable bytes (32KB, odd bytes only) */
+#define NG_SRAM_SIZE           0x10000  /**< Total SRAM size (64KB, 16-bit bus) */
+#define NG_SRAM_EFFECTIVE_SIZE 0x10000  /**< Usable bytes (full 64KB on MVS) */
 
 /* ============================================================================
  * SRAM Protection
