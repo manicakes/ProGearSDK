@@ -70,7 +70,7 @@
 #define NG_LIGHTING_MAX_LAYERS 8
 
 /** Invalid layer handle (returned on error) */
-#define NG_LIGHTING_INVALID 0xFF
+#define NG_LIGHTING_INVALID NG_INVALID_HANDLE
 /** @} */
 
 /** @name Priority Levels */
@@ -114,8 +114,8 @@ typedef enum {
     NG_LIGHTING_BLEND_ADDITIVE,
 } NGLightingBlendMode;
 
-/** Handle to a lighting layer */
-typedef u8 NGLightingLayerHandle;
+/** Generational handle to a lighting layer */
+typedef NGHandle NGLightingLayerHandle;
 /** @} */
 
 /** @name Initialization */

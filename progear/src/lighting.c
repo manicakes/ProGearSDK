@@ -23,6 +23,7 @@ typedef struct {
 /** Internal layer state */
 typedef struct {
     u8 active;
+    u8 gen;
     u8 priority;
     s8 tint_r;
     s8 tint_g;
@@ -78,7 +79,8 @@ static struct {
     s16 additive_tint_b;
 
     /* Pre-baked preset state */
-    u8 prebaked_handle;       /* Handle for active preset (0xFF = none) */
+    NGLightingLayerHandle prebaked_handle; /* Active preset handle (NG_LIGHTING_INVALID = none) */
+    u8 prebaked_gen;
     u8 prebaked_preset_id;    /* Current preset ID */
     u8 prebaked_fading;       /* Is a fade animation in progress? */
     u8 prebaked_fade_out;     /* Fading out (pop) vs fading in (push)? */
@@ -97,6 +99,18 @@ static void apply_prebaked_step(u8 preset_id, u8 step);
 static void recalc_combined_transform(void);
 static s16 clamp_tint(s16 val);
 
+static LightingLayer *resolve_layer(NGLightingLayerHandle handle) {
+    if (handle == NG_LIGHTING_INVALID)
+        return NULL;
+    u8 idx = NGHandleIndex(handle);
+    if (idx >= NG_LIGHTING_MAX_LAYERS)
+        return NULL;
+    LightingLayer *layer = &g_lighting.layers[idx];
+    if (!layer->active || layer->gen != NGHandleGen(handle))
+        return NULL;
+    return layer;
+}
+
 /** Check if any lighting layer is currently active. */
 static u8 any_layer_active(void) {
     for (u8 i = 0; i < NG_LIGHTING_MAX_LAYERS; i++) {
@@ -112,6 +126,9 @@ __attribute__((weak)) void NGLightingInitPresets(void) {}
 void NGLightingInit(void) {
     for (u8 i = 0; i < NG_LIGHTING_MAX_LAYERS; i++) {
         g_lighting.layers[i].active = 0;
+        if (g_lighting.layers[i].gen == 0) {
+            g_lighting.layers[i].gen = 1;
+        }
     }
     g_lighting.dirty = 0;
     g_lighting.initialized = 1;
@@ -124,6 +141,9 @@ void NGLightingInit(void) {
 
     /* Initialize pre-baked preset state */
     g_lighting.prebaked_handle = NG_LIGHTING_INVALID;
+    if (g_lighting.prebaked_gen == 0) {
+        g_lighting.prebaked_gen = 1;
+    }
     g_lighting.prebaked_fading = 0;
 
     /* Register pre-baked presets if available (provided by progear_assets.h) */
@@ -131,9 +151,18 @@ void NGLightingInit(void) {
 }
 
 void NGLightingReset(void) {
-    /* Remove all layers */
+    /* Remove all layers and advance generations so stale handles are rejected */
     for (u8 i = 0; i < NG_LIGHTING_MAX_LAYERS; i++) {
-        g_lighting.layers[i].active = 0;
+        if (g_lighting.layers[i].active) {
+            g_lighting.layers[i].active = 0;
+            g_lighting.layers[i].gen = NGHandleNextGen(g_lighting.layers[i].gen);
+        }
+    }
+
+    if (g_lighting.prebaked_handle != NG_LIGHTING_INVALID) {
+        g_lighting.prebaked_handle = NG_LIGHTING_INVALID;
+        g_lighting.prebaked_gen = NGHandleNextGen(g_lighting.prebaked_gen);
+        g_lighting.prebaked_fading = 0;
     }
 
     /* Restore original palettes if we have a backup */
@@ -152,6 +181,9 @@ NGLightingLayerHandle NGLightingPush(u8 priority) {
         if (!g_lighting.layers[i].active) {
             LightingLayer *layer = &g_lighting.layers[i];
             layer->active = 1;
+            if (layer->gen == 0) {
+                layer->gen = 1;
+            }
             layer->priority = priority;
             layer->tint_r = 0;
             layer->tint_g = 0;
@@ -172,24 +204,23 @@ NGLightingLayerHandle NGLightingPush(u8 priority) {
             }
 
             g_lighting.dirty = 1;
-            return i;
+            return NGHandleMake(i, layer->gen);
         }
     }
     return NG_LIGHTING_INVALID;
 }
 
 void NGLightingPop(NGLightingLayerHandle handle) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
-        return;
-    if (!g_lighting.layers[handle].active)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
 
-    g_lighting.layers[handle].active = 0;
+    layer->active = 0;
+    layer->gen = NGHandleNextGen(layer->gen);
     g_lighting.dirty = 1;
 
     /* If no layers active, restore to appropriate state */
     if (!any_layer_active() && g_lighting.backup_valid) {
-        /* If a pre-baked preset is active, re-apply it */
         if (g_lighting.prebaked_handle != NG_LIGHTING_INVALID) {
             apply_prebaked_step(g_lighting.prebaked_preset_id, g_lighting.prebaked_current_step);
         } else {
@@ -201,9 +232,7 @@ void NGLightingPop(NGLightingLayerHandle handle) {
 }
 
 u8 NGLightingLayerActive(NGLightingLayerHandle handle) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
-        return 0;
-    return g_lighting.layers[handle].active;
+    return resolve_layer(handle) ? 1 : 0;
 }
 
 u8 NGLightingGetLayerCount(void) {
@@ -216,12 +245,9 @@ u8 NGLightingGetLayerCount(void) {
 }
 
 void NGLightingSetTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
-    if (!g_lighting.layers[handle].active)
-        return;
-
-    LightingLayer *layer = &g_lighting.layers[handle];
     if (layer->tint_r != r || layer->tint_g != g || layer->tint_b != b) {
         layer->tint_r = r;
         layer->tint_g = g;
@@ -231,12 +257,9 @@ void NGLightingSetTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b) {
 }
 
 void NGLightingSetBrightness(NGLightingLayerHandle handle, fixed brightness) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
-    if (!g_lighting.layers[handle].active)
-        return;
-
-    LightingLayer *layer = &g_lighting.layers[handle];
     if (layer->brightness != brightness) {
         layer->brightness = brightness;
         g_lighting.dirty = 1;
@@ -244,12 +267,9 @@ void NGLightingSetBrightness(NGLightingLayerHandle handle, fixed brightness) {
 }
 
 void NGLightingSetSaturation(NGLightingLayerHandle handle, fixed saturation) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
-    if (!g_lighting.layers[handle].active)
-        return;
-
-    LightingLayer *layer = &g_lighting.layers[handle];
     if (layer->saturation != saturation) {
         layer->saturation = saturation;
         g_lighting.dirty = 1;
@@ -257,21 +277,16 @@ void NGLightingSetSaturation(NGLightingLayerHandle handle, fixed saturation) {
 }
 
 void NGLightingSetDuration(NGLightingLayerHandle handle, u16 frames) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
-    if (!g_lighting.layers[handle].active)
-        return;
-
-    g_lighting.layers[handle].duration = frames;
+    layer->duration = frames;
 }
 
 void NGLightingSetBlendMode(NGLightingLayerHandle handle, NGLightingBlendMode mode) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
-    if (!g_lighting.layers[handle].active)
-        return;
-
-    LightingLayer *layer = &g_lighting.layers[handle];
     if (layer->blend_mode != mode) {
         layer->blend_mode = mode;
         g_lighting.dirty = 1;
@@ -348,37 +363,31 @@ NGLightingLayerHandle NGLightingApplyPreset(NGLightingPreset preset) {
 }
 
 void NGLightingFadeBrightness(NGLightingLayerHandle handle, fixed target, u16 frames) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
-        return;
-    if (!g_lighting.layers[handle].active)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
     if (frames == 0)
         frames = 1;
 
-    LightingLayer *layer = &g_lighting.layers[handle];
     layer->fade_active = 1;
     layer->fade_brightness_frames = frames;
     layer->fade_brightness_current = layer->brightness;
     layer->fade_brightness_target = target;
-    /* Pre-compute step: (target - start) / frames, using single division upfront */
     layer->fade_brightness_step = (target - layer->brightness) / (s32)frames;
 }
 
 void NGLightingFadeTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b, u16 frames) {
-    if (handle >= NG_LIGHTING_MAX_LAYERS)
-        return;
-    if (!g_lighting.layers[handle].active)
+    LightingLayer *layer = resolve_layer(handle);
+    if (!layer)
         return;
     if (frames == 0)
         frames = 1;
 
-    LightingLayer *layer = &g_lighting.layers[handle];
     layer->fade_tint_active = 1;
     layer->fade_tint_frames = frames;
     layer->fade_tint_target_r = r;
     layer->fade_tint_target_g = g;
     layer->fade_tint_target_b = b;
-    /* Use 8.8 fixed point for sub-integer precision without FIX_MUL */
     layer->fade_tint_current_r = (s16)layer->tint_r << 8;
     layer->fade_tint_current_g = (s16)layer->tint_g << 8;
     layer->fade_tint_current_b = (s16)layer->tint_b << 8;
@@ -404,6 +413,7 @@ void NGLightingUpdate(void) {
             layer->duration--;
             if (layer->duration == 0) {
                 layer->active = 0;
+                layer->gen = NGHandleNextGen(layer->gen);
                 any_expired = 1;
             }
         }
@@ -498,10 +508,10 @@ static void backup_palettes(void) {
         palette_mask[i] = 0;
     }
 
-    /* Query actors, backdrops, and terrain for their palettes */
+    /* Query actors, parallax planes, and tilemaps for their palettes */
     _NGActorCollectPalettes(palette_mask);
-    _NGBackdropCollectPalettes(palette_mask);
-    _NGTerrainCollectPalettes(palette_mask);
+    _NGParallaxCollectPalettes(palette_mask);
+    _NGTilemapCollectPalettes(palette_mask);
 
     /* Convert bitmask to sparse list and backup each palette */
     g_lighting.backup_count = 0;
@@ -818,7 +828,10 @@ NGLightingLayerHandle NGLightingPushPreset(u8 preset_id, u16 fade_frames) {
         g_lighting.backup_valid = 1;
     }
 
-    g_lighting.prebaked_handle = NG_LIGHTING_MAX_LAYERS;
+    if (g_lighting.prebaked_gen == 0) {
+        g_lighting.prebaked_gen = 1;
+    }
+    g_lighting.prebaked_handle = NGHandleMake(NG_LIGHTING_MAX_LAYERS, g_lighting.prebaked_gen);
     g_lighting.prebaked_preset_id = preset_id;
     g_lighting.prebaked_max_steps = fade_steps;
 
@@ -854,6 +867,7 @@ void NGLightingPopPreset(NGLightingLayerHandle handle, u16 fade_frames) {
         /* Instant restore */
         restore_palettes();
         g_lighting.prebaked_handle = NG_LIGHTING_INVALID;
+        g_lighting.prebaked_gen = NGHandleNextGen(g_lighting.prebaked_gen);
         g_lighting.prebaked_fading = 0;
         g_lighting.backup_valid = 0;
     } else {
@@ -919,6 +933,7 @@ u8 NGLightingUpdatePrebakedFade(void) {
             /* Fade-out complete - restore original palettes */
             restore_palettes();
             g_lighting.prebaked_handle = NG_LIGHTING_INVALID;
+            g_lighting.prebaked_gen = NGHandleNextGen(g_lighting.prebaked_gen);
             g_lighting.backup_valid = 0;
         } else {
             /* Fade-in complete - snap to final step */

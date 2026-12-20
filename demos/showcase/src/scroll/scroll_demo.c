@@ -6,11 +6,11 @@
 
 #include "scroll_demo.h"
 #include "../demo_ids.h"
-#include <scenemenu.h>
+#include "../scenemenu.h"
 #include <ng_hardware.h>
 #include <ng_fix.h>
 #include <scene.h>
-#include <backdrop.h>
+#include <parallax.h>
 #include <ng_input.h>
 #include <camera.h>
 #include <ng_arena.h>
@@ -22,9 +22,9 @@
 #define BOB_AMPLITUDE 10
 
 typedef struct ScrollDemoState {
-    NGBackdropHandle back;
-    NGBackdropHandle middle;
-    NGBackdropHandle front;
+    NGParallaxHandle back;
+    NGParallaxHandle middle;
+    NGParallaxHandle front;
     NGMenuHandle menu;
     NGSceneMenu scene_menu;
     s16 scroll_x;
@@ -52,19 +52,19 @@ void ScrollDemoInit(void) {
     state->scroll_dir = 1;
     state->bob_phase = 0;
 
-    state->back = NGBackdropCreate(&NGVisualAsset_back_layer, NG_BACKDROP_WIDTH_INFINITE, 0,
+    state->back = NGParallaxCreate(&NGVisualAsset_back_layer, NG_PARALLAX_WIDTH_INFINITE, 0,
                                    FIX(0.25), FIX(0.25));
-    NGBackdropAddToScene(state->back, 0, 0, 0);
+    NGParallaxAddToScene(state->back, 0, 0, 0);
 
-    state->middle = NGBackdropCreate(&NGVisualAsset_middle_layer, NG_BACKDROP_WIDTH_INFINITE, 0,
+    state->middle = NGParallaxCreate(&NGVisualAsset_middle_layer, NG_PARALLAX_WIDTH_INFINITE, 0,
                                      FIX(0.5), FIX(0.5));
     s16 middle_y = (s16)(NG_SCENE_VIEWPORT_H - NGVisualAsset_middle_layer.height_pixels - 20);
-    NGBackdropAddToScene(state->middle, 0, middle_y, 1);
+    NGParallaxAddToScene(state->middle, 0, middle_y, 1);
 
-    state->front = NGBackdropCreate(&NGVisualAsset_front_layer, NG_BACKDROP_WIDTH_INFINITE, 0,
+    state->front = NGParallaxCreate(&NGVisualAsset_front_layer, NG_PARALLAX_WIDTH_INFINITE, 0,
                                     FIX_ONE, FIX_ONE);
     s16 front_y = (s16)(NG_SCENE_VIEWPORT_H - NGVisualAsset_front_layer.height_pixels);
-    NGBackdropAddToScene(state->front, 0, front_y, 2);
+    NGParallaxAddToScene(state->front, 0, front_y, 2);
 
     // Menu uses palette fade, no sprite limit issues
     state->menu = NGMenuCreateDefault(&ng_arena_state, 10);
@@ -152,14 +152,14 @@ u8 ScrollDemoUpdate(void) {
 void ScrollDemoCleanup(void) {
     NGFixClear(0, 3, 40, 1);
 
-    NGBackdropRemoveFromScene(state->front);
-    NGBackdropDestroy(state->front);
+    NGParallaxRemoveFromScene(state->front);
+    NGParallaxDestroy(state->front);
 
-    NGBackdropRemoveFromScene(state->middle);
-    NGBackdropDestroy(state->middle);
+    NGParallaxRemoveFromScene(state->middle);
+    NGParallaxDestroy(state->middle);
 
-    NGBackdropRemoveFromScene(state->back);
-    NGBackdropDestroy(state->back);
+    NGParallaxRemoveFromScene(state->back);
+    NGParallaxDestroy(state->back);
 
     NGMenuDestroy(state->menu);
 

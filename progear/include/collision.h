@@ -8,7 +8,7 @@
  * @file collision.h
  * @brief Shared collision and tile property constants.
  *
- * These flags are used by both the scene and terrain systems for
+ * These flags are used by the tilemap and physics systems for
  * tile-based collision detection and resolution.
  */
 
@@ -23,21 +23,20 @@
  */
 
 /** @name Collision Direction Flags
- * Returned by NGSceneResolveCollision() and NGTerrainResolveAABB()
- * to indicate which sides of an AABB collided with terrain.
+ * Returned by NGTilemapResolveAABB()
+ * to indicate which sides of an AABB collided with tilemap geometry.
  */
 /** @{ */
 
 #define NG_COLL_NONE   0x00 /**< No collision */
-#define NG_COLL_LEFT   0x01 /**< Hit terrain on left */
-#define NG_COLL_RIGHT  0x02 /**< Hit terrain on right */
-#define NG_COLL_TOP    0x04 /**< Hit terrain above */
-#define NG_COLL_BOTTOM 0x08 /**< Hit terrain below (landed) */
+#define NG_COLL_LEFT   0x01 /**< Hit tilemap on left */
+#define NG_COLL_RIGHT  0x02 /**< Hit tilemap on right */
+#define NG_COLL_TOP    0x04 /**< Hit tilemap above */
+#define NG_COLL_BOTTOM 0x08 /**< Hit tilemap below (landed) */
 /** @} */
 
 /** @name Tile Property Flags
- * Stored per-tile in collision data. Queried via NGSceneGetCollisionAt()
- * and NGTerrainGetCollision().
+ * Stored per-tile in collision data. Queried via NGTilemapGetCollision().
  */
 /** @{ */
 

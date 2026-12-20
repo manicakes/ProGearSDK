@@ -19,8 +19,8 @@
 
 #include "brawler.h"
 #include "../demo_ids.h"
-#include <scenemenu.h>
-#include <backdrop.h>
+#include "../scenemenu.h"
+#include <parallax.h>
 #include <camera.h>
 #include <debug.h>
 #include <engine.h>
@@ -94,7 +94,7 @@ typedef struct BrawlerState {
     NGMenuHandle menu;
     NGSceneMenu scene_menu;
     NGActorHandle player;
-    NGBackdropHandle sky_far, sky_near, ground;
+    NGParallaxHandle sky_far, sky_near, ground;
 
     fixed player_x, player_y;
     s8 facing;
@@ -214,21 +214,8 @@ static void update_sparks(void) {
  * standing well behind - that check is what makes the floor read as a floor.
  */
 static void resolve_punch(void) {
-    NGRect fist;
-    if (!NGActorGetBox(state->player, NG_BOX_HIT, 0, &fist)) {
-        return;
-    }
-
     NG_POOL_FOREACH(Enemy, e, &state->enemies) {
-        NGRect hurt;
-        if (!NGActorGetBox(e->actor, NG_BOX_HURT, 0, &hurt)) {
-            continue;
-        }
-        fixed dy = (e->y > state->player_y) ? e->y - state->player_y : state->player_y - e->y;
-        if (dy > PUNCH_DEPTH || !NGRectOverlap(&fist, &hurt, 0)) {
-            continue;
-        }
-        if (NGCombatStrike(state->player, e->actor, 0) != NG_STRIKE_HIT) {
+        if (NGCombatStrikeEx(state->player, e->actor, PUNCH_DEPTH, 0) != NG_STRIKE_HIT) {
             continue;
         }
 
@@ -311,22 +298,22 @@ void BrawlerInit(void) {
      * tilemap demo. The paving is a third layer tracking the camera one to
      * one, so it reads as the plane the fighters stand on. */
     state->sky_far =
-        NGBackdropCreate(&NGVisualAsset_cloud_far, NG_BACKDROP_WIDTH_INFINITE, 0, FIX(0.15), 0);
-    NGBackdropAddToScene(state->sky_far, 0, 16, 0);
+        NGParallaxCreate(&NGVisualAsset_cloud_far, NG_PARALLAX_WIDTH_INFINITE, 0, FIX(0.15), 0);
+    NGParallaxAddToScene(state->sky_far, 0, 16, 0);
 
     state->sky_near =
-        NGBackdropCreate(&NGVisualAsset_cloud_near, NG_BACKDROP_WIDTH_INFINITE, 0, FIX(0.45), 0);
-    NGBackdropAddToScene(state->sky_near, 0, 70, 1);
+        NGParallaxCreate(&NGVisualAsset_cloud_near, NG_PARALLAX_WIDTH_INFINITE, 0, FIX(0.45), 0);
+    NGParallaxAddToScene(state->sky_near, 0, 70, 1);
 
-    state->ground = NGBackdropCreate(&NGVisualAsset_ground, NG_BACKDROP_WIDTH_INFINITE,
+    state->ground = NGParallaxCreate(&NGVisualAsset_ground, NG_PARALLAX_WIDTH_INFINITE,
                                      224 - GROUND_Y, FIX(1.0), 0);
-    NGBackdropAddToScene(state->ground, 0, GROUND_Y, 2);
+    NGParallaxAddToScene(state->ground, 0, GROUND_Y, 2);
 
     /* Player: anchored at the feet, so one coordinate both places it and
      * sorts its depth against the enemies. */
     state->player_x = FIX(120);
     state->player_y = FIX(176);
-    state->player = NGActorCreate(&NGVisualAsset_fighter, 0, 0);
+    state->player = NGActorCreate(&NGVisualAsset_fighter);
     NGActorSetAnchor(state->player, NG_ANCHOR_BOTTOM);
     NGActorSetDepthFromY(state->player, 1);
     NGActorAddToScene(state->player, state->player_x, state->player_y, 0);
@@ -507,12 +494,12 @@ void BrawlerCleanup(void) {
     NGActorRemoveFromScene(state->player);
     NGActorDestroy(state->player);
 
-    NGBackdropRemoveFromScene(state->ground);
-    NGBackdropDestroy(state->ground);
-    NGBackdropRemoveFromScene(state->sky_near);
-    NGBackdropDestroy(state->sky_near);
-    NGBackdropRemoveFromScene(state->sky_far);
-    NGBackdropDestroy(state->sky_far);
+    NGParallaxRemoveFromScene(state->ground);
+    NGParallaxDestroy(state->ground);
+    NGParallaxRemoveFromScene(state->sky_near);
+    NGParallaxDestroy(state->sky_near);
+    NGParallaxRemoveFromScene(state->sky_far);
+    NGParallaxDestroy(state->sky_far);
 
     NGMenuDestroy(state->menu);
     NGSceneReset();

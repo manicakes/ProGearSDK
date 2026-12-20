@@ -40,18 +40,17 @@ C_SOURCES = $(SRC_DIR)/lighting.c \
             $(SRC_DIR)/scene.c \
             $(SRC_DIR)/graphic.c \
             $(SRC_DIR)/actor.c \
-            $(SRC_DIR)/backdrop.c \
+            $(SRC_DIR)/parallax.c \
             $(SRC_DIR)/physics.c \
             $(SRC_DIR)/camera.c \
             $(SRC_DIR)/spring.c \
             $(SRC_DIR)/ui.c \
             $(SRC_DIR)/engine.c \
-            $(SRC_DIR)/terrain.c \
-            $(SRC_DIR)/state.c \
+            $(SRC_DIR)/tilemap.c \
+            $(SRC_DIR)/screen.c \
             $(SRC_DIR)/hitbox.c \
             $(SRC_DIR)/debug.c \
-            $(SRC_DIR)/pool.c \
-            $(SRC_DIR)/scenemenu.c
+            $(SRC_DIR)/pool.c
 
 H_SOURCES = $(wildcard $(INC_DIR)/*.h)
 

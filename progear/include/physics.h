@@ -26,6 +26,7 @@
 
 #include <ng_types.h>
 #include <ng_math.h>
+#include <tilemap.h>
 
 /**
  * @defgroup physics Physics Engine
@@ -114,6 +115,8 @@ typedef struct NGPhysWorld {
     fixed bounds_bottom; /**< Bottom boundary */
     u8 bounds_enabled;   /**< Bounds checking enabled */
 
+    NGTilemapHandle tilemap; /**< Optional tilemap for automatic body-vs-tile collision */
+
     NGBody bodies[NG_PHYS_MAX_BODIES]; /**< Body pool */
 } NGPhysWorld;
 
@@ -198,6 +201,16 @@ void NGPhysWorldSetBounds(NGPhysWorldHandle world, fixed left, fixed right, fixe
  * @param world World handle
  */
 void NGPhysWorldDisableBounds(NGPhysWorldHandle world);
+
+/**
+ * Bind a tilemap to the physics world so NGPhysWorldUpdate() automatically
+ * resolves movable non-trigger bodies against solid tiles, platforms, and slopes.
+ * Pass NG_TILEMAP_INVALID to detach.
+ *
+ * @param world   World handle
+ * @param tilemap Tilemap handle, or NG_TILEMAP_INVALID
+ */
+void NGPhysWorldSetTilemap(NGPhysWorldHandle world, NGTilemapHandle tilemap);
 
 /**
  * Reset world to empty state.

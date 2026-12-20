@@ -18,7 +18,8 @@
 #include <ng_types.h>
 #include <ng_math.h>
 #include <ng_arena.h>
-#include <terrain.h>
+#include <tilemap.h>
+#include <physics.h>
 #include <graphic.h>
 #include <camera.h>
 
@@ -81,14 +82,14 @@ fixed NGCameraGetRenderX(void) {
 fixed NGCameraGetRenderY(void) {
     return 0;
 }
-u8 NGCameraGetZoom(void) {
-    return NG_CAM_ZOOM_100;
+u16 NGCameraGetScale(void) {
+    return 256;
 }
 void _NGPaletteMaskSet(u8 *mask, u8 pal) {
     (void)mask;
     (void)pal;
 }
-void _NGTerrainSystemInit(void);
+void _NGTilemapSystemInit(void);
 
 static int g_failures = 0;
 
@@ -138,7 +139,7 @@ static void test_dynamic_arenas(void) {
 }
 
 static void test_terrain_collision_and_slopes(void) {
-    _NGTerrainSystemInit();
+    _NGTilemapSystemInit();
 
     /* 8x8 tile map (128x128 px):
      * Row 2: one-way platform across cols 1..3 (y = 32..47)
@@ -164,7 +165,7 @@ static void test_terrain_collision_and_slopes(void) {
         coll[6 * 8 + c] = NG_TILE_SOLID;
     }
 
-    static const NGTerrainAsset asset = {
+    static const NGTilemapAsset asset = {
         .name = "test_map",
         .width_tiles = 8,
         .height_tiles = 8,
@@ -176,8 +177,8 @@ static void test_terrain_collision_and_slopes(void) {
         .default_palette = 16,
     };
 
-    NGTerrainHandle tm = NGTerrainCreate(&asset);
-    ASSERT_EQ(tm != NG_TERRAIN_INVALID, 1, "terrain created");
+    NGTilemapHandle tm = NGTilemapCreate(&asset);
+    ASSERT_EQ(tm != NG_TILEMAP_INVALID, 1, "tilemap created");
 
     /* 1) Fast fall through thin 1-tile platform must snap to hit_ty (row 2 = y 32), NOT bottom_tile
      * Entity half_h=8 starts at y=20 (bottom=28 < 32), falls vy=+30 (new_y=50, bottom=58 -> row 3)
@@ -186,7 +187,7 @@ static void test_terrain_collision_and_slopes(void) {
     fixed y = FIX(20);
     fixed vx = 0;
     fixed vy = FIX(30);
-    u8 hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    u8 hit = NGTilemapResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
     ASSERT_EQ(hit, NG_COLL_BOTTOM, "fast fall lands on platform");
     ASSERT_EQ(FIX_INT(y + FIX(8)), 31, "snapped to platform top (y=32 minus 1px)");
     ASSERT_EQ(vy, 0, "vy zeroed on landing");
@@ -196,7 +197,7 @@ static void test_terrain_collision_and_slopes(void) {
     y = FIX(52);
     vx = 0;
     vy = FIX(-20);
-    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    hit = NGTilemapResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
     ASSERT_EQ(hit, NG_COLL_NONE, "rising passes through one-way platform");
     ASSERT_EQ(FIX_INT(y), 32, "moved freely upward");
 
@@ -206,7 +207,7 @@ static void test_terrain_collision_and_slopes(void) {
     y = FIX(72);
     vx = FIX(40);
     vy = 0;
-    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(6), &vx, &vy);
+    hit = NGTilemapResolveAABB(tm, &x, &y, FIX(6), FIX(6), &vx, &vy);
     ASSERT_EQ(hit, NG_COLL_RIGHT, "fast move right hits wall at col 4");
     ASSERT_EQ(FIX_INT(x + FIX(6)), 63, "snapped to col 4 left edge (64 - 1)");
     ASSERT_EQ(vx, 0, "vx zeroed on wall hit");
@@ -217,7 +218,7 @@ static void test_terrain_collision_and_slopes(void) {
     y = FIX(82); /* foot at 82 + 8 = 90 >= 87 */
     vx = 0;
     vy = FIX(2);
-    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    hit = NGTilemapResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
     ASSERT_EQ(hit, NG_COLL_BOTTOM, "landed on SLOPE_L");
     ASSERT_EQ(FIX_INT(y + FIX(8)), 86, "snapped to SLOPE_L surface (87 - 1)");
 
@@ -227,7 +228,7 @@ static void test_terrain_collision_and_slopes(void) {
     y = FIX(80); /* foot at 80 + 8 = 88 >= 86 */
     vx = 0;
     vy = FIX(2);
-    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    hit = NGTilemapResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
     ASSERT_EQ(hit, NG_COLL_BOTTOM, "landed on SLOPE_R");
     ASSERT_EQ(FIX_INT(y + FIX(8)), 85, "snapped to SLOPE_R surface (86 - 1)");
 
@@ -236,21 +237,49 @@ static void test_terrain_collision_and_slopes(void) {
     NGArena arena;
     NGArenaInit(&arena, arena_buf, sizeof(arena_buf));
 
-    ASSERT_EQ(NGTerrainEnableMutable(tm, &arena), 1, "mutable enabled");
+    ASSERT_EQ(NGTilemapEnableMutable(tm, &arena), 1, "mutable enabled");
     g_dirty_tile_calls = 0;
-    NGTerrainSetTile(tm, 3, 4, 0x0123);
-    ASSERT_EQ(NGTerrainGetTileAt(tm, 3, 4), 0x0123, "mutated tile reads back");
+    NGTilemapSetTile(tm, 3, 4, 0x0123);
+    ASSERT_EQ(NGTilemapGetTileAt(tm, 3, 4), 0x0123, "mutated tile reads back");
     ASSERT_EQ(tiles[4 * 8 + 3], 4 * 8 + 3, "original ROM tile array untouched");
     ASSERT_EQ(g_dirty_tile_calls, 1, "dirty tile callback fired");
     ASSERT_EQ(g_last_dirty_x, 3, "dirty tile X matches");
     ASSERT_EQ(g_last_dirty_y, 4, "dirty tile Y matches");
 
-    NGTerrainSetCollision(tm, 1, 1, NG_TILE_SOLID);
-    ASSERT_EQ(NGTerrainGetCollision(tm, FIX(20), FIX(20)), NG_TILE_SOLID,
+    NGTilemapSetCollision(tm, 1, 1, NG_TILE_SOLID);
+    ASSERT_EQ(NGTilemapGetCollision(tm, FIX(20), FIX(20)), NG_TILE_SOLID,
               "mutated collision reads back");
     ASSERT_EQ(coll[1 * 8 + 1], 0, "original ROM collision untouched");
 
-    NGTerrainDestroy(tm);
+    /* 7) Physics world tilemap collision integration (bounce off solid floor at row 6 = y 96) */
+    NGPhysWorld world;
+    NGPhysWorldInit(&world);
+    NGPhysWorldSetGravity(&world, 0, FIX(1));
+    NGPhysWorldSetTilemap(&world, tm);
+
+    NGBodyHandle body = NGPhysBodyCreateAABB(&world, FIX(20), FIX(84), FIX(4), FIX(8));
+    NGPhysBodySetVel(body, 0, FIX(6));
+    NGPhysBodySetRestitution(body, FIX(0.5));
+    NGPhysWorldUpdate(&world, NULL, NULL);
+
+    NGVec2 bpos = NGPhysBodyGetPos(body);
+    NGVec2 bvel = NGPhysBodyGetVel(body);
+    ASSERT_EQ(FIX_INT(bpos.y + FIX(8)), 95, "physics body landed on tilemap floor");
+    ASSERT_EQ(bvel.y < 0, 1, "physics body bounced upward with restitution");
+
+    /* 8) Generational handle safety: destroy & recreate reuses slot with new generation */
+    NGTilemapHandle stale = tm;
+    NGTilemapDestroy(tm);
+    ASSERT_EQ(NGTilemapGetTileAt(stale, 3, 4), 0x0FFF, "destroyed handle rejected");
+
+    NGTilemapHandle fresh = NGTilemapCreate(&asset);
+    ASSERT_EQ(fresh != NG_TILEMAP_INVALID, 1, "recreated tilemap valid");
+    ASSERT_EQ(NGHandleIndex(fresh), NGHandleIndex(stale), "reuses freed slot index");
+    ASSERT_EQ(fresh != stale, 1, "generation incremented on reuse");
+    ASSERT_EQ(NGTilemapGetTileAt(stale, 3, 4), 0x0FFF, "stale handle rejected even after reuse");
+    ASSERT_EQ(NGTilemapGetTileAt(fresh, 3, 4), 4 * 8 + 3, "fresh handle reads ROM data");
+
+    NGTilemapDestroy(fresh);
 }
 
 int main(void) {

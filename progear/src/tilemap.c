@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-#include <terrain.h>
+#include <tilemap.h>
 #include <camera.h>
 #include <graphic.h>
 #include <ng_string.h>
@@ -12,7 +12,7 @@
 #include "sdk_internal.h"
 
 typedef struct {
-    const NGTerrainAsset *asset;
+    const NGTilemapAsset *asset;
     u16 *ram_tiles;    /* Optional RAM copy of tile_data for runtime mutation */
     u8 *ram_collision; /* Optional RAM copy of collision_data for runtime mutation */
     fixed world_x, world_y;
@@ -20,35 +20,40 @@ typedef struct {
     u8 visible;
     u8 in_scene;
     u8 active;
+    u8 gen;
 
     NGGraphic *graphic;
-} Terrain;
+} Tilemap;
 
-static Terrain terrains[NG_TERRAIN_MAX];
+static Tilemap tilemaps[NG_TILEMAP_MAX];
 
 /* Floor division by 16 (NG_TILE_SIZE) for signed pixel coordinates */
 static inline s16 px_to_tile(s16 px) {
     return (px >= 0) ? (s16)(px >> 4) : (s16) - ((-(s32)px + 15) >> 4);
 }
 
-static inline const u16 *terrain_tiles(const Terrain *tm) {
+static inline const u16 *tilemap_tiles(const Tilemap *tm) {
     return tm->ram_tiles ? tm->ram_tiles : tm->asset->tile_data;
 }
 
-static inline const u8 *terrain_collision(const Terrain *tm) {
+static inline const u8 *tilemap_collision(const Tilemap *tm) {
     return tm->ram_collision ? tm->ram_collision : tm->asset->collision_data;
 }
 
-/* Resolve a handle to an active terrain, or NULL if out of range or inactive. */
-static Terrain *resolve_terrain(NGTerrainHandle handle) {
-    if (handle < 0 || handle >= NG_TERRAIN_MAX)
+/* Resolve a generational handle to an active tilemap, or NULL if stale/invalid. */
+static Tilemap *resolve_tilemap(NGTilemapHandle handle) {
+    if (handle == NG_TILEMAP_INVALID)
         return NULL;
-    Terrain *tm = &terrains[handle];
-    return tm->active ? tm : NULL;
+    u8 idx = NGHandleIndex(handle);
+    if (idx >= NG_TILEMAP_MAX)
+        return NULL;
+    Tilemap *tm = &tilemaps[idx];
+    if (!tm->active || tm->gen != NGHandleGen(handle))
+        return NULL;
+    return tm;
 }
 
-/** Clamp tile coordinate range to terrain asset bounds. */
-static inline void clamp_tile_bounds(const NGTerrainAsset *asset, s16 *left, s16 *right, s16 *top,
+static inline void clamp_tile_bounds(const NGTilemapAsset *asset, s16 *left, s16 *right, s16 *top,
                                      s16 *bottom) {
     if (*left < 0)
         *left = 0;
@@ -60,71 +65,75 @@ static inline void clamp_tile_bounds(const NGTerrainAsset *asset, s16 *left, s16
         *bottom = (s16)(asset->height_tiles - 1);
 }
 
-void _NGTerrainSystemInit(void) {
-    for (u8 i = 0; i < NG_TERRAIN_MAX; i++) {
-        terrains[i].active = 0;
-        terrains[i].in_scene = 0;
-        terrains[i].graphic = NULL;
-        terrains[i].ram_tiles = NULL;
-        terrains[i].ram_collision = NULL;
+void _NGTilemapSystemInit(void) {
+    for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
+        tilemaps[i].active = 0;
+        tilemaps[i].in_scene = 0;
+        tilemaps[i].graphic = NULL;
+        tilemaps[i].ram_tiles = NULL;
+        tilemaps[i].ram_collision = NULL;
+        if (tilemaps[i].gen == 0) {
+            tilemaps[i].gen = 1;
+        }
     }
 }
 
-/**
- * Sync terrain graphic with camera state.
- * Updates position and source offset based on camera viewport.
- */
-static void sync_terrain_graphic(Terrain *tm) {
+void _NGTilemapDestroyAll(void) {
+    for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
+        if (tilemaps[i].active) {
+            NGTilemapDestroy(NGHandleMake(i, tilemaps[i].gen));
+        }
+    }
+}
+
+static void sync_tilemap_graphic(Tilemap *tm) {
     if (!tm->graphic || !tm->asset || !tm->visible)
         return;
 
     fixed cam_x = NGCameraGetRenderX();
     fixed cam_y = NGCameraGetRenderY();
-    u8 zoom = NGCameraGetZoom();
+    u16 cam_scale = NGCameraGetScale();
 
     /* Calculate view bounds in world space */
     s16 view_left = FIX_INT(cam_x - tm->world_x);
     s16 view_top = FIX_INT(cam_y - tm->world_y);
 
-    /* Floor-snap to tile boundaries for source offset (handles negative offsets) */
+    /* Floor-snap to tile boundaries for source offset */
     s16 tile_offset_x = (s16)(px_to_tile(view_left) * NG_TILE_SIZE);
     s16 tile_offset_y = (s16)(px_to_tile(view_top) * NG_TILE_SIZE);
 
     /* Calculate screen position (where first visible tile appears) */
     s16 sub_x = (s16)(tile_offset_x - view_left);
     s16 sub_y = (s16)(tile_offset_y - view_top);
-    s16 screen_x = (zoom == 16) ? sub_x : (s16)(NGMuls16(sub_x, (s16)zoom) >> 4);
-    s16 screen_y = (zoom == 16) ? sub_y : (s16)(NGMuls16(sub_y, (s16)zoom) >> 4);
+    s16 screen_x =
+        (cam_scale == NG_GRAPHIC_SCALE_ONE) ? sub_x : (s16)(NGMuls16(sub_x, (s16)cam_scale) >> 8);
+    s16 screen_y =
+        (cam_scale == NG_GRAPHIC_SCALE_ONE) ? sub_y : (s16)(NGMuls16(sub_y, (s16)cam_scale) >> 8);
 
     NGGraphicSetPosition(tm->graphic, screen_x, screen_y);
     NGGraphicSetSourceOffset(tm->graphic, tile_offset_x, tile_offset_y);
-
-    /* Apply camera zoom as scale */
-    NGGraphicSetScale(tm->graphic, NGCameraZoomToScale(zoom));
+    NGGraphicSetScale(tm->graphic, cam_scale);
 }
 
-NGTerrainHandle NGTerrainCreate(const NGTerrainAsset *asset) {
+NGTilemapHandle NGTilemapCreate(const NGTilemapAsset *asset) {
     if (!asset)
-        return NG_TERRAIN_INVALID;
+        return NG_TILEMAP_INVALID;
 
-    NGTerrainHandle handle = NG_TERRAIN_INVALID;
-    for (u8 i = 0; i < NG_TERRAIN_MAX; i++) {
-        if (!terrains[i].active) {
-            handle = i;
+    u8 slot = NG_TILEMAP_MAX;
+    for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
+        if (!tilemaps[i].active) {
+            slot = i;
             break;
         }
     }
-    if (handle == NG_TERRAIN_INVALID)
-        return NG_TERRAIN_INVALID;
+    if (slot >= NG_TILEMAP_MAX)
+        return NG_TILEMAP_INVALID;
 
-    Terrain *tm = &terrains[handle];
+    Tilemap *tm = &tilemaps[slot];
 
-    /* Display dimensions cover down to 50% zoom; flush_tilemap_scroll hides
-     * unused columns dynamically so only 22 sprites are active at 100% zoom. */
-    u16 disp_w = (u16)(NG_TERRAIN_MAX_COLS * NG_TILE_SIZE);
-    u16 disp_h = (u16)(NG_TERRAIN_MAX_ROWS * NG_TILE_SIZE);
+    u16 disp_w = (u16)(NG_TILEMAP_MAX_COLS * NG_TILE_SIZE);
+    u16 disp_h = (u16)(NG_TILEMAP_MAX_ROWS * NG_TILE_SIZE);
 
-    /* Create graphic with clip mode (don't tile outside terrain bounds) */
     NGGraphicConfig cfg = {.width = disp_w,
                            .height = disp_h,
                            .tile_mode = NG_GRAPHIC_TILE_CLIP,
@@ -132,15 +141,12 @@ NGTerrainHandle NGTerrainCreate(const NGTerrainAsset *asset) {
                            .z_order = 0};
     tm->graphic = NGGraphicCreate(&cfg);
     if (!tm->graphic) {
-        return NG_TERRAIN_INVALID;
+        return NG_TILEMAP_INVALID;
     }
 
-    /* Configure graphic source from 16-bit terrain asset */
     NGGraphicSetSourceTilemap(tm->graphic, asset->base_tile, asset->tile_data, asset->width_tiles,
                               asset->height_tiles, asset->tile_to_palette,
                               asset->tile_to_palette_count, asset->default_palette);
-
-    /* Initially hidden */
     NGGraphicSetVisible(tm->graphic, 0);
 
     tm->asset = asset;
@@ -152,12 +158,15 @@ NGTerrainHandle NGTerrainCreate(const NGTerrainAsset *asset) {
     tm->visible = 1;
     tm->in_scene = 0;
     tm->active = 1;
+    if (tm->gen == 0) {
+        tm->gen = 1;
+    }
 
-    return handle;
+    return NGHandleMake(slot, tm->gen);
 }
 
-void NGTerrainAddToScene(NGTerrainHandle handle, fixed world_x, fixed world_y, u8 z) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapAddToScene(NGTilemapHandle handle, fixed world_x, fixed world_y, u8 z) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm)
         return;
 
@@ -166,47 +175,44 @@ void NGTerrainAddToScene(NGTerrainHandle handle, fixed world_x, fixed world_y, u
     tm->z = z;
     tm->in_scene = 1;
 
-    /* Update graphic z-order and make visible */
     if (tm->graphic) {
         NGGraphicSetZOrder(tm->graphic, z);
         NGGraphicSetVisible(tm->graphic, tm->visible);
-        sync_terrain_graphic(tm);
+        sync_tilemap_graphic(tm);
     }
 }
 
-void NGTerrainRemoveFromScene(NGTerrainHandle handle) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapRemoveFromScene(NGTilemapHandle handle) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm)
         return;
 
     tm->in_scene = 0;
 
-    /* Hide graphic */
     if (tm->graphic) {
         NGGraphicSetVisible(tm->graphic, 0);
     }
 }
 
-void NGTerrainDestroy(NGTerrainHandle handle) {
-    if (handle < 0 || handle >= NG_TERRAIN_MAX)
+void NGTilemapDestroy(NGTilemapHandle handle) {
+    Tilemap *tm = resolve_tilemap(handle);
+    if (!tm)
         return;
 
-    Terrain *tm = &terrains[handle];
-
-    /* Destroy graphic */
     if (tm->graphic) {
         NGGraphicDestroy(tm->graphic);
         tm->graphic = NULL;
     }
 
-    NGTerrainRemoveFromScene(handle);
+    tm->in_scene = 0;
     tm->ram_tiles = NULL;
     tm->ram_collision = NULL;
     tm->active = 0;
+    tm->gen = NGHandleNextGen(tm->gen);
 }
 
-void NGTerrainSetPos(NGTerrainHandle handle, fixed world_x, fixed world_y) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapSetPos(NGTilemapHandle handle, fixed world_x, fixed world_y) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm)
         return;
 
@@ -214,8 +220,8 @@ void NGTerrainSetPos(NGTerrainHandle handle, fixed world_x, fixed world_y) {
     tm->world_y = world_y;
 }
 
-void NGTerrainSetZ(NGTerrainHandle handle, u8 z) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapSetZ(NGTilemapHandle handle, u8 z) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm)
         return;
     if (tm->z != z) {
@@ -226,20 +232,19 @@ void NGTerrainSetZ(NGTerrainHandle handle, u8 z) {
     }
 }
 
-void NGTerrainSetVisible(NGTerrainHandle handle, u8 visible) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapSetVisible(NGTilemapHandle handle, u8 visible) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm)
         return;
     tm->visible = visible ? 1 : 0;
 
-    /* Update graphic visibility if in scene */
     if (tm->in_scene && tm->graphic) {
         NGGraphicSetVisible(tm->graphic, tm->visible);
     }
 }
 
-void NGTerrainGetDimensions(NGTerrainHandle handle, u16 *width_out, u16 *height_out) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapGetDimensions(NGTilemapHandle handle, u16 *width_out, u16 *height_out) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset) {
         if (width_out)
             *width_out = 0;
@@ -248,16 +253,16 @@ void NGTerrainGetDimensions(NGTerrainHandle handle, u16 *width_out, u16 *height_
         return;
     }
     if (width_out)
-        *width_out = tm->asset->width_tiles * NG_TILE_SIZE;
+        *width_out = (u16)(tm->asset->width_tiles * NG_TILE_SIZE);
     if (height_out)
-        *height_out = tm->asset->height_tiles * NG_TILE_SIZE;
+        *height_out = (u16)(tm->asset->height_tiles * NG_TILE_SIZE);
 }
 
-u8 NGTerrainGetCollision(NGTerrainHandle handle, fixed world_x, fixed world_y) {
-    Terrain *tm = resolve_terrain(handle);
+u8 NGTilemapGetCollision(NGTilemapHandle handle, fixed world_x, fixed world_y) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset)
         return 0;
-    const u8 *coll_data = terrain_collision(tm);
+    const u8 *coll_data = tilemap_collision(tm);
     if (!coll_data)
         return 0;
 
@@ -273,29 +278,29 @@ u8 NGTerrainGetCollision(NGTerrainHandle handle, fixed world_x, fixed world_y) {
     return coll_data[idx];
 }
 
-u16 NGTerrainGetTileAt(NGTerrainHandle handle, u16 tile_x, u16 tile_y) {
-    Terrain *tm = resolve_terrain(handle);
+u16 NGTilemapGetTileAt(NGTilemapHandle handle, u16 tile_x, u16 tile_y) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset)
-        return 0;
+        return NG_TILE_EMPTY;
 
     if (tile_x >= tm->asset->width_tiles || tile_y >= tm->asset->height_tiles) {
-        return 0;
+        return NG_TILE_EMPTY;
     }
 
-    const u16 *tiles = terrain_tiles(tm);
+    const u16 *tiles = tilemap_tiles(tm);
     u32 idx = (u32)tile_y * tm->asset->width_tiles + tile_x;
     return tiles[idx];
 }
 
-u8 NGTerrainTestAABB(NGTerrainHandle handle, fixed x, fixed y, fixed half_w, fixed half_h,
+u8 NGTilemapTestAABB(NGTilemapHandle handle, fixed x, fixed y, fixed half_w, fixed half_h,
                      u8 *flags_out) {
-    Terrain *tm = resolve_terrain(handle);
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset) {
         if (flags_out)
             *flags_out = 0;
         return 0;
     }
-    const u8 *coll_data = terrain_collision(tm);
+    const u8 *coll_data = tilemap_collision(tm);
     if (!coll_data) {
         if (flags_out)
             *flags_out = 0;
@@ -321,12 +326,12 @@ u8 NGTerrainTestAABB(NGTerrainHandle handle, fixed x, fixed y, fixed half_w, fix
     return (result & NG_TILE_SOLID) ? 1 : 0;
 }
 
-u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w, fixed half_h,
+u8 NGTilemapResolveAABB(NGTilemapHandle handle, fixed *x, fixed *y, fixed half_w, fixed half_h,
                         fixed *vel_x, fixed *vel_y) {
-    Terrain *tm = resolve_terrain(handle);
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset)
         return NG_COLL_NONE;
-    const u8 *coll_data = terrain_collision(tm);
+    const u8 *coll_data = tilemap_collision(tm);
     if (!coll_data)
         return NG_COLL_NONE;
 
@@ -339,12 +344,10 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
     fixed new_x = *x;
     fixed new_y = *y + *vel_y;
 
-    /* Vertical resolution first: directional sweep snaps to the exact hit tile
-     * (prevents fast-falling entities from tunneling through thin platforms). */
+    /* Vertical resolution first: swept directional check */
     if (*vel_y != 0) {
         s16 left_tile = px_to_tile(FIX_INT(*x - half_w) - world_x_px);
         s16 right_tile = px_to_tile(FIX_INT(*x + half_w) - world_x_px);
-        /* Sweep full vertical travel range [*y, new_y] to prevent tunneling at high speed */
         s16 top_tile = px_to_tile(FIX_INT(((*vel_y > 0) ? *y : new_y) - half_h) - world_y_px);
         s16 bottom_tile = px_to_tile(FIX_INT(((*vel_y > 0) ? new_y : *y) + half_h) - world_y_px);
         clamp_tile_bounds(tm->asset, &left_tile, &right_tile, &top_tile, &bottom_tile);
@@ -353,7 +356,6 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
         s16 hit_ty = 0;
 
         if (*vel_y > 0) {
-            /* Falling: sweep top-to-bottom to stop at the highest obstructing tile */
             s16 old_bottom_px = (s16)(FIX_INT(*y + half_h) - world_y_px);
             for (s16 ty = top_tile; ty <= bottom_tile && !hit; ty++) {
                 u32 row_base = (u32)(u16)ty * map_w;
@@ -377,7 +379,6 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
                 *vel_y = 0;
             }
         } else {
-            /* Rising: sweep bottom-to-top to stop at the lowest ceiling tile */
             for (s16 ty = bottom_tile; ty >= top_tile && !hit; ty--) {
                 u32 row_base = (u32)(u16)ty * map_w;
                 for (s16 tx = left_tile; tx <= right_tile && !hit; tx++) {
@@ -396,11 +397,10 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
         }
     }
 
-    /* Horizontal resolution uses resolved Y position */
+    /* Horizontal resolution using resolved Y position */
     if (*vel_x != 0) {
         new_x = *x + *vel_x;
 
-        /* Sweep full horizontal travel range [*x, new_x] with 2px vertical skin */
         s16 left_tile = px_to_tile(FIX_INT(((*vel_x > 0) ? *x : new_x) - half_w) - world_x_px);
         s16 right_tile = px_to_tile(FIX_INT(((*vel_x > 0) ? new_x : *x) + half_w) - world_x_px);
         s16 top_tile = px_to_tile(FIX_INT(new_y - half_h + FIX(2)) - world_y_px);
@@ -411,7 +411,6 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
         s16 hit_tx = 0;
 
         if (*vel_x > 0) {
-            /* Moving right: sweep left-to-right to stop at the leftmost wall */
             for (s16 tx = left_tile; tx <= right_tile && !hit; tx++) {
                 for (s16 ty = top_tile; ty <= bottom_tile && !hit; ty++) {
                     u32 idx = (u32)(u16)ty * map_w + (u16)tx;
@@ -428,7 +427,6 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
                 *vel_x = 0;
             }
         } else {
-            /* Moving left: sweep right-to-left to stop at the rightmost wall */
             for (s16 tx = right_tile; tx >= left_tile && !hit; tx--) {
                 for (s16 ty = top_tile; ty <= bottom_tile && !hit; ty++) {
                     u32 idx = (u32)(u16)ty * map_w + (u16)tx;
@@ -447,8 +445,7 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
         }
     }
 
-    /* 45-degree slope resolution (NG_TILE_SLOPE_L: '/' rising left->right,
-     * NG_TILE_SLOPE_R: '\' rising right->left). Sampled at bottom-center foot. */
+    /* 45-degree slope resolution */
     if (*vel_y >= 0) {
         s16 foot_x = (s16)(FIX_INT(new_x) - world_x_px);
         s16 foot_y = (s16)(FIX_INT(new_y + half_h) - world_y_px);
@@ -456,7 +453,6 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
         s16 ty = px_to_tile(foot_y);
 
         if (tx >= 0 && tx < (s16)map_w) {
-            /* Check current foot tile, and the tile directly above if climbing a slope */
             for (s16 check_ty = ty; check_ty >= (s16)(ty - 1); check_ty--) {
                 if (check_ty < 0 || check_ty >= (s16)map_h)
                     continue;
@@ -474,7 +470,6 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
                     (coll & NG_TILE_SLOPE_L) ? (s16)((NG_TILE_SIZE - 1) - lx) : lx;
                 s16 surface_y = (s16)(check_ty * NG_TILE_SIZE + local_surface_y);
 
-                /* Snap if foot is at or below the slope line (and not way below it) */
                 s16 tile_bottom = (s16)((check_ty + 1) * NG_TILE_SIZE);
                 if (foot_y >= surface_y && foot_y <= tile_bottom) {
                     new_y = FIX(surface_y + world_y_px) - half_h - 1;
@@ -491,13 +486,13 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
     return result;
 }
 
-u8 NGTerrainEnableMutable(NGTerrainHandle handle, NGArena *arena) {
-    Terrain *tm = resolve_terrain(handle);
+u8 NGTilemapEnableMutable(NGTilemapHandle handle, NGArena *arena) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset || !arena)
         return 0;
 
     if (tm->ram_tiles && tm->ram_collision)
-        return 1; /* Already mutable */
+        return 1;
 
     u32 count = (u32)tm->asset->width_tiles * (u32)tm->asset->height_tiles;
     if (count == 0)
@@ -535,8 +530,8 @@ u8 NGTerrainEnableMutable(NGTerrainHandle handle, NGArena *arena) {
     return 1;
 }
 
-void NGTerrainSetTile(NGTerrainHandle handle, u16 tile_x, u16 tile_y, u16 tile_entry) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapSetTile(NGTilemapHandle handle, u16 tile_x, u16 tile_y, u16 tile_entry) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset || !tm->ram_tiles)
         return;
 
@@ -553,8 +548,8 @@ void NGTerrainSetTile(NGTerrainHandle handle, u16 tile_x, u16 tile_y, u16 tile_e
     }
 }
 
-void NGTerrainSetCollision(NGTerrainHandle handle, u16 tile_x, u16 tile_y, u8 collision) {
-    Terrain *tm = resolve_terrain(handle);
+void NGTilemapSetCollision(NGTilemapHandle handle, u16 tile_x, u16 tile_y, u8 collision) {
+    Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset || !tm->ram_collision)
         return;
 
@@ -565,30 +560,23 @@ void NGTerrainSetCollision(NGTerrainHandle handle, u16 tile_x, u16 tile_y, u8 co
     tm->ram_collision[idx] = collision;
 }
 
-/**
- * Sync all in-scene terrains to their graphics.
- * Called by scene before graphic system draw.
- */
-void _NGTerrainSyncGraphics(void) {
-    for (u8 i = 0; i < NG_TERRAIN_MAX; i++) {
-        Terrain *tm = &terrains[i];
+void _NGTilemapSyncGraphics(void) {
+    for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
+        Tilemap *tm = &tilemaps[i];
         if (tm->active && tm->in_scene) {
-            sync_terrain_graphic(tm);
+            sync_tilemap_graphic(tm);
         }
     }
 }
 
-/* Internal: collect palettes from all terrains in scene into bitmask */
-void _NGTerrainCollectPalettes(u8 *palette_mask) {
-    for (u8 i = 0; i < NG_TERRAIN_MAX; i++) {
-        Terrain *tm = &terrains[i];
+void _NGTilemapCollectPalettes(u8 *palette_mask) {
+    for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
+        Tilemap *tm = &tilemaps[i];
         if (!tm->active || !tm->in_scene || !tm->asset)
             continue;
 
-        /* Add default palette */
         _NGPaletteMaskSet(palette_mask, tm->asset->default_palette);
 
-        /* Add all palettes from tile_to_palette lookup */
         if (tm->asset->tile_to_palette) {
             u16 pal_count =
                 tm->asset->tile_to_palette_count ? tm->asset->tile_to_palette_count : 256;

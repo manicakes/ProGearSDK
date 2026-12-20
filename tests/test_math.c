@@ -18,6 +18,19 @@
 #include <ng_math.h>
 #include <physics.h>
 
+/* Stub for physics.c tilemap hook (full integration tested in test_terrain.c) */
+u8 NGTilemapResolveAABB(NGTilemapHandle tilemap, fixed *x, fixed *y, fixed half_w, fixed half_h,
+                        fixed *vel_x, fixed *vel_y) {
+    (void)tilemap;
+    (void)x;
+    (void)y;
+    (void)half_w;
+    (void)half_h;
+    (void)vel_x;
+    (void)vel_y;
+    return 0;
+}
+
 static int g_failures = 0;
 
 #define ASSERT_TRUE(cond, msg)                                                      \

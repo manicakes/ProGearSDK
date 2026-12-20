@@ -9,8 +9,6 @@
 
 #include "sdk_internal.h"
 
-/* One bit per actor slot: who this attacker has already connected with during
- * the current attack instance. NG_ACTOR_MAX slots at 8 actors per byte. */
 #define HIT_SET_BYTES ((NG_ACTOR_MAX + 7) / 8)
 
 static u8 g_hit_set[NG_ACTOR_MAX][HIT_SET_BYTES];
@@ -19,10 +17,6 @@ static u8 g_hit_set[NG_ACTOR_MAX][HIT_SET_BYTES];
  * Box resolution
  * ============================================================ */
 
-/**
- * Locate the box list for an actor's current frame.
- * Returns 0 if the actor has no box data at all.
- */
 static u8 frame_boxes_for(NGActorHandle actor, const NGVisualAsset **out_asset,
                           const NGFrameBoxes **out_fb) {
     const NGVisualAsset *asset = _NGActorGetAsset(actor);
@@ -62,14 +56,15 @@ u8 NGActorBoxCount(NGActorHandle actor, u8 kinds) {
     return n;
 }
 
-/* Pre-resolved actor frame context hoisted outside box iteration loops. */
 typedef struct {
     const NGVisualAsset *asset;
     const NGFrameBoxes *fb;
     s16 origin_x;
     s16 origin_y;
     s16 width_px;
+    s16 height_px;
     u8 h_flip;
+    u8 v_flip;
 } ActorBoxCtx;
 
 static u8 init_box_ctx(NGActorHandle actor, u8 kinds, ActorBoxCtx *ctx) {
@@ -78,18 +73,21 @@ static u8 init_box_ctx(NGActorHandle actor, u8 kinds, ActorBoxCtx *ctx) {
     if (!(ctx->fb->kinds & kinds))
         return 0;
 
-    NGVec2 anchor = NGActorGetAnchorPixels(actor);
+    NGPoint anchor = NGActorGetAnchorPixels(actor);
     ctx->origin_x = (s16)(FIX_INT(NGActorGetX(actor)) - anchor.x);
     ctx->origin_y = (s16)(FIX_INT(NGActorGetY(actor)) - anchor.y);
     ctx->width_px = (s16)ctx->asset->width_pixels;
+    ctx->height_px = (s16)ctx->asset->height_pixels;
     ctx->h_flip = _NGActorGetHFlip(actor);
+    ctx->v_flip = _NGActorGetVFlip(actor);
     return 1;
 }
 
 static inline void resolve_box_ctx(const ActorBoxCtx *ctx, const NGBox *b, NGRect *out) {
     s16 local_x = ctx->h_flip ? (s16)(ctx->width_px - b->x - (s16)b->w) : b->x;
+    s16 local_y = ctx->v_flip ? (s16)(ctx->height_px - b->y - (s16)b->h) : b->y;
     out->x = (s16)(ctx->origin_x + local_x);
-    out->y = (s16)(ctx->origin_y + b->y);
+    out->y = (s16)(ctx->origin_y + local_y);
     out->w = b->w;
     out->h = b->h;
 }
@@ -174,28 +172,29 @@ u8 NGActorOverlap(NGActorHandle a, u8 kinds_a, NGActorHandle b, u8 kinds_b, NGRe
  * Strikes
  * ============================================================ */
 
-static u8 hit_set_test(NGActorHandle attacker, NGActorHandle defender) {
-    return (g_hit_set[attacker][defender >> 3] >> (defender & 7)) & 1;
+static u8 hit_set_test(u8 atk_slot, u8 def_slot) {
+    return (u8)((g_hit_set[atk_slot][def_slot >> 3] >> (def_slot & 7)) & 1u);
 }
 
-static void hit_set_mark(NGActorHandle attacker, NGActorHandle defender) {
-    g_hit_set[attacker][defender >> 3] |= (u8)(1 << (defender & 7));
+static void hit_set_mark(u8 atk_slot, u8 def_slot) {
+    g_hit_set[atk_slot][def_slot >> 3] |= (u8)(1u << (def_slot & 7));
 }
 
 void NGCombatBeginAttack(NGActorHandle attacker) {
-    if (attacker < 0 || attacker >= NG_ACTOR_MAX)
+    if (!NGActorIsValid(attacker))
         return;
+    u8 slot = NGHandleIndex(attacker);
     for (u8 i = 0; i < HIT_SET_BYTES; i++) {
-        g_hit_set[attacker][i] = 0;
+        g_hit_set[slot][i] = 0;
     }
 }
 
 void NGCombatClearPair(NGActorHandle attacker, NGActorHandle defender) {
-    if (attacker < 0 || attacker >= NG_ACTOR_MAX)
+    if (!NGActorIsValid(attacker) || !NGActorIsValid(defender))
         return;
-    if (defender < 0 || defender >= NG_ACTOR_MAX)
-        return;
-    g_hit_set[attacker][defender >> 3] &= (u8) ~(1 << (defender & 7));
+    u8 atk_slot = NGHandleIndex(attacker);
+    u8 def_slot = NGHandleIndex(defender);
+    g_hit_set[atk_slot][def_slot >> 3] &= (u8) ~(1u << (def_slot & 7));
 }
 
 static u8 strike_against_ctx(const ActorBoxCtx *atk_ctx, const ActorBoxCtx *def_ctx, u8 kind,
@@ -228,14 +227,23 @@ static u8 strike_against_ctx(const ActorBoxCtx *atk_ctx, const ActorBoxCtx *def_
     return 0;
 }
 
-NGStrikeResult NGCombatStrike(NGActorHandle attacker, NGActorHandle defender, NGHit *out) {
-    if (attacker < 0 || attacker >= NG_ACTOR_MAX)
-        return NG_STRIKE_NONE;
-    if (defender < 0 || defender >= NG_ACTOR_MAX || attacker == defender)
+NGStrikeResult NGCombatStrikeEx(NGActorHandle attacker, NGActorHandle defender, s16 z_tolerance,
+                                NGHit *out) {
+    if (!NGActorIsValid(attacker) || !NGActorIsValid(defender) || attacker == defender)
         return NG_STRIKE_NONE;
 
-    /* One resolution per attack instance per target */
-    if (hit_set_test(attacker, defender))
+    if (z_tolerance > 0) {
+        s16 dy = (s16)(FIX_INT(NGActorGetY(attacker)) - FIX_INT(NGActorGetY(defender)));
+        if (dy < 0)
+            dy = (s16)-dy;
+        if (dy > z_tolerance)
+            return NG_STRIKE_NONE;
+    }
+
+    u8 atk_slot = NGHandleIndex(attacker);
+    u8 def_slot = NGHandleIndex(defender);
+
+    if (hit_set_test(atk_slot, def_slot))
         return NG_STRIKE_NONE;
 
     ActorBoxCtx atk_ctx, def_ctx;
@@ -244,19 +252,21 @@ NGStrikeResult NGCombatStrike(NGActorHandle attacker, NGActorHandle defender, NG
     if (!init_box_ctx(defender, NG_BOX_GUARD | NG_BOX_HURT, &def_ctx))
         return NG_STRIKE_NONE;
 
-    /* Guard before hurt. When a frame carries both, the guard must win - this
-     * ordering is what makes a parry land on the frames it is meant to. */
     if ((def_ctx.fb->kinds & NG_BOX_GUARD) &&
         strike_against_ctx(&atk_ctx, &def_ctx, NG_BOX_GUARD, out)) {
-        hit_set_mark(attacker, defender);
+        hit_set_mark(atk_slot, def_slot);
         return NG_STRIKE_GUARD;
     }
 
     if ((def_ctx.fb->kinds & NG_BOX_HURT) &&
         strike_against_ctx(&atk_ctx, &def_ctx, NG_BOX_HURT, out)) {
-        hit_set_mark(attacker, defender);
+        hit_set_mark(atk_slot, def_slot);
         return NG_STRIKE_HIT;
     }
 
     return NG_STRIKE_NONE;
+}
+
+NGStrikeResult NGCombatStrike(NGActorHandle attacker, NGActorHandle defender, NGHit *out) {
+    return NGCombatStrikeEx(attacker, defender, 0, out);
 }

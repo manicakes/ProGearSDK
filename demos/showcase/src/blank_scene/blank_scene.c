@@ -6,7 +6,7 @@
 
 #include "blank_scene.h"
 #include "../demo_ids.h"
-#include <scenemenu.h>
+#include "../scenemenu.h"
 #include <ng_hardware.h>
 #include <ng_fix.h>
 #include <ng_input.h>

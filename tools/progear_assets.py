@@ -1772,7 +1772,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         "#include <visual.h>",
         "#include <ng_palette.h>",
         "#include <ng_audio.h>",
-        "#include <terrain.h>",
+        "#include <tilemap.h>",
     ]
     if has_sdk_ui_wrappers:
         h_lines.append("#include <ui.h>")
@@ -1979,13 +1979,13 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             h_lines.append(f"#define NGSONG_{song['name'].upper()} {index}")
         h_lines.append("")
 
-    # === Terrain Assets ===
+    # === Tilemap Assets ===
     if tilemap_info:
-        h_lines.append("// === Terrain Assets ===")
-        c_lines.append("// === Terrain Assets ===")
+        h_lines.append("// === Tilemap Assets ===")
+        c_lines.append("// === Tilemap Assets ===")
         for tm in tilemap_info:
             name = tm['name']
-            h_lines.append(f"extern const NGTerrainAsset NGTerrainAsset_{name};")
+            h_lines.append(f"extern const NGTilemapAsset NGTilemapAsset_{name};")
 
             tile_data = tm['tile_data']
             c_lines.append(f"static const u16 _{name}_tile_data[] = {{")
@@ -2012,7 +2012,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append("};")
             c_lines.append("")
 
-            c_lines.append(f"const NGTerrainAsset NGTerrainAsset_{name} = {{")
+            c_lines.append(f"const NGTilemapAsset NGTilemapAsset_{name} = {{")
             c_lines.append(f'    .name = "{name}",')
             c_lines.append(f"    .width_tiles = {tm['width_tiles']},")
             c_lines.append(f"    .height_tiles = {tm['height_tiles']},")

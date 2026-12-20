@@ -36,6 +36,7 @@ CFLAGS = $(SDK_CFLAGS) -I$(GEN_DIR) -Isrc
 
 # === Source Files ===
 GAME_SOURCES = src/main.c \
+               src/scenemenu.c \
                src/ball/ball.c \
                src/ball/ball_demo.c \
                src/scroll/scroll_demo.c \
@@ -47,6 +48,7 @@ GAME_SOURCES = src/main.c \
 
 # Object files
 GAME_OBJECTS = $(BUILD_DIR)/main.o \
+               $(BUILD_DIR)/scenemenu.o \
                $(BUILD_DIR)/ball.o \
                $(BUILD_DIR)/ball_demo.o \
                $(BUILD_DIR)/scroll_demo.o \
@@ -115,6 +117,9 @@ $(GEN_ASSETS_C): $(GEN_ASSETS_H)
 $(BUILD_DIR)/progear_assets.o: $(GEN_ASSETS_C) $(GEN_ASSETS_H) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILD_DIR)/main.o: src/main.c $(GEN_ASSETS_H) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/scenemenu.o: src/scenemenu.c src/scenemenu.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/ball.o: src/ball/ball.c $(GEN_ASSETS_H) | $(BUILD_DIR)

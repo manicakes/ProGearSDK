@@ -362,7 +362,7 @@ NGMenuHandle NGMenuCreate(NGArena *arena, const NGVisualAsset *panel_asset,
     menu->panel_height_pixels = 0;
 
     if (!fix_mode) {
-        menu->cursor_actor = NGActorCreate(cursor_asset, 0, 0);
+        menu->cursor_actor = NGActorCreate(cursor_asset);
         if (menu->cursor_actor == NG_ACTOR_INVALID) {
             return 0;
         }

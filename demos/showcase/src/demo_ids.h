@@ -7,8 +7,8 @@
 #ifndef DEMO_IDS_H
 #define DEMO_IDS_H
 
-// Demo IDs, used as NGState ids (see <state.h>).
-// 0 is reserved (NG_STATE_ID_NONE = no switch requested).
+// Demo IDs, used as NGScreen ids (see <screen.h>).
+// 0 is reserved (NG_SCREEN_ID_NONE = no switch requested).
 #define DEMO_ID_BALL        1
 #define DEMO_ID_SCROLL      2
 #define DEMO_ID_BLANK_SCENE 3

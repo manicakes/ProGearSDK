@@ -11,7 +11,7 @@ int main(void) {
 
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "PROGEAR SDK TEMPLATE");
 
-    NGActorHandle sprite = NGActorCreate(&NGVisualAsset_checkerboard, 0, 0);
+    NGActorHandle sprite = NGActorCreate(&NGVisualAsset_checkerboard);
     NGActorAddToScene(sprite, FIX(0), FIX(0), 0);
     NGActorSetVisible(sprite, 1);
 

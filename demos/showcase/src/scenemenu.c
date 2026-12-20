@@ -4,29 +4,16 @@
  * SPDX-License-Identifier: MIT
  */
 
-#include <scenemenu.h>
-#include <state.h>
+#include "scenemenu.h"
+#include <screen.h>
 
-#include "sdk_internal.h"
-
-/*
- * Page 0 is the screen's own options plus a way into the scene list. Pages 1
- * and up are slices of the scene list, each ending in the next slice or, on
- * the last one, nothing further. Every list page can go back.
- *
- * Only the current page's items exist in the NGMenu at any time, so the panel
- * is always the size of what it is showing.
- */
-
-/* Labels for the navigation entries the menu adds itself */
 static const char *SEPARATOR = "--------";
 static const char *LABEL_SCENES = "Scenes";
 static const char *LABEL_MORE = "More Scenes";
 static const char *LABEL_BACK = "Back";
 
-/* How many scenes this page shows, and whether another page follows */
 static u8 page_scene_count(const NGSceneMenu *sm, u8 *out_has_more) {
-    u8 total = NGStateCount();
+    u8 total = NGScreenCount();
     u8 remaining = (sm->first < total) ? (u8)(total - sm->first) : 0;
     u8 shown = (remaining > NG_SCENE_MENU_PAGE) ? NG_SCENE_MENU_PAGE : remaining;
     if (out_has_more) {
@@ -54,8 +41,8 @@ static void build_scene_page(NGSceneMenu *sm) {
     u8 shown = page_scene_count(sm, &has_more);
 
     for (u8 i = 0; i < shown; i++) {
-        u8 id = NGStateIdAt((u8)(sm->first + i));
-        const char *name = NGStateGetName(id);
+        u8 id = NGScreenIdAt((u8)(sm->first + i));
+        const char *name = NGScreenGetName(id);
         NGMenuAddItem(sm->menu, name ? name : "?");
     }
 
@@ -103,11 +90,10 @@ void NGSceneMenuReset(NGSceneMenu *sm) {
 }
 
 NGSceneMenuEvent NGSceneMenuUpdate(NGSceneMenu *sm) {
-    NGSceneMenuEvent ev = {NG_SCENE_MENU_NONE, 0, NG_STATE_ID_NONE};
+    NGSceneMenuEvent ev = {NG_SCENE_MENU_NONE, 0, NG_SCREEN_ID_NONE};
     if (!sm || !sm->menu)
         return ev;
 
-    /* Cancel steps back a page, and only closes from the root. */
     if (NGMenuCancelled(sm->menu)) {
         if (sm->page == 0) {
             ev.kind = NG_SCENE_MENU_CLOSED;
@@ -130,7 +116,6 @@ NGSceneMenuEvent NGSceneMenuUpdate(NGSceneMenu *sm) {
             ev.action = sm->actions[sel];
             return ev;
         }
-        /* Past the actions lies the separator, then "Scenes" */
         sm->page = 1;
         sm->first = 0;
         build_scene_page(sm);
@@ -142,12 +127,10 @@ NGSceneMenuEvent NGSceneMenuUpdate(NGSceneMenu *sm) {
 
     if (sel < shown) {
         ev.kind = NG_SCENE_MENU_SWITCH;
-        ev.scene = NGStateIdAt((u8)(sm->first + sel));
+        ev.scene = NGScreenIdAt((u8)(sm->first + sel));
         return ev;
     }
 
-    /* sel == shown is the separator, which cannot be selected, so the
-     * entries after it are "More Scenes" (when present) then "Back". */
     if (has_more && sel == (u8)(shown + 1)) {
         sm->first = (u8)(sm->first + shown);
         build_scene_page(sm);

@@ -6,17 +6,15 @@
 
 #include <camera.h>
 #include <actor.h>
-
-// Zoom index 0-128 maps to zoom 8-16 (50%-100%). Eliminates fixed-point math.
-#define ZOOM_INDEX_MAX 128
+#include <engine.h>
 
 static struct {
     fixed x;
     fixed y;
     struct {
-        u8 index;
-        u8 target;
-        u8 step;
+        u16 scale;  /* 128..256 (256 = 100%) */
+        u16 target; /* 128..256 */
+        u8 step;    /* Scale units per frame */
     } zoom;
     struct {
         u8 intensity;
@@ -28,6 +26,10 @@ static struct {
     } shake;
     struct {
         NGActorHandle actor;
+        NGActorHandle actor_b;
+        u16 margin_x;
+        u16 margin_y;
+        u16 min_auto_scale;
         u16 deadzone_w;
         u16 deadzone_h;
         fixed follow_speed;
@@ -35,37 +37,57 @@ static struct {
         u16 bounds_h;
         s16 offset_x;
         s16 offset_y;
+        fixed look_cur_x;
+        fixed look_cur_y;
+        fixed look_target_x;
+        fixed look_target_y;
+        fixed look_speed;
     } track;
 } camera = {
+    .zoom.scale = NG_CAM_SCALE_100,
+    .zoom.target = NG_CAM_SCALE_100,
+    .zoom.step = 2,
     .shake.rand_state = 0x1234,
     .track.actor = NG_ACTOR_INVALID,
+    .track.actor_b = NG_ACTOR_INVALID,
+    .track.min_auto_scale = NG_CAM_SCALE_50,
     .track.deadzone_w = 64,
     .track.deadzone_h = 32,
     .track.follow_speed = FIX(0.15),
+    .track.look_speed = FIX(0.10),
 };
 
-static inline u8 zoom_to_index(u8 zoom) {
-    if (zoom < 8)
-        zoom = 8;
-    if (zoom > 16)
-        zoom = 16;
-    return (u8)((zoom - 8) << 4);
+static inline u16 clamp_scale(u16 s) {
+    if (s < NG_CAM_SCALE_50)
+        return NG_CAM_SCALE_50;
+    if (s > NG_CAM_SCALE_100)
+        return NG_CAM_SCALE_100;
+    return s;
 }
 
-static inline u8 index_to_zoom(u8 index) {
-    return 8 + (index >> 4);
-}
-
-// Forward declarations
 fixed NGCameraGetRenderX(void);
 fixed NGCameraGetRenderY(void);
 
 void NGCameraInit(void) {
     camera.x = 0;
     camera.y = 0;
-    camera.zoom.index = ZOOM_INDEX_MAX;
-    camera.zoom.target = ZOOM_INDEX_MAX;
-    camera.zoom.step = 16;
+    camera.zoom.scale = NG_CAM_SCALE_100;
+    camera.zoom.target = NG_CAM_SCALE_100;
+    camera.zoom.step = 2;
+    camera.shake.timer = 0;
+    camera.shake.offset_x = 0;
+    camera.shake.offset_y = 0;
+    camera.track.actor = NG_ACTOR_INVALID;
+    camera.track.actor_b = NG_ACTOR_INVALID;
+    camera.track.min_auto_scale = NG_CAM_SCALE_50;
+    camera.track.bounds_w = 0;
+    camera.track.bounds_h = 0;
+    camera.track.offset_x = 0;
+    camera.track.offset_y = 0;
+    camera.track.look_cur_x = 0;
+    camera.track.look_cur_y = 0;
+    camera.track.look_target_x = 0;
+    camera.track.look_target_y = 0;
 }
 
 void NGCameraSetPos(fixed x, fixed y) {
@@ -86,26 +108,34 @@ fixed NGCameraGetY(void) {
     return camera.y;
 }
 
+void NGCameraSetScale(u16 scale) {
+    u16 s = clamp_scale(scale);
+    camera.zoom.scale = s;
+    camera.zoom.target = s;
+}
+
+void NGCameraSetTargetScale(u16 scale) {
+    camera.zoom.target = clamp_scale(scale);
+}
+
+u16 NGCameraGetScale(void) {
+    return camera.zoom.scale;
+}
+
+u16 NGCameraGetTargetScale(void) {
+    return camera.zoom.target;
+}
+
 void NGCameraSetZoom(u8 zoom) {
-    if (zoom > NG_CAM_ZOOM_100)
-        zoom = NG_CAM_ZOOM_100;
-    if (zoom < NG_CAM_ZOOM_75)
-        zoom = NG_CAM_ZOOM_75;
-    u8 idx = zoom_to_index(zoom);
-    camera.zoom.index = idx;
-    camera.zoom.target = idx;
+    NGCameraSetScale((u16)((u16)zoom << 4));
 }
 
 void NGCameraSetTargetZoom(u8 zoom) {
-    if (zoom > NG_CAM_ZOOM_100)
-        zoom = NG_CAM_ZOOM_100;
-    if (zoom < NG_CAM_ZOOM_75)
-        zoom = NG_CAM_ZOOM_75;
-    camera.zoom.target = zoom_to_index(zoom);
+    NGCameraSetTargetScale((u16)((u16)zoom << 4));
 }
 
 void NGCameraSetZoomSpeed(fixed speed) {
-    u8 step = (u8)(speed >> 14);
+    u8 step = (u8)(speed >> 12);
     if (step < 1)
         step = 1;
     if (step > 32)
@@ -114,69 +144,67 @@ void NGCameraSetZoomSpeed(fixed speed) {
 }
 
 u8 NGCameraGetZoom(void) {
-    return index_to_zoom(camera.zoom.index);
+    return (u8)((camera.zoom.scale + 8u) >> 4);
 }
 
 u8 NGCameraIsZooming(void) {
-    return camera.zoom.index != camera.zoom.target ? 1 : 0;
+    return (camera.zoom.scale != camera.zoom.target) ? 1 : 0;
 }
 
 u8 NGCameraGetTargetZoom(void) {
-    return index_to_zoom(camera.zoom.target);
+    return (u8)((camera.zoom.target + 8u) >> 4);
 }
 
 static void update_shake(void);
 static void update_tracking(void);
 
 void NGCameraUpdate(void) {
-    if (camera.zoom.index != camera.zoom.target) {
-        if (camera.zoom.index < camera.zoom.target) {
-            camera.zoom.index += camera.zoom.step;
-            if (camera.zoom.index > camera.zoom.target) {
-                camera.zoom.index = camera.zoom.target;
-            }
+    /* Freeze camera motion, zoom, and shake while paused */
+    if (NGEngineIsPaused())
+        return;
+
+    if (camera.zoom.scale != camera.zoom.target) {
+        if (camera.zoom.scale < camera.zoom.target) {
+            u16 next = (u16)(camera.zoom.scale + camera.zoom.step);
+            camera.zoom.scale = (next > camera.zoom.target) ? camera.zoom.target : next;
         } else {
-            if (camera.zoom.index >= camera.zoom.step) {
-                camera.zoom.index -= camera.zoom.step;
-            } else {
-                camera.zoom.index = 0;
-            }
-            if (camera.zoom.index < camera.zoom.target) {
-                camera.zoom.index = camera.zoom.target;
-            }
+            u16 next = (camera.zoom.scale > camera.zoom.step)
+                           ? (u16)(camera.zoom.scale - camera.zoom.step)
+                           : NG_CAM_SCALE_50;
+            camera.zoom.scale = (next < camera.zoom.target) ? camera.zoom.target : next;
         }
+    }
+
+    /* Smooth look-ahead interpolation */
+    if (camera.track.look_cur_x != camera.track.look_target_x) {
+        camera.track.look_cur_x +=
+            FIX_MUL(camera.track.look_target_x - camera.track.look_cur_x, camera.track.look_speed);
+    }
+    if (camera.track.look_cur_y != camera.track.look_target_y) {
+        camera.track.look_cur_y +=
+            FIX_MUL(camera.track.look_target_y - camera.track.look_cur_y, camera.track.look_speed);
     }
 
     update_tracking();
     update_shake();
 }
 
-/* Precomputed visible viewport sizes for zoom levels 8..16 (eliminates runtime div) */
-static const u16 visible_w_lut[9] = {
-    (SCREEN_WIDTH * 16) / 8,  (SCREEN_WIDTH * 16) / 9,  (SCREEN_WIDTH * 16) / 10,
-    (SCREEN_WIDTH * 16) / 11, (SCREEN_WIDTH * 16) / 12, (SCREEN_WIDTH * 16) / 13,
-    (SCREEN_WIDTH * 16) / 14, (SCREEN_WIDTH * 16) / 15, (SCREEN_WIDTH * 16) / 16,
-};
-static const u16 visible_h_lut[9] = {
-    (SCREEN_HEIGHT * 16) / 8,  (SCREEN_HEIGHT * 16) / 9,  (SCREEN_HEIGHT * 16) / 10,
-    (SCREEN_HEIGHT * 16) / 11, (SCREEN_HEIGHT * 16) / 12, (SCREEN_HEIGHT * 16) / 13,
-    (SCREEN_HEIGHT * 16) / 14, (SCREEN_HEIGHT * 16) / 15, (SCREEN_HEIGHT * 16) / 16,
-};
-
-/* Reciprocals (16 << 12) / zoom for divide-free ScreenToWorld (zoom 8..16) */
-static const u16 inv_zoom_lut[9] = {
-    (16 * 4096) / 8,  (16 * 4096) / 9,  (16 * 4096) / 10, (16 * 4096) / 11, (16 * 4096) / 12,
-    (16 * 4096) / 13, (16 * 4096) / 14, (16 * 4096) / 15, (16 * 4096) / 16,
-};
-
 u16 NGCameraGetVisibleWidth(void) {
-    u8 zoom = index_to_zoom(camera.zoom.index);
-    return visible_w_lut[zoom - 8];
+    if (camera.zoom.scale == NG_CAM_SCALE_100)
+        return SCREEN_WIDTH;
+    u16 q, r;
+    NG_DIVU16((u32)SCREEN_WIDTH << 8, camera.zoom.scale, q, r);
+    (void)r;
+    return q;
 }
 
 u16 NGCameraGetVisibleHeight(void) {
-    u8 zoom = index_to_zoom(camera.zoom.index);
-    return visible_h_lut[zoom - 8];
+    if (camera.zoom.scale == NG_CAM_SCALE_100)
+        return SCREEN_HEIGHT;
+    u16 q, r;
+    NG_DIVU16((u32)SCREEN_HEIGHT << 8, camera.zoom.scale, q, r);
+    (void)r;
+    return q;
 }
 
 void NGCameraClampToBounds(u16 world_width, u16 world_height) {
@@ -212,35 +240,35 @@ void NGCameraWorldToScreen(fixed world_x, fixed world_y, s16 *screen_x, s16 *scr
     s16 rel_x = FIX_INT(world_x - NGCameraGetRenderX());
     s16 rel_y = FIX_INT(world_y - NGCameraGetRenderY());
 
-    /* Fast path: 100% zoom needs zero multiplies */
-    if (camera.zoom.index == ZOOM_INDEX_MAX) {
+    if (camera.zoom.scale == NG_CAM_SCALE_100) {
         *screen_x = rel_x;
         *screen_y = rel_y;
         return;
     }
 
-    s16 zoom = (s16)index_to_zoom(camera.zoom.index);
-    *screen_x = (s16)(NGMuls16(rel_x, zoom) >> 4);
-    *screen_y = (s16)(NGMuls16(rel_y, zoom) >> 4);
+    s16 s = (s16)camera.zoom.scale;
+    *screen_x = (s16)(NGMuls16(rel_x, s) >> 8);
+    *screen_y = (s16)(NGMuls16(rel_y, s) >> 8);
 }
 
 void NGCameraScreenToWorld(s16 screen_x, s16 screen_y, fixed *world_x, fixed *world_y) {
-    if (camera.zoom.index == ZOOM_INDEX_MAX) {
+    if (camera.zoom.scale == NG_CAM_SCALE_100) {
         *world_x = FIX(screen_x) + camera.x;
         *world_y = FIX(screen_y) + camera.y;
         return;
     }
 
-    u8 zoom = index_to_zoom(camera.zoom.index);
-    s16 inv = (s16)inv_zoom_lut[zoom - 8];
-    s16 unscaled_x = (s16)(NGMuls16(screen_x, inv) >> 12);
-    s16 unscaled_y = (s16)(NGMuls16(screen_y, inv) >> 12);
+    /* inv_scale in 8.8 fixed point: (65536 / scale) via single 16-bit DIVU.W */
+    u16 inv, r;
+    NG_DIVU16(65536u, camera.zoom.scale, inv, r);
+    (void)r;
+    s16 unscaled_x = (s16)(NGMuls16(screen_x, (s16)inv) >> 8);
+    s16 unscaled_y = (s16)(NGMuls16(screen_y, (s16)inv) >> 8);
 
     *world_x = FIX(unscaled_x) + camera.x;
     *world_y = FIX(unscaled_y) + camera.y;
 }
 
-/* Fast 16-bit xorshift PRNG (zero 32-bit multiply/mod) */
 static u8 shake_random_u8(void) {
     u16 x = camera.shake.rand_state;
     x ^= (u16)(x << 7);
@@ -301,11 +329,53 @@ fixed NGCameraGetRenderY(void) {
 }
 
 static void update_tracking(void) {
-    if (camera.track.actor == NG_ACTOR_INVALID)
+    if (!NGActorIsValid(camera.track.actor))
         return;
 
-    fixed actor_x = NGActorGetX(camera.track.actor);
-    fixed actor_y = NGActorGetY(camera.track.actor);
+    fixed target_x, target_y;
+
+    if (NGActorIsValid(camera.track.actor_b)) {
+        /* Two-actor tracking with automatic fighting-game zoom */
+        fixed ax = NGActorGetX(camera.track.actor);
+        fixed ay = NGActorGetY(camera.track.actor);
+        fixed bx = NGActorGetX(camera.track.actor_b);
+        fixed by = NGActorGetY(camera.track.actor_b);
+
+        target_x = (ax + bx) >> 1;
+        target_y = (ay + by) >> 1;
+
+        s16 span_x = (s16)(FIX_INT(ax) - FIX_INT(bx));
+        if (span_x < 0)
+            span_x = (s16)-span_x;
+        s16 span_y = (s16)(FIX_INT(ay) - FIX_INT(by));
+        if (span_y < 0)
+            span_y = (s16)-span_y;
+
+        u16 need_w = (u16)((u16)span_x + (camera.track.margin_x << 1));
+        u16 need_h = (u16)((u16)span_y + (camera.track.margin_y << 1));
+
+        u16 desired = NG_CAM_SCALE_100;
+        if (need_w > SCREEN_WIDTH) {
+            u16 sx, r;
+            NG_DIVU16((u32)SCREEN_WIDTH << 8, need_w, sx, r);
+            (void)r;
+            if (sx < desired)
+                desired = sx;
+        }
+        if (need_h > SCREEN_HEIGHT) {
+            u16 sy, r;
+            NG_DIVU16((u32)SCREEN_HEIGHT << 8, need_h, sy, r);
+            (void)r;
+            if (sy < desired)
+                desired = sy;
+        }
+        if (desired < camera.track.min_auto_scale)
+            desired = camera.track.min_auto_scale;
+        camera.zoom.target = clamp_scale(desired);
+    } else {
+        target_x = NGActorGetX(camera.track.actor);
+        target_y = NGActorGetY(camera.track.actor);
+    }
 
     u16 vis_w = NGCameraGetVisibleWidth();
     u16 vis_h = NGCameraGetVisibleHeight();
@@ -313,8 +383,8 @@ static void update_tracking(void) {
     fixed cam_center_x = camera.x + FIX(vis_w / 2);
     fixed cam_center_y = camera.y + FIX(vis_h / 2);
 
-    fixed dist_x = actor_x + FIX(camera.track.offset_x) - cam_center_x;
-    fixed dist_y = actor_y + FIX(camera.track.offset_y) - cam_center_y;
+    fixed dist_x = target_x + FIX(camera.track.offset_x) + camera.track.look_cur_x - cam_center_x;
+    fixed dist_y = target_y + FIX(camera.track.offset_y) + camera.track.look_cur_y - cam_center_y;
 
     fixed deadzone_half_w = FIX(camera.track.deadzone_w / 2);
     fixed deadzone_half_h = FIX(camera.track.deadzone_h / 2);
@@ -344,10 +414,23 @@ static void update_tracking(void) {
 
 void NGCameraTrackActor(NGActorHandle actor) {
     camera.track.actor = actor;
+    camera.track.actor_b = NG_ACTOR_INVALID;
+}
+
+void NGCameraTrackActors(NGActorHandle actor_a, NGActorHandle actor_b, u16 margin_x, u16 margin_y) {
+    camera.track.actor = actor_a;
+    camera.track.actor_b = actor_b;
+    camera.track.margin_x = margin_x;
+    camera.track.margin_y = margin_y;
+}
+
+void NGCameraSetMinAutoScale(u16 min_scale) {
+    camera.track.min_auto_scale = clamp_scale(min_scale);
 }
 
 void NGCameraStopTracking(void) {
     camera.track.actor = NG_ACTOR_INVALID;
+    camera.track.actor_b = NG_ACTOR_INVALID;
 }
 
 void NGCameraSetDeadzone(u16 width, u16 height) {
@@ -367,4 +450,12 @@ void NGCameraSetBounds(u16 world_width, u16 world_height) {
 void NGCameraSetTrackOffset(s16 offset_x, s16 offset_y) {
     camera.track.offset_x = offset_x;
     camera.track.offset_y = offset_y;
+}
+
+void NGCameraSetLookAhead(s16 offset_x, s16 offset_y, fixed speed) {
+    camera.track.look_target_x = FIX(offset_x);
+    camera.track.look_target_y = FIX(offset_y);
+    if (speed > 0) {
+        camera.track.look_speed = speed;
+    }
 }

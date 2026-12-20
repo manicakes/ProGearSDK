@@ -23,15 +23,15 @@
  * - @ref scene - Scene/world management
  * - @ref actor - Game objects and sprites
  * - @ref camera - Viewport and tracking
- * - @ref terrain - Tile-based levels with collision
- * - @ref backdrop - Parallax backgrounds
+ * - @ref tilemap - Multi-layer scrolling tilemaps with collision
+ * - @ref parallax - Parallax background and foreground layers
  * - @ref visual - Visual asset definitions
  * - @ref graphic - NeoGeo sprite-group management
  * - @ref physics - 2D physics simulation
  * - @ref lighting - Palette-based lighting effects
  * - @ref ui - Menu system
  * - @ref spring - Spring physics animations
- * - @ref state - Game state / screen switching
+ * - @ref screen - Game screen / mode switching
  */
 
 #ifndef NG_PROGEARSDK_H
@@ -46,13 +46,13 @@
 #include <graphic.h>
 #include <actor.h>
 #include <scene.h>
-#include <terrain.h>
+#include <tilemap.h>
 
 /* Camera system */
 #include <camera.h>
 
-/* Backdrops (parallax background layers) */
-#include <backdrop.h>
+/* Parallax layers */
+#include <parallax.h>
 
 /* Physics */
 #include <physics.h>
@@ -76,10 +76,7 @@
 /* Engine lifecycle */
 #include <engine.h>
 
-/* Game state / screen switching */
-#include <state.h>
-
-/* Pause menu with built-in navigation to every registered scene */
-#include <scenemenu.h>
+/* Game screen / mode switching */
+#include <screen.h>
 
 #endif /* NG_PROGEARSDK_H */

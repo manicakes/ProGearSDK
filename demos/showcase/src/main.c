@@ -5,7 +5,7 @@
  */
 
 #include <engine.h>
-#include <state.h>
+#include <screen.h>
 #include <progear_assets.h>
 
 #include "demo_ids.h"
@@ -20,23 +20,23 @@
 int main(void) {
     NGEngineInit();
 
-    NGStateRegister(DEMO_ID_BALL, "Ball Demo", BallDemoInit, BallDemoUpdate, BallDemoCleanup);
-    NGStateRegister(DEMO_ID_SCROLL, "Scroll Demo", ScrollDemoInit, ScrollDemoUpdate,
-                    ScrollDemoCleanup);
-    NGStateRegister(DEMO_ID_BLANK_SCENE, "Blank Scene", BlankSceneInit, BlankSceneUpdate,
-                    BlankSceneCleanup);
-    NGStateRegister(DEMO_ID_TILEMAP, "Tilemap Demo", TilemapDemoInit, TilemapDemoUpdate,
-                    TilemapDemoCleanup);
-    NGStateRegister(DEMO_ID_MVS, "MVS Features", MVSDemoInit, MVSDemoUpdate, MVSDemoCleanup);
-    NGStateRegister(DEMO_ID_RASTER, "Raster Effects", RasterDemoInit, RasterDemoUpdate,
-                    RasterDemoCleanup);
-    NGStateRegister(DEMO_ID_BRAWLER, "Brawler", BrawlerInit, BrawlerUpdate, BrawlerCleanup);
+    NGScreenRegister(DEMO_ID_BALL, "Ball Demo", BallDemoInit, BallDemoUpdate, BallDemoCleanup);
+    NGScreenRegister(DEMO_ID_SCROLL, "Scroll Demo", ScrollDemoInit, ScrollDemoUpdate,
+                     ScrollDemoCleanup);
+    NGScreenRegister(DEMO_ID_BLANK_SCENE, "Blank Scene", BlankSceneInit, BlankSceneUpdate,
+                     BlankSceneCleanup);
+    NGScreenRegister(DEMO_ID_TILEMAP, "Tilemap Demo", TilemapDemoInit, TilemapDemoUpdate,
+                     TilemapDemoCleanup);
+    NGScreenRegister(DEMO_ID_MVS, "MVS Features", MVSDemoInit, MVSDemoUpdate, MVSDemoCleanup);
+    NGScreenRegister(DEMO_ID_RASTER, "Raster Effects", RasterDemoInit, RasterDemoUpdate,
+                     RasterDemoCleanup);
+    NGScreenRegister(DEMO_ID_BRAWLER, "Brawler", BrawlerInit, BrawlerUpdate, BrawlerCleanup);
 
-    NGStateStart(DEMO_ID_BALL);
+    NGScreenStart(DEMO_ID_BALL);
 
     for (;;) {
         NGEngineFrameStart();
-        NGStateUpdate();
+        NGScreenUpdate();
         NGEngineFrameEnd();
     }
 }

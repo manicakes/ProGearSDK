@@ -6,18 +6,19 @@
 
 #include "tilemap_demo.h"
 #include "../demo_ids.h"
-#include <scenemenu.h>
+#include "../scenemenu.h"
 #include <ng_hardware.h>
 #include <ng_fix.h>
 #include <ng_input.h>
 #include <scene.h>
+#include <tilemap.h>
 #include <camera.h>
 #include <ng_palette.h>
 #include <ng_color.h>
 #include <ui.h>
 #include <ng_arena.h>
 #include <actor.h>
-#include <backdrop.h>
+#include <parallax.h>
 #include <engine.h>
 #include <ng_audio.h>
 #include <hitbox.h>
@@ -99,9 +100,10 @@ typedef struct TilemapDemoState {
     NGMenuHandle menu;
     NGSceneMenu scene_menu;
     NGActorHandle player;
-    NGBackdropHandle clouds_far;
-    NGBackdropHandle clouds_mid;
-    NGBackdropHandle clouds_near;
+    NGTilemapHandle tilemap;
+    NGParallaxHandle clouds_far;
+    NGParallaxHandle clouds_mid;
+    NGParallaxHandle clouds_near;
     u16 level_width;
     u16 level_height;
     fixed player_x;
@@ -132,7 +134,7 @@ static TilemapDemoState *state;
  * open to stay under the limit. */
 static void set_menu_open(u8 open) {
     state->menu_open = open;
-    NGBackdropSetVisible(state->clouds_near, !open);
+    NGParallaxSetVisible(state->clouds_near, !open);
 }
 
 /* Fire from the player's centre in the direction last moved. */
@@ -345,24 +347,25 @@ void TilemapDemoInit(void) {
     /* Three overlapping cloud bands: each one both drifts on its own
      * (wind) and tracks the camera at a different parallax rate, so the
      * sky separates into depth planes as soon as anything moves. */
-    state->clouds_far = NGBackdropCreate(&NGVisualAsset_cloud_far, NG_BACKDROP_WIDTH_INFINITE, 0,
+    state->clouds_far = NGParallaxCreate(&NGVisualAsset_cloud_far, NG_PARALLAX_WIDTH_INFINITE, 0,
                                          FIX(0.10), FIX(0.05));
-    NGBackdropSetAutoScroll(state->clouds_far, FIX(0.08), 0);
-    NGBackdropAddToScene(state->clouds_far, 0, 4, 0);
+    NGParallaxSetAutoScroll(state->clouds_far, FIX(0.08), 0);
+    NGParallaxAddToScene(state->clouds_far, 0, 4, 0);
 
-    state->clouds_mid = NGBackdropCreate(&NGVisualAsset_cloud_mid, NG_BACKDROP_WIDTH_INFINITE, 0,
+    state->clouds_mid = NGParallaxCreate(&NGVisualAsset_cloud_mid, NG_PARALLAX_WIDTH_INFINITE, 0,
                                          FIX(0.30), FIX(0.15));
-    NGBackdropSetAutoScroll(state->clouds_mid, FIX(0.22), 0);
-    NGBackdropAddToScene(state->clouds_mid, 0, 36, 1);
+    NGParallaxSetAutoScroll(state->clouds_mid, FIX(0.22), 0);
+    NGParallaxAddToScene(state->clouds_mid, 0, 36, 1);
 
-    state->clouds_near = NGBackdropCreate(&NGVisualAsset_cloud_near, NG_BACKDROP_WIDTH_INFINITE, 0,
+    state->clouds_near = NGParallaxCreate(&NGVisualAsset_cloud_near, NG_PARALLAX_WIDTH_INFINITE, 0,
                                           FIX(0.60), FIX(0.30));
-    NGBackdropSetAutoScroll(state->clouds_near, FIX(0.45), 0);
-    NGBackdropAddToScene(state->clouds_near, 0, 62, 2);
+    NGParallaxSetAutoScroll(state->clouds_near, FIX(0.45), 0);
+    NGParallaxAddToScene(state->clouds_near, 0, 62, 2);
 
-    // Set the scene's terrain
-    NGSceneSetTerrain(&NGTerrainAsset_tilemap_demo_level);
-    NGSceneGetTerrainBounds(&state->level_width, &state->level_height);
+    // Create and add the level tilemap
+    state->tilemap = NGTilemapCreate(&NGTilemapAsset_tilemap_demo_level);
+    NGTilemapAddToScene(state->tilemap, 0, 0, 0);
+    NGTilemapGetDimensions(state->tilemap, &state->level_width, &state->level_height);
 
     /* Column 29 (x 464-479) is clear from the top of the map down to the
      * ground at row 12, so the player lands on the same plane the walkers
@@ -378,7 +381,7 @@ void TilemapDemoInit(void) {
     state->jumping = 0;
 
     // Offset sprite so it's centered on collision AABB
-    state->player = NGActorCreate(&NGVisualAsset_ball, 0, 0);
+    state->player = NGActorCreate(&NGVisualAsset_ball);
     NGActorAddToScene(state->player, state->player_x - FIX(16), state->player_y - FIX(16), 10);
 
     NGCameraTrackActor(state->player);
@@ -400,7 +403,7 @@ void TilemapDemoInit(void) {
     state->pushback_dir = 1;
     for (u8 i = 0; i < MAX_BULLETS; i++) {
         Bullet *b = &state->bullets[i];
-        b->actor = NGActorCreate(&NGVisualAsset_bullet, 0, 0);
+        b->actor = NGActorCreate(&NGVisualAsset_bullet);
         NGActorSetAnchor(b->actor, NG_ANCHOR_CENTER);
         NGActorAddToScene(b->actor, FIX(-64), FIX(-64), 11);
         NGActorSetVisible(b->actor, 0);
@@ -413,7 +416,7 @@ void TilemapDemoInit(void) {
     state->defeated = 0;
     for (u8 i = 0; i < MAX_WALKERS; i++) {
         Walker *w = &state->walkers[i];
-        w->actor = NGActorCreate(&NGVisualAsset_walker, 0, 0);
+        w->actor = NGActorCreate(&NGVisualAsset_walker);
         NGActorSetAnchor(w->actor, NG_ANCHOR_BOTTOM);
         NGActorSetAnimByName(w->actor, "walk");
         w->home_x = FIX(walker_x[i]);
@@ -437,10 +440,16 @@ void TilemapDemoInit(void) {
     NGDebugSetEnabled(1);
     NGDebugResetPeaks();
 
-    /* Distinct fix palettes so hitboxes and hurtboxes read apart at a glance */
-    NGDebugSetBoxPalette(NG_BOX_HIT, NGPAL_BALL_RED);
-    NGDebugSetBoxPalette(NG_BOX_HURT, NGPAL_BALL_GREEN);
-    NGDebugSetBoxPalette(NG_BOX_USER1, NGPAL_BALL_YELLOW);
+    /* Distinct fix palettes (1..3) so hitboxes and hurtboxes read apart at a glance */
+    NGPalSetColor(1, 1, NG_COLOR_RED);
+    NGPalSetColor(1, 2, NG_COLOR_BLACK);
+    NGPalSetColor(2, 1, NG_COLOR_GREEN);
+    NGPalSetColor(2, 2, NG_COLOR_BLACK);
+    NGPalSetColor(3, 1, NG_COLOR_YELLOW);
+    NGPalSetColor(3, 2, NG_COLOR_BLACK);
+    NGDebugSetBoxPalette(NG_BOX_HIT, 1);
+    NGDebugSetBoxPalette(NG_BOX_HURT, 2);
+    NGDebugSetBoxPalette(NG_BOX_USER1, 3);
 
     /* Sequenced FM stage theme - note data in M1 ROM, not streamed samples */
     NGSongPlay(NGSONG_DOWNTOWN);
@@ -548,10 +557,10 @@ u8 TilemapDemoUpdate(void) {
             state->player_vel_y = MAX_FALL_SPEED;
         }
 
-        // Resolve collision against the scene's terrain
+        // Resolve collision against the level tilemap
         u8 coll =
-            NGSceneResolveCollision(&state->player_x, &state->player_y, PLAYER_HALF_W,
-                                    PLAYER_HALF_H, &state->player_vel_x, &state->player_vel_y);
+            NGTilemapResolveAABB(state->tilemap, &state->player_x, &state->player_y, PLAYER_HALF_W,
+                                 PLAYER_HALF_H, &state->player_vel_x, &state->player_vel_y);
         state->on_ground = (coll & NG_COLL_BOTTOM) ? 1 : 0;
 
         if (state->player_x < PLAYER_HALF_W) {
@@ -610,12 +619,12 @@ void TilemapDemoCleanup(void) {
 
     NGCameraStopTracking();
 
-    NGBackdropRemoveFromScene(state->clouds_near);
-    NGBackdropDestroy(state->clouds_near);
-    NGBackdropRemoveFromScene(state->clouds_mid);
-    NGBackdropDestroy(state->clouds_mid);
-    NGBackdropRemoveFromScene(state->clouds_far);
-    NGBackdropDestroy(state->clouds_far);
+    NGParallaxRemoveFromScene(state->clouds_near);
+    NGParallaxDestroy(state->clouds_near);
+    NGParallaxRemoveFromScene(state->clouds_mid);
+    NGParallaxDestroy(state->clouds_mid);
+    NGParallaxRemoveFromScene(state->clouds_far);
+    NGParallaxDestroy(state->clouds_far);
 
     NGActorRemoveFromScene(state->player);
     NGActorDestroy(state->player);
@@ -633,8 +642,8 @@ void TilemapDemoCleanup(void) {
         NGActorDestroy(state->walkers[i].actor);
     }
 
-    // Clear the scene's terrain
-    NGSceneClearTerrain();
+    NGTilemapRemoveFromScene(state->tilemap);
+    NGTilemapDestroy(state->tilemap);
 
     NGMenuDestroy(state->menu);
 

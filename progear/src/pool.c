@@ -113,7 +113,7 @@ u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
      * is then a visibility change: no actor allocation, and no shifting of
      * sprite indices that would force neighbouring graphics to redraw. */
     for (u8 i = 0; i < cfg->capacity; i++) {
-        NGActorHandle a = NGActorCreate(cfg->asset, 0, 0);
+        NGActorHandle a = NGActorCreate(cfg->asset);
         pool->actors[i] = a;
         if (a == NG_ACTOR_INVALID) {
             pool->capacity = i; /* keep what we got; the rest stay unusable */

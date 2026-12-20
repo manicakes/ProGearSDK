@@ -36,6 +36,7 @@ void NGPhysWorldInit(NGPhysWorldHandle world) {
     world->gravity.x = 0;
     world->gravity.y = 0;
     world->bounds_enabled = 0;
+    world->tilemap = NG_TILEMAP_INVALID;
 
     for (int j = 0; j < NG_PHYS_MAX_BODIES; j++) {
         world->bodies[j].active = 0;
@@ -78,6 +79,12 @@ void NGPhysWorldDisableBounds(NGPhysWorldHandle world) {
     if (!world)
         return;
     world->bounds_enabled = 0;
+}
+
+void NGPhysWorldSetTilemap(NGPhysWorldHandle world, NGTilemapHandle tilemap) {
+    if (!world)
+        return;
+    world->tilemap = tilemap;
 }
 
 void NGPhysWorldReset(NGPhysWorldHandle world) {
@@ -417,8 +424,32 @@ void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, vo
         body->vel.x += body->accel.x;
         body->vel.y += body->accel.y;
 
-        body->pos.x += body->vel.x;
-        body->pos.y += body->vel.y;
+        if (world->tilemap != NG_TILEMAP_INVALID && !(body->flags & NG_BODY_TRIGGER)) {
+            fixed half_w, half_h;
+            if (body->shape.type == NG_SHAPE_CIRCLE) {
+                half_w = half_h = body->shape.circle.radius;
+            } else {
+                half_w = body->shape.aabb.half_width;
+                half_h = body->shape.aabb.half_height;
+            }
+            fixed pre_vx = body->vel.x;
+            fixed pre_vy = body->vel.y;
+            u8 coll = NGTilemapResolveAABB(world->tilemap, &body->pos.x, &body->pos.y, half_w,
+                                           half_h, &body->vel.x, &body->vel.y);
+            if (body->restitution > 0) {
+                if ((coll & (NG_COLL_LEFT | NG_COLL_RIGHT)) && pre_vx != 0) {
+                    body->vel.x = pre_vx;
+                    bounce_velocity(&body->vel.x, body->restitution);
+                }
+                if ((coll & (NG_COLL_TOP | NG_COLL_BOTTOM)) && pre_vy != 0) {
+                    body->vel.y = pre_vy;
+                    bounce_velocity(&body->vel.y, body->restitution);
+                }
+            }
+        } else {
+            body->pos.x += body->vel.x;
+            body->pos.y += body->vel.y;
+        }
     }
 
     u8 any_can_collide = 0;

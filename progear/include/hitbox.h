@@ -208,6 +208,20 @@ void NGCombatBeginAttack(NGActorHandle attacker);
 NGStrikeResult NGCombatStrike(NGActorHandle attacker, NGActorHandle defender, NGHit *out);
 
 /**
+ * Resolve @p attacker's hitboxes against @p defender with a 2.5D depth-lane gate.
+ * If @p z_tolerance > 0, rejects contact whenever |attacker.y - defender.y| > z_tolerance
+ * pixels (ideal for beat-em-ups where characters must share a depth lane to connect).
+ *
+ * @param attacker    Actor handle with active hitboxes
+ * @param defender    Actor handle to test against
+ * @param z_tolerance Maximum allowed Y difference in pixels (0 = ignore depth lane)
+ * @param out         Receives contact details, or NULL if not needed
+ * @return What was struck
+ */
+NGStrikeResult NGCombatStrikeEx(NGActorHandle attacker, NGActorHandle defender, s16 z_tolerance,
+                                NGHit *out);
+
+/**
  * Forget that @p attacker has connected with @p defender.
  *
  * Rarely needed - for a lingering hazard that should damage repeatedly on a

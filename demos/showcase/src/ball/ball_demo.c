@@ -10,7 +10,7 @@
 #include <ng_hardware.h>
 #include <ng_fix.h>
 #include <scene.h>
-#include <backdrop.h>
+#include <parallax.h>
 #include <actor.h>
 #include <ng_input.h>
 #include <camera.h>
@@ -25,7 +25,7 @@
 #include <graphic.h>
 #include <engine.h>
 #include <lighting.h>
-#include <scenemenu.h>
+#include "../scenemenu.h"
 #include <progear_assets.h>
 
 #define CAM_CIRCLE_SPEED   1
@@ -40,8 +40,8 @@
 
 typedef struct BallDemoState {
     NGActorHandle brick;
-    NGBackdropHandle brick_pattern;
-    NGBackdropHandle brick_shadow;
+    NGParallaxHandle brick_pattern;
+    NGParallaxHandle brick_shadow;
     BallSystemHandle balls;
     NGMenuHandle menu;
     NGSceneMenu scene_menu;
@@ -197,8 +197,8 @@ static void update_raster_fx(void) {
         u8 n = 0;
         if (!NGCameraIsZooming()) {
             NGGraphic *targets[HEAT_TARGETS_MAX] = {
-                NGBackdropGetGraphic(state->brick_pattern),
-                NGBackdropGetGraphic(state->brick_shadow),
+                NGParallaxGetGraphic(state->brick_pattern),
+                NGParallaxGetGraphic(state->brick_shadow),
                 NGActorGetGraphic(state->brick),
             };
             NGGraphicRasterXInfo info;
@@ -331,16 +331,16 @@ void BallDemoInit(void) {
 
     // Match brick asset size to avoid sprite limits
     state->brick_pattern =
-        NGBackdropCreate(&NGVisualAsset_brick_pattern, 336, 256, FIX(0.8), FIX(0.8));
-    NGBackdropAddToScene(state->brick_pattern, 0, 0, 4);
+        NGParallaxCreate(&NGVisualAsset_brick_pattern, 336, 256, FIX(0.8), FIX(0.8));
+    NGParallaxAddToScene(state->brick_pattern, 0, 0, 4);
 
     // Shadow moves slower than camera for depth effect
     state->brick_shadow =
-        NGBackdropCreate(&NGVisualAsset_brick_shadow, NGVisualAsset_brick_shadow.width_pixels,
+        NGParallaxCreate(&NGVisualAsset_brick_shadow, NGVisualAsset_brick_shadow.width_pixels,
                          NGVisualAsset_brick_shadow.height_pixels, FIX(0.9), FIX(0.9));
-    NGBackdropAddToScene(state->brick_shadow, 8, 8, 5);
+    NGParallaxAddToScene(state->brick_shadow, 8, 8, 5);
 
-    state->brick = NGActorCreate(&NGVisualAsset_brick, 0, 0);
+    state->brick = NGActorCreate(&NGVisualAsset_brick);
     NGActorAddToScene(state->brick, FIX(0), FIX(0), 10);
 
     state->balls = BallSystemCreate(&ng_arena_state, 8);
@@ -520,11 +520,11 @@ void BallDemoCleanup(void) {
     NGActorRemoveFromScene(state->brick);
     NGActorDestroy(state->brick);
 
-    NGBackdropRemoveFromScene(state->brick_shadow);
-    NGBackdropDestroy(state->brick_shadow);
+    NGParallaxRemoveFromScene(state->brick_shadow);
+    NGParallaxDestroy(state->brick_shadow);
 
-    NGBackdropRemoveFromScene(state->brick_pattern);
-    NGBackdropDestroy(state->brick_pattern);
+    NGParallaxRemoveFromScene(state->brick_pattern);
+    NGParallaxDestroy(state->brick_pattern);
 
     NGMenuDestroy(state->menu);
 

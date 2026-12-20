@@ -260,12 +260,21 @@ void NGGraphicSetSize(NGGraphic *g, u16 width, u16 height);
 
 /**
  * Set uniform scale factor.
- * Automatically adjusts display size based on source size.
  *
  * @param g Graphic
- * @param scale Scale factor (256 = 1.0x, 128 = 0.5x, 512 = 2.0x)
+ * @param scale Scale factor (256 = 1.0x, 128 = 0.5x)
  */
 void NGGraphicSetScale(NGGraphic *g, u16 scale);
+
+/**
+ * Set independent horizontal and vertical scale factors (hardware squash & stretch).
+ * NeoGeo SCB2 natively supports independent H and V shrinking with zero extra cost.
+ *
+ * @param g       Graphic
+ * @param scale_x Horizontal scale (256 = 1.0x, 128 = 0.5x)
+ * @param scale_y Vertical scale (256 = 1.0x, 128 = 0.5x)
+ */
+void NGGraphicSetScaleXY(NGGraphic *g, u16 scale_x, u16 scale_y);
 
 /**
  * Set flip flags.

@@ -148,7 +148,7 @@ u8 BallSpawn(BallSystemHandle sys) {
             NGPhysBodySetRestitution(ball->body, FIX(1));
             NGPhysBodySetUserData(ball->body, ball);
 
-            ball->actor = NGActorCreate(&NGVisualAsset_ball, 0, 0);
+            ball->actor = NGActorCreate(&NGVisualAsset_ball);
             NGActorAddToScene(ball->actor, x - BALL_HALF_SIZE, y - BALL_HALF_SIZE, 100);
             NGActorSetPalette(ball->actor, ball_palettes[i % NUM_PALETTES]);
             NGActorSetAnimByName(ball->actor, "spin");

@@ -20,8 +20,8 @@
 
 #include <ng_types.h>
 #include "actor.h"
-#include "backdrop.h"
-#include "terrain.h"
+#include "parallax.h"
+#include "tilemap.h"
 
 /* ------------------------------------------------------------------------ */
 /* Shared utilities                                                         */
@@ -93,30 +93,42 @@ u16 _NGActorGetAbsoluteFrame(NGActorHandle actor);
 /** Horizontal flip state (1 = mirrored) */
 u8 _NGActorGetHFlip(NGActorHandle actor);
 
-/* ------------------------------------------------------------------------ */
-/* Backdrop internals                                                       */
-/* ------------------------------------------------------------------------ */
+/** Vertical flip state (1 = mirrored) */
+u8 _NGActorGetVFlip(NGActorHandle actor);
 
-/** Initialize the backdrop subsystem (called by scene init) */
-void _NGBackdropSystemInit(void);
-
-/** Sync backdrop state to graphics hardware */
-void _NGBackdropSyncGraphics(void);
-
-/** Collect palette indices used by backdrops into a bitmask */
-void _NGBackdropCollectPalettes(u8 *palette_mask);
+/** Destroy all active actors (called by NGSceneReset) */
+void _NGActorDestroyAll(void);
 
 /* ------------------------------------------------------------------------ */
-/* Terrain internals                                                        */
+/* Parallax internals                                                       */
 /* ------------------------------------------------------------------------ */
 
-/** Initialize the terrain subsystem (called by scene init) */
-void _NGTerrainSystemInit(void);
+/** Initialize the parallax subsystem (called by scene init) */
+void _NGParallaxSystemInit(void);
 
-/** Sync terrain state to graphics hardware */
-void _NGTerrainSyncGraphics(void);
+/** Sync parallax state to graphics hardware */
+void _NGParallaxSyncGraphics(void);
 
-/** Collect palette indices used by terrain into a bitmask */
-void _NGTerrainCollectPalettes(u8 *palette_mask);
+/** Collect palette indices used by parallax layers into a bitmask */
+void _NGParallaxCollectPalettes(u8 *palette_mask);
+
+/** Destroy all active parallax layers (called by NGSceneReset) */
+void _NGParallaxDestroyAll(void);
+
+/* ------------------------------------------------------------------------ */
+/* Tilemap internals                                                        */
+/* ------------------------------------------------------------------------ */
+
+/** Initialize the tilemap subsystem (called by scene init) */
+void _NGTilemapSystemInit(void);
+
+/** Sync tilemap state to graphics hardware */
+void _NGTilemapSyncGraphics(void);
+
+/** Collect palette indices used by tilemaps into a bitmask */
+void _NGTilemapCollectPalettes(u8 *palette_mask);
+
+/** Destroy all active tilemaps (called by NGSceneReset) */
+void _NGTilemapDestroyAll(void);
 
 #endif /* NG_SDK_INTERNAL_H */

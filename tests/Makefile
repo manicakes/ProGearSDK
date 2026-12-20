@@ -17,8 +17,8 @@ $(BUILD_DIR)/test_hal: test_hal.c | $(BUILD_DIR)
 $(BUILD_DIR)/test_math: test_math.c ../core/src/ng_math.c ../progear/src/physics.c | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_math.c ../core/src/ng_math.c ../progear/src/physics.c -lm -o $@
 
-$(BUILD_DIR)/test_terrain: test_terrain.c ../core/src/ng_arena.c ../progear/src/terrain.c | $(BUILD_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_terrain.c ../core/src/ng_arena.c ../progear/src/terrain.c -o $@
+$(BUILD_DIR)/test_terrain: test_terrain.c ../core/src/ng_arena.c ../core/src/ng_math.c ../progear/src/tilemap.c ../progear/src/physics.c | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_terrain.c ../core/src/ng_arena.c ../core/src/ng_math.c ../progear/src/tilemap.c ../progear/src/physics.c -o $@
 
 test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain
 	@echo "=== Running Host Unit Tests ==="
