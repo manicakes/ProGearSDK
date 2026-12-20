@@ -12,6 +12,18 @@
 #include <ng_hardware.h>
 #include <ng_palette.h>
 
+/* VBlank-committed palette staging queue (coalesces repeated edits per palette) */
+typedef struct {
+    u8 palette;
+    NGColor colors[NG_PAL_SIZE];
+} PalQueueEntry;
+
+static PalQueueEntry pal_queue[NG_PAL_QUEUE_MAX];
+static u8 pal_queue_slot[NG_PAL_COUNT]; /* 0 = not queued, 1..NG_PAL_QUEUE_MAX = slot + 1 */
+static u8 pal_queue_count;
+static u8 pal_backdrop_dirty;
+static NGColor pal_backdrop_pending;
+
 void NGPalSetColor(u8 palette, u8 index, NGColor color) {
     volatile u16 *pal = NGPalGetColorPtr(palette, index);
     *pal = color;
@@ -111,11 +123,80 @@ void NGPalFadeToColor(u8 palette, NGColor target, u8 amount) {
 }
 
 void NGPalBackup(u8 palette, NGColor buffer[NG_PAL_SIZE]) {
-    pal_copy32(buffer, NGPalGetPtr(palette));
+    u8 slot = pal_queue_slot[palette];
+    if (slot) {
+        pal_copy32(buffer, pal_queue[slot - 1].colors);
+    } else {
+        pal_copy32(buffer, NGPalGetPtr(palette));
+    }
 }
 
 void NGPalRestore(u8 palette, const NGColor buffer[NG_PAL_SIZE]) {
     pal_copy32(NGPalGetPtr(palette), buffer);
+}
+
+void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
+    u8 slot = pal_queue_slot[palette];
+    if (slot) {
+        pal_copy32(pal_queue[slot - 1].colors, colors);
+        return;
+    }
+    if (pal_queue_count >= NG_PAL_QUEUE_MAX) {
+        /* Queue full: fall back to immediate write so no update is dropped */
+        NGPalSet(palette, colors);
+        return;
+    }
+    u8 idx = pal_queue_count++;
+    pal_queue[idx].palette = palette;
+    pal_copy32(pal_queue[idx].colors, colors);
+    pal_queue_slot[palette] = (u8)(idx + 1);
+}
+
+void NGPalQueueColor(u8 palette, u8 index, NGColor color) {
+    if (index >= NG_PAL_SIZE)
+        return;
+    u8 slot = pal_queue_slot[palette];
+    if (!slot) {
+        if (pal_queue_count >= NG_PAL_QUEUE_MAX) {
+            NGPalSetColor(palette, index, color);
+            return;
+        }
+        u8 idx = pal_queue_count++;
+        pal_queue[idx].palette = palette;
+        pal_copy32(pal_queue[idx].colors, NGPalGetPtr(palette));
+        pal_queue_slot[palette] = (u8)(idx + 1);
+        slot = (u8)(idx + 1);
+    }
+    pal_queue[slot - 1].colors[index] = color;
+}
+
+void NGPalQueueBackdrop(NGColor color) {
+    pal_backdrop_pending = color;
+    pal_backdrop_dirty = 1;
+}
+
+void NGPalFlushVBlank(void) {
+    u8 count = pal_queue_count;
+    if (count > 0) {
+        for (u8 i = 0; i < count; i++) {
+            u8 pal = pal_queue[i].palette;
+            pal_copy32(NGPalGetPtr(pal), pal_queue[i].colors);
+            pal_queue_slot[pal] = 0;
+        }
+        pal_queue_count = 0;
+    }
+    if (pal_backdrop_dirty) {
+        NG_REG_BACKDROP = pal_backdrop_pending;
+        pal_backdrop_dirty = 0;
+    }
+}
+
+void NGPalQueueClear(void) {
+    for (u8 i = 0; i < pal_queue_count; i++) {
+        pal_queue_slot[pal_queue[i].palette] = 0;
+    }
+    pal_queue_count = 0;
+    pal_backdrop_dirty = 0;
 }
 
 void NGPalSetupShaded(u8 palette, NGColor base_color) {

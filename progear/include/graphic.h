@@ -126,15 +126,28 @@ typedef enum {
 } NGGraphicPauseBehavior;
 
 /**
+ * Hardware sticky-chain mode for multi-column graphics.
+ */
+typedef enum {
+    /** Default: chain ENTITY layer columns, unchained on other layers */
+    NG_GRAPHIC_CHAIN_AUTO = 0,
+    /** Force hardware sticky chaining (1-write SCB4 X scroll, ideal for raster strips/UI) */
+    NG_GRAPHIC_CHAIN_ON = 1,
+    /** Force independent column X positioning */
+    NG_GRAPHIC_CHAIN_OFF = 2
+} NGGraphicChainMode;
+
+/**
  * Configuration for creating a graphic.
  * All dimensions are in pixels.
  */
 typedef struct {
-    u16 width;                   /**< Display width in pixels */
-    u16 height;                  /**< Display height in pixels */
-    NGGraphicTileMode tile_mode; /**< How to handle source vs display size */
-    NGGraphicLayer layer;        /**< Render layer */
-    u8 z_order;                  /**< Sort order within layer (0=back, 255=front) */
+    u16 width;                     /**< Display width in pixels */
+    u16 height;                    /**< Display height in pixels */
+    NGGraphicTileMode tile_mode;   /**< How to handle source vs display size */
+    NGGraphicLayer layer;          /**< Render layer */
+    u8 z_order;                    /**< Sort order within layer (0=back, 255=front) */
+    NGGraphicChainMode chain_mode; /**< Optional sticky-chain override (0 = AUTO) */
 } NGGraphicConfig;
 /** @} */
 
@@ -277,6 +290,13 @@ void NGGraphicSetZOrder(NGGraphic *g, u8 z);
  * @param layer New layer
  */
 void NGGraphicSetLayer(NGGraphic *g, NGGraphicLayer layer);
+
+/**
+ * Override sticky-chain mode for a graphic.
+ * @param g Graphic
+ * @param chain_mode NG_GRAPHIC_CHAIN_AUTO, _ON, or _OFF
+ */
+void NGGraphicSetChainMode(NGGraphic *g, NGGraphicChainMode chain_mode);
 /** @} */
 
 /** @name 9-Slice Configuration */
@@ -446,6 +466,53 @@ typedef struct {
  * @return 1 if the graphic has sprites allocated, 0 otherwise
  */
 u8 NGGraphicGetRasterXInfo(const NGGraphic *g, NGGraphicRasterXInfo *info);
+/** @} */
+
+/** @name Fast Sprite Batch (Particles & Projectiles) */
+/** @{ */
+
+/** Maximum immediate-mode 16x16 batch sprites per frame (dedicated hardware band) */
+#define NG_SPRITE_BATCH_MAX 36
+
+/**
+ * Clear all queued batch sprites.
+ * Normally unnecessary because NGGraphicSystemDraw() auto-clears the batch
+ * after each non-paused frame.
+ */
+void NGSpriteBatchClear(void);
+
+/**
+ * Push a full-size 16x16 particle or projectile into the fast sprite batch.
+ * Renders in the dedicated Batch priority band (above entities, below foreground)
+ * with zero NGGraphic overhead. Automatically culled when off-screen.
+ *
+ * @param screen_x   Screen X coordinate in pixels
+ * @param screen_y   Screen Y coordinate in pixels
+ * @param scb1_entry Pre-packed 32-bit SCB1 entry (e.g. asset->tilemap[0] or NG_SCB1_PACK)
+ * @param palette    Palette index (0-255)
+ * @return 1 if pushed, 0 if off-screen or batch full
+ */
+u8 NGSpriteBatchPush(s16 screen_x, s16 screen_y, u32 scb1_entry, u8 palette);
+
+/**
+ * Push a scaled 16x16 particle or projectile into the fast sprite batch.
+ *
+ * @param screen_x   Screen X coordinate in pixels
+ * @param screen_y   Screen Y coordinate in pixels
+ * @param scb1_entry Pre-packed 32-bit SCB1 entry
+ * @param palette    Palette index (0-255)
+ * @param shrink_h   4-bit horizontal shrink (0=1px .. 15=16px full width)
+ * @param shrink_v   8-bit vertical shrink (0=1px .. 255=16px full height)
+ * @return 1 if pushed, 0 if off-screen or batch full
+ */
+u8 NGSpriteBatchPushScaled(s16 screen_x, s16 screen_y, u32 scb1_entry, u8 palette, u8 shrink_h,
+                           u8 shrink_v);
+
+/**
+ * Get number of sprites currently queued in the fast batch.
+ * @return Count (0..NG_SPRITE_BATCH_MAX)
+ */
+u8 NGSpriteBatchCount(void);
 /** @} */
 
 /** @} */ /* end of graphic group */

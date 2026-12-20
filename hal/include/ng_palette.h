@@ -176,6 +176,51 @@ void NGPalSetBackdrop(NGColor color);
 NGColor NGPalGetBackdrop(void);
 /** @} */
 
+/** @name VBlank-Committed Shadow Palette Queue */
+/** @{ */
+
+/** Maximum palettes staged for atomic VBlank commit per frame */
+#define NG_PAL_QUEUE_MAX 64
+
+/**
+ * Queue a full 16-color palette write for the next VBlank commit.
+ * Safe to call during active display (prevents Palette RAM snow/sparkle).
+ * Multiple updates to the same palette in one frame coalesce in place.
+ *
+ * @param palette Palette index (0-255)
+ * @param colors  Array of 16 colors to commit during VBlank
+ */
+void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]);
+
+/**
+ * Queue a single color write for the next VBlank commit.
+ * Reads the palette's current colors (from queue or Palette RAM) on first edit
+ * so partial updates preserve sibling colors.
+ *
+ * @param palette Palette index (0-255)
+ * @param index   Color index within palette (0-15)
+ * @param color   Color value
+ */
+void NGPalQueueColor(u8 palette, u8 index, NGColor color);
+
+/**
+ * Queue a backdrop color change for the next VBlank commit.
+ * @param color Backdrop color
+ */
+void NGPalQueueBackdrop(NGColor color);
+
+/**
+ * Flush all queued palette and backdrop updates to Palette RAM.
+ * Call during VBlank (called automatically at the start of NGEngineFrameStart).
+ */
+void NGPalFlushVBlank(void);
+
+/**
+ * Discard any pending queued palette updates without writing to hardware.
+ */
+void NGPalQueueClear(void);
+/** @} */
+
 /** @name Hardware Palette Bank & Global Shadow */
 /** @{ */
 

@@ -48,6 +48,81 @@ void NGFixClearAll(void) {
     NG_VRAM_CLEAR_FAST(NG_FIX_WIDTH * NG_FIX_HEIGHT);
 }
 
+void NGFixFill(u8 x, u8 y, u8 w, u8 h, u16 tile, u8 palette) {
+    if (w == 0 || h == 0 || x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
+        return;
+
+    u8 cols = w;
+    if ((u16)x + cols > NG_FIX_WIDTH)
+        cols = (u8)(NG_FIX_WIDTH - x);
+
+    u16 entry = (u16)(((u16)(palette & 0x0Fu) << 12) | (tile & 0x0FFFu));
+    NG_VRAM_DECLARE_BASE();
+
+    for (u8 row = 0; row < h && (u16)y + row < NG_FIX_HEIGHT; row++) {
+        NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + (y + row), 32);
+        for (u8 col = 0; col < cols; col++) {
+            NG_VRAM_WRITE_FAST(entry);
+        }
+    }
+    NG_VRAM_SET_MOD_FAST(1);
+}
+
+void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 bl, u16 br,
+                       u16 horiz, u16 vert, u16 fill) {
+    if (w < 2 || h < 2 || x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
+        return;
+
+    u16 pal = (u16)((u16)(palette & 0x0Fu) << 12);
+    u16 e_tl = (u16)(pal | (tl & 0x0FFFu));
+    u16 e_tr = (u16)(pal | (tr & 0x0FFFu));
+    u16 e_bl = (u16)(pal | (bl & 0x0FFFu));
+    u16 e_br = (u16)(pal | (br & 0x0FFFu));
+    u16 e_h = (u16)(pal | (horiz & 0x0FFFu));
+    u16 e_v = (u16)(pal | (vert & 0x0FFFu));
+    u16 e_fill = fill ? (u16)(pal | (fill & 0x0FFFu)) : 0;
+
+    u8 right = (u8)(x + w - 1);
+    u8 bottom = (u8)(y + h - 1);
+
+    NG_VRAM_DECLARE_BASE();
+
+    for (u8 row = y; row <= bottom && row < NG_FIX_HEIGHT; row++) {
+        NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + row, 32);
+        for (u8 col = x; col <= right && col < NG_FIX_WIDTH; col++) {
+            u16 val;
+            if (row == y) {
+                if (col == x)
+                    val = e_tl;
+                else if (col == right)
+                    val = e_tr;
+                else
+                    val = e_h;
+            } else if (row == bottom) {
+                if (col == x)
+                    val = e_bl;
+                else if (col == right)
+                    val = e_br;
+                else
+                    val = e_h;
+            } else {
+                if (col == x || col == right)
+                    val = e_v;
+                else
+                    val = e_fill;
+            }
+            NG_VRAM_WRITE_FAST(val);
+        }
+    }
+    NG_VRAM_SET_MOD_FAST(1);
+}
+
+void NGFixDrawBox(u8 x, u8 y, u8 w, u8 h, u8 palette) {
+    NGFixDrawBoxTiles(x, y, w, h, palette, (u16)(font_base + '+'), (u16)(font_base + '+'),
+                      (u16)(font_base + '+'), (u16)(font_base + '+'), (u16)(font_base + '-'),
+                      (u16)(font_base + '|'), 0);
+}
+
 NGFixLayout NGFixLayoutAlign(NGFixHAlign h, NGFixVAlign v) {
     NGFixLayout layout = {h, v, 0, 0};
     return layout;

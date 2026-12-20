@@ -80,9 +80,10 @@ void NGEngineFrameStart(void) {
     _NGDebugFrameStart();
     NGWatchdogKick();
 
-    // VBlank is the only safe window to touch VRAM: the LSPC is not scanning
-    // sprite or fix-layer RAM. Commit the frame that was computed during the
-    // previous iteration now, before any game logic runs.
+    // VBlank is the only safe window to touch VRAM or Palette RAM: the LSPC
+    // is not scanning sprite, fix-layer, or palette memory. Commit queued
+    // palettes, UI, and sprites now, before any game logic runs.
+    NGPalFlushVBlank();
     if (g_active_menu && NGMenuNeedsDraw(g_active_menu)) {
         NGMenuDraw(g_active_menu);
     }

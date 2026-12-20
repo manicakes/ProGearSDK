@@ -2036,12 +2036,6 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             h_lines.append(f"#define NG_LIGHTING_PREBAKED_{preset_name.upper()} {i}")
         h_lines.append(f"#define NG_LIGHTING_PREBAKED_COUNT {len(lighting_presets)}")
         h_lines.append("")
-        h_lines.append("typedef struct {")
-        h_lines.append("    const char *name;")
-        h_lines.append("    u8 fade_steps;")
-        h_lines.append("    u8 palette_count;")
-        h_lines.append("} NGLightingPresetInfo;")
-        h_lines.append("")
 
         c_lines.append("// === Lighting Presets ===")
         for preset_name, preset_data in sorted(lighting_presets.items()):
@@ -2114,7 +2108,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         c_lines.append("}")
         c_lines.append("")
 
-        c_lines.append("static const void *_NGLightingGetPrebakedInfoImpl(u8 preset_id) {")
+        c_lines.append("static const NGLightingPresetInfo *_NGLightingGetPrebakedInfoImpl(u8 preset_id) {")
         c_lines.append(f"    if (preset_id >= {len(lighting_presets)}) return 0;")
         c_lines.append("    return &_lighting_presets[preset_id];")
         c_lines.append("}")

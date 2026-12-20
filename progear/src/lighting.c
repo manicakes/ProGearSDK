@@ -11,10 +11,8 @@
 #include "sdk_internal.h"
 
 /** Maximum palettes to back up for lighting effects.
- *  This is a sparse list - only palettes actually in use are stored.
- *  Cost: ~33 bytes per entry (1 byte index + 32 bytes for 16 colors).
- */
-#define LIGHTING_MAX_BACKUP_PALETTES 32
+ *  Sparse list of palettes actively in use by the scene. */
+#define LIGHTING_MAX_BACKUP_PALETTES 64
 
 /** Backup entry for a single palette */
 typedef struct {
@@ -34,10 +32,11 @@ typedef struct {
     u16 duration;
     NGLightingBlendMode blend_mode;
 
-    /* Fade animation state */
+    /* Independent fade animation states for brightness and tint */
     u8 fade_active;
     u8 fade_tint_active;
-    u16 fade_frames_remaining;
+    u16 fade_brightness_frames;
+    u16 fade_tint_frames;
     fixed fade_brightness_current;
     fixed fade_brightness_target;
     fixed fade_brightness_step;
@@ -163,6 +162,8 @@ NGLightingLayerHandle NGLightingPush(u8 priority) {
             layer->blend_mode = NG_LIGHTING_BLEND_NORMAL;
             layer->fade_active = 0;
             layer->fade_tint_active = 0;
+            layer->fade_brightness_frames = 0;
+            layer->fade_tint_frames = 0;
 
             /* Back up palettes on first layer activation */
             if (!g_lighting.backup_valid) {
@@ -356,7 +357,7 @@ void NGLightingFadeBrightness(NGLightingLayerHandle handle, fixed target, u16 fr
 
     LightingLayer *layer = &g_lighting.layers[handle];
     layer->fade_active = 1;
-    layer->fade_frames_remaining = frames;
+    layer->fade_brightness_frames = frames;
     layer->fade_brightness_current = layer->brightness;
     layer->fade_brightness_target = target;
     /* Pre-compute step: (target - start) / frames, using single division upfront */
@@ -373,7 +374,7 @@ void NGLightingFadeTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b, u16 fram
 
     LightingLayer *layer = &g_lighting.layers[handle];
     layer->fade_tint_active = 1;
-    layer->fade_frames_remaining = frames;
+    layer->fade_tint_frames = frames;
     layer->fade_tint_target_r = r;
     layer->fade_tint_target_g = g;
     layer->fade_tint_target_b = b;
@@ -407,40 +408,35 @@ void NGLightingUpdate(void) {
             }
         }
 
-        /* Process fade animations - use pre-computed steps, no division */
-        if (layer->active && (layer->fade_active || layer->fade_tint_active)) {
-            if (layer->fade_frames_remaining > 0) {
-                layer->fade_frames_remaining--;
-
-                if (layer->fade_active) {
-                    /* Incremental step - no division needed */
-                    layer->fade_brightness_current += layer->fade_brightness_step;
-                    layer->brightness = layer->fade_brightness_current;
-                }
-
-                if (layer->fade_tint_active) {
-                    layer->fade_tint_current_r += layer->fade_tint_step_r;
-                    layer->fade_tint_current_g += layer->fade_tint_step_g;
-                    layer->fade_tint_current_b += layer->fade_tint_step_b;
-                    layer->tint_r = (s8)(layer->fade_tint_current_r >> 8);
-                    layer->tint_g = (s8)(layer->fade_tint_current_g >> 8);
-                    layer->tint_b = (s8)(layer->fade_tint_current_b >> 8);
-                }
-
+        /* Process brightness and tint fades independently */
+        if (layer->active && layer->fade_active) {
+            if (layer->fade_brightness_frames > 0) {
+                layer->fade_brightness_frames--;
+                layer->fade_brightness_current += layer->fade_brightness_step;
+                layer->brightness = layer->fade_brightness_current;
                 g_lighting.dirty = 1;
+                if (layer->fade_brightness_frames == 0) {
+                    layer->brightness = layer->fade_brightness_target;
+                    layer->fade_active = 0;
+                }
+            }
+        }
 
-                /* Check if animation complete - snap to target */
-                if (layer->fade_frames_remaining == 0) {
-                    if (layer->fade_active) {
-                        layer->brightness = layer->fade_brightness_target;
-                        layer->fade_active = 0;
-                    }
-                    if (layer->fade_tint_active) {
-                        layer->tint_r = layer->fade_tint_target_r;
-                        layer->tint_g = layer->fade_tint_target_g;
-                        layer->tint_b = layer->fade_tint_target_b;
-                        layer->fade_tint_active = 0;
-                    }
+        if (layer->active && layer->fade_tint_active) {
+            if (layer->fade_tint_frames > 0) {
+                layer->fade_tint_frames--;
+                layer->fade_tint_current_r += layer->fade_tint_step_r;
+                layer->fade_tint_current_g += layer->fade_tint_step_g;
+                layer->fade_tint_current_b += layer->fade_tint_step_b;
+                layer->tint_r = (s8)(layer->fade_tint_current_r >> 8);
+                layer->tint_g = (s8)(layer->fade_tint_current_g >> 8);
+                layer->tint_b = (s8)(layer->fade_tint_current_b >> 8);
+                g_lighting.dirty = 1;
+                if (layer->fade_tint_frames == 0) {
+                    layer->tint_r = layer->fade_tint_target_r;
+                    layer->tint_g = layer->fade_tint_target_g;
+                    layer->tint_b = layer->fade_tint_target_b;
+                    layer->fade_tint_active = 0;
                 }
             }
         }
@@ -526,7 +522,7 @@ static void backup_palettes(void) {
 static void restore_palettes(void) {
     for (u8 i = 0; i < g_lighting.backup_count; i++) {
         PaletteBackup *entry = &g_lighting.backup[i];
-        NGPalRestore(entry->palette_index, entry->colors);
+        NGPalQueueSet(entry->palette_index, entry->colors);
     }
 }
 
@@ -542,7 +538,7 @@ void NGLightingExcludePalette(u8 palette) {
     if (g_lighting.backup_valid) {
         for (u8 i = 0; i < g_lighting.backup_count; i++) {
             if (g_lighting.backup[i].palette_index == palette) {
-                NGPalRestore(palette, g_lighting.backup[i].colors);
+                NGPalQueueSet(palette, g_lighting.backup[i].colors);
                 g_lighting.backup_count--;
                 g_lighting.backup[i] = g_lighting.backup[g_lighting.backup_count];
                 break;
@@ -573,7 +569,7 @@ u8 NGLightingIsPaletteExcluded(u8 palette) {
 void NGLightingApplyPalette(u8 palette, const u16 *colors) {
     if (NGLightingIsPaletteExcluded(palette))
         return;
-    NGPalSet(palette, colors);
+    NGPalQueueSet(palette, colors);
 }
 
 static s16 clamp_tint(s16 val) {
@@ -660,46 +656,48 @@ static inline s16 clamp_channel5(s16 v) {
     return v;
 }
 
-/**
- * Apply additive effects (flash) to current palettes.
- * Used when a pre-baked preset is active - applies flash on top of pre-baked colors.
- */
-static void apply_additive_to_current_palettes(s16 add_r, s16 add_g, s16 add_b, u16 bright_scale) {
-    for (u8 i = 0; i < g_lighting.backup_count; i++) {
-        PaletteBackup *entry = &g_lighting.backup[i];
-        volatile u16 *pal = NGPalGetPtr(entry->palette_index);
-
-        for (u8 c = 1; c < NG_PAL_SIZE; c++) {
-            u16 r, g, b;
-            unpack_color5(pal[c], &r, &g, &b);
-
-            /* Apply brightness */
-            if (bright_scale != 256) {
-                r = (u16)((r * bright_scale) >> 8);
-                g = (u16)((g * bright_scale) >> 8);
-                b = (u16)((b * bright_scale) >> 8);
-            }
-
-            /* Apply additive tint and clamp */
-            u16 sr = (u16)clamp_channel5((s16)r + add_r);
-            u16 sg = (u16)clamp_channel5((s16)g + add_g);
-            u16 sb = (u16)clamp_channel5((s16)b + add_b);
-
-            /* Pack back to NeoGeo 16-bit format (bits 14/13/12 = R0/G0/B0, dark bit 15 = 0) */
-            pal[c] = NG_RGB((u8)sr, (u8)sg, (u8)sb);
-        }
+/* Pre-pack brightness + tint transform into three 32-entry NeoGeo bit-field LUTs.
+ * Replaces 3x MULU + 3x clamp + NG_RGB bit-packing per color with 3 loads + 2 ORs. */
+static void build_channel_luts(u16 r_bits[32], u16 g_bits[32], u16 b_bits[32], u16 bright_scale,
+                               s16 tint_r, s16 tint_g, s16 tint_b) {
+    u8 need_bright = (bright_scale != 256);
+    for (u8 v = 0; v < 32; v++) {
+        u16 scaled = need_bright ? (u16)(((u16)v * bright_scale) >> 8) : (u16)v;
+        u8 tr = (u8)clamp_channel5((s16)scaled + tint_r);
+        u8 tg = (u8)clamp_channel5((s16)scaled + tint_g);
+        u8 tb = (u8)clamp_channel5((s16)scaled + tint_b);
+        r_bits[v] = (u16)(((u16)(tr & 1u) << 14) | ((u16)(tr >> 1) << 8));
+        g_bits[v] = (u16)(((u16)(tg & 1u) << 13) | ((u16)(tg >> 1) << 4));
+        b_bits[v] = (u16)(((u16)(tb & 1u) << 12) | (u16)(tb >> 1));
     }
 }
 
 /**
- * Apply combined lighting transform to all backed-up palettes.
- *
- * Optimizations applied per NeoGeo dev wiki:
- * - Uses 16-bit MULU for brightness/saturation (68000 native instruction)
- * - Pre-computes all transform parameters outside inner loop
- * - Uses shift-based fixed point instead of division in loop
- * - Skips neutral transforms entirely
- * - Uses ADD for multiply-by-2 (4 cycles faster than LSL #1)
+ * Apply additive effects (flash) to current palettes via VBlank staging queue.
+ * Used when a pre-baked preset is active - applies flash on top of pre-baked colors.
+ */
+static void apply_additive_to_current_palettes(s16 add_r, s16 add_g, s16 add_b, u16 bright_scale) {
+    u16 r_bits[32], g_bits[32], b_bits[32];
+    build_channel_luts(r_bits, g_bits, b_bits, bright_scale, add_r, add_g, add_b);
+
+    NGColor buf[NG_PAL_SIZE];
+    for (u8 i = 0; i < g_lighting.backup_count; i++) {
+        u8 pal_idx = g_lighting.backup[i].palette_index;
+        NGPalBackup(pal_idx, buf);
+
+        for (u8 c = 1; c < NG_PAL_SIZE; c++) {
+            u16 r, g, b;
+            unpack_color5(buf[c], &r, &g, &b);
+            buf[c] = (NGColor)(r_bits[r] | g_bits[g] | b_bits[b]);
+        }
+        NGPalQueueSet(pal_idx, buf);
+    }
+}
+
+/**
+ * Apply combined lighting transform to all backed-up palettes via per-channel
+ * LUTs and VBlank-committed shadow palette queue (zero snow/tearing, zero
+ * per-color multiplies when saturation == 1.0).
  */
 static void resolve_palettes(void) {
     if (g_lighting.backup_count == 0)
@@ -712,16 +710,6 @@ static void resolve_palettes(void) {
     const u16 add_bright = (u16)(g_lighting.combined_brightness >> 8);
     const u8 has_additive = (add_r != 0 || add_g != 0 || add_b != 0 || add_bright != 256);
 
-    /* When a pre-baked preset is active, only apply additive effects (flash).
-     * Pre-baked presets have correct colors computed at build time.
-     * The backup contains original colors, so applying full transforms here
-     * would overwrite the pre-baked colors with wrong values.
-     * But additive effects can be applied on top of the pre-baked colors.
-     *
-     * IMPORTANT: Re-apply the prebaked step first to restore correct colors.
-     * Without this, apply_additive_to_current_palettes() reads from VRAM which
-     * already has the previous frame's modified values, causing exponential
-     * decay to black over multiple frames. */
     if (g_lighting.prebaked_handle != NG_LIGHTING_INVALID) {
         if (has_additive) {
             apply_prebaked_step(g_lighting.prebaked_preset_id, g_lighting.prebaked_current_step);
@@ -730,14 +718,10 @@ static void resolve_palettes(void) {
         return;
     }
 
-    /* Pre-compute combined tint (normal + additive) - moved outside all loops */
     const s16 total_tint_r = g_lighting.combined_tint_r + add_r;
     const s16 total_tint_g = g_lighting.combined_tint_g + add_g;
     const s16 total_tint_b = g_lighting.combined_tint_b + add_b;
 
-    /* Convert fixed-point to 8-bit integer scale for FAST 16-bit multiply.
-     * Scale of 256 = 1.0, so brightness 0.5 -> 128, brightness 1.3 -> 333.
-     * This uses the 68000's native MULU instruction instead of 64-bit emulation. */
     const u16 bright_scale = (u16)(g_lighting.combined_brightness >> 8);
     const u16 sat_scale = (u16)(g_lighting.combined_saturation >> 8);
 
@@ -748,52 +732,43 @@ static void resolve_palettes(void) {
         return;
     }
 
-    /* Determine which operations we need - checked once, not per-color */
-    const u8 need_saturation = (sat_scale != 256);
-    const u8 need_brightness = (bright_scale != 256);
+    /* Build 32-entry per-channel NeoGeo color LUTs once for all palettes */
+    u16 r_bits[32], g_bits[32], b_bits[32];
+    build_channel_luts(r_bits, g_bits, b_bits, bright_scale, total_tint_r, total_tint_g,
+                       total_tint_b);
 
-    /* Process only the palettes that are actually in use (sparse iteration) */
+    const u8 need_saturation = (sat_scale != 256);
+    NGColor out[NG_PAL_SIZE];
+
     for (u8 i = 0; i < g_lighting.backup_count; i++) {
         PaletteBackup *entry = &g_lighting.backup[i];
-        volatile u16 *dest = NGPalGetPtr(entry->palette_index);
         const NGColor *src = entry->colors;
+        out[0] = src[0];
 
-        /* Process colors 1-15 (skip color 0 which is reference/transparent).
-         * Each color is processed with minimal branching in the inner loop. */
-        for (u8 c = 1; c < NG_PAL_SIZE; c++) {
-            u16 r, g, b;
-            unpack_color5(src[c], &r, &g, &b);
+        if (!need_saturation) {
+            /* Fast path: 3 table lookups + 2 ORs per color, zero multiplies */
+            for (u8 c = 1; c < NG_PAL_SIZE; c++) {
+                u16 r, g, b;
+                unpack_color5(src[c], &r, &g, &b);
+                out[c] = (NGColor)(r_bits[r] | g_bits[g] | b_bits[b]);
+            }
+        } else {
+            for (u8 c = 1; c < NG_PAL_SIZE; c++) {
+                u16 r, g, b;
+                unpack_color5(src[c], &r, &g, &b);
 
-            /* Apply saturation (desaturate toward gray) - integer math only.
-             * Luminance coefficients: R*0.299 + G*0.587 + B*0.114
-             * Scaled to integers: R*77 + G*150 + B*29 (sum = 256 for >> 8) */
-            if (need_saturation) {
                 u16 lum = (u16)((r * 77 + g * 150 + b * 29) >> 8);
-
-                /* Interpolate: result = lum + ((orig - lum) * sat_scale) >> 8
-                 * Uses 68000 MULS for signed multiply */
-                r = (u16)(lum + ((((s16)r - (s16)lum) * (s16)sat_scale) >> 8));
-                g = (u16)(lum + ((((s16)g - (s16)lum) * (s16)sat_scale) >> 8));
-                b = (u16)(lum + ((((s16)b - (s16)lum) * (s16)sat_scale) >> 8));
+                s16 sr = (s16)lum + (s16)((((s16)r - (s16)lum) * (s16)sat_scale) >> 8);
+                s16 sg = (s16)lum + (s16)((((s16)g - (s16)lum) * (s16)sat_scale) >> 8);
+                s16 sb = (s16)lum + (s16)((((s16)b - (s16)lum) * (s16)sat_scale) >> 8);
+                sr = clamp_channel5(sr);
+                sg = clamp_channel5(sg);
+                sb = clamp_channel5(sb);
+                out[c] = (NGColor)(r_bits[sr] | g_bits[sg] | b_bits[sb]);
             }
-
-            /* Apply brightness - fast 16-bit MULU.
-             * The 68000 MULU takes 38-70 cycles but is faster than
-             * software multiplication or repeated shifts for larger values. */
-            if (need_brightness) {
-                r = (u16)((r * bright_scale) >> 8);
-                g = (u16)((g * bright_scale) >> 8);
-                b = (u16)((b * bright_scale) >> 8);
-            }
-
-            /* Apply tint and clamp to the valid 0-31 range */
-            s16 tr = clamp_channel5((s16)r + total_tint_r);
-            s16 tg = clamp_channel5((s16)g + total_tint_g);
-            s16 tb = clamp_channel5((s16)b + total_tint_b);
-
-            /* Write directly to palette RAM */
-            dest[c] = NG_RGB((u8)tr, (u8)tg, (u8)tb);
         }
+
+        NGPalQueueSet(entry->palette_index, out);
     }
 }
 
@@ -816,7 +791,7 @@ static void apply_prebaked_step(u8 preset_id, u8 step) {
     }
 }
 
-static const void *get_prebaked_info(u8 preset_id) {
+static const NGLightingPresetInfo *get_prebaked_info(u8 preset_id) {
     if (g_prebaked_info_fn) {
         return g_prebaked_info_fn(preset_id);
     }
@@ -828,14 +803,12 @@ NGLightingLayerHandle NGLightingPushPreset(u8 preset_id, u16 fade_frames) {
         return NG_LIGHTING_INVALID;
     }
 
-    const void *info_ptr = get_prebaked_info(preset_id);
-    if (!info_ptr) {
+    const NGLightingPresetInfo *info = get_prebaked_info(preset_id);
+    if (!info) {
         return NG_LIGHTING_INVALID;
     }
 
-    /* Extract fade_steps from NGLightingPresetInfo (byte after name pointer) */
-    const u8 *info_bytes = (const u8 *)info_ptr;
-    u8 fade_steps = info_bytes[sizeof(void *)];
+    u8 fade_steps = info->fade_steps;
     if (fade_steps == 0) {
         fade_steps = 1;
     }

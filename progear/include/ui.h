@@ -39,6 +39,11 @@
 
 #define NG_MENU_MAX_ITEMS 12  /**< Maximum items per menu */
 #define NG_MENU_Z_INDEX   250 /**< High Z to render on top of game */
+
+/** Player input masks for menu navigation */
+#define NG_MENU_PLAYER_1    0x01 /**< Player 1 can navigate */
+#define NG_MENU_PLAYER_2    0x02 /**< Player 2 can navigate */
+#define NG_MENU_PLAYER_BOTH 0x03 /**< Either player can navigate (default) */
 /** @} */
 
 /** @name Types */
@@ -63,6 +68,16 @@ typedef struct NGMenu *NGMenuHandle;
  */
 NGMenuHandle NGMenuCreate(NGArena *arena, const NGVisualAsset *panel_asset,
                           const NGVisualAsset *cursor_asset, u8 dim_amount);
+
+/**
+ * Create a zero-sprite Fix-layer menu using NGFixDrawBox().
+ * Consumes zero hardware sprites and is completely immune to the NeoGeo's
+ * 96 sprites/scanline limit (ideal for pause overlays in dense action scenes).
+ * @param arena      Arena to allocate from (typically ng_arena_state)
+ * @param dim_amount Background dimming intensity (0=none, 1-31=darken)
+ * @return Menu handle, or NULL if allocation failed
+ */
+NGMenuHandle NGMenuCreateFix(NGArena *arena, u8 dim_amount);
 
 /**
  * NGMenuCreateDefault() - Create menu with SDK default assets.
@@ -141,6 +156,21 @@ void NGMenuSetItemText(NGMenuHandle menu, u8 index, const char *label);
  * @param select_sfx SFX index to play when item is selected (0xFF = none)
  */
 void NGMenuSetSounds(NGMenuHandle menu, u8 move_sfx, u8 select_sfx);
+
+/**
+ * Use the NeoGeo hardware global shadow register (REG_SHADOW / REG_NOSHADOW)
+ * for instant zero-CPU menu dimming instead of palette transforms.
+ * @param menu    Menu handle
+ * @param enabled 1 to use hardware shadow register, 0 for palette lighting dim
+ */
+void NGMenuSetUseHardwareShadow(NGMenuHandle menu, u8 enabled);
+
+/**
+ * Set which players can control menu navigation (NG_MENU_PLAYER_1 / _2 / _BOTH).
+ * @param menu        Menu handle
+ * @param player_mask Bitmask of allowed players (default: NG_MENU_PLAYER_BOTH)
+ */
+void NGMenuSetPlayerMask(NGMenuHandle menu, u8 player_mask);
 
 /**
  * NGMenuSetDefaultSounds() - Set SDK default menu sounds.

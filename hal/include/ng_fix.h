@@ -131,6 +131,46 @@ void NGFixClear(u8 x, u8 y, u8 w, u8 h);
  * Clear the entire fix layer.
  */
 void NGFixClearAll(void);
+
+/**
+ * Fill a rectangular region of the fix layer with a single tile and palette.
+ * @param x Left column (0-39)
+ * @param y Top row (0-31)
+ * @param w Width in tiles
+ * @param h Height in tiles
+ * @param tile 12-bit fix tile index
+ * @param palette Fix palette index (0-15)
+ */
+void NGFixFill(u8 x, u8 y, u8 w, u8 h, u16 tile, u8 palette);
+
+/**
+ * Draw a bordered panel box on the fix layer using ASCII box glyphs (+, -, |).
+ * Consumes zero hardware sprites and is immune to the 96 sprites/scanline limit.
+ * @param x Left column (0-39)
+ * @param y Top row (0-31)
+ * @param w Box width in tiles (must be >= 2)
+ * @param h Box height in tiles (must be >= 2)
+ * @param palette Fix palette index (0-15)
+ */
+void NGFixDrawBox(u8 x, u8 y, u8 w, u8 h, u8 palette);
+
+/**
+ * Draw a bordered panel box on the fix layer with custom S1 ROM tiles.
+ * @param x Left column (0-39)
+ * @param y Top row (0-31)
+ * @param w Box width in tiles (must be >= 2)
+ * @param h Box height in tiles (must be >= 2)
+ * @param palette Fix palette index (0-15)
+ * @param tl Top-left corner tile
+ * @param tr Top-right corner tile
+ * @param bl Bottom-left corner tile
+ * @param br Bottom-right corner tile
+ * @param horiz Top/bottom edge tile
+ * @param vert Left/right edge tile
+ * @param fill Interior fill tile (0 for transparent/blank)
+ */
+void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 bl, u16 br,
+                       u16 horiz, u16 vert, u16 fill);
 /** @} */
 
 /** @name Text Rendering */
