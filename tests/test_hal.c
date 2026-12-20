@@ -71,6 +71,8 @@ static void test_sprite_helpers(void) {
     ASSERT_EQ(NGSpriteScreenToHardwareY(-16), 0, "screen_y=-16 -> hw_y=0 (wrap 512)");
     ASSERT_EQ(NGSpriteScreenToHardwareY(496), 0, "screen_y=496 -> hw_y=0");
     ASSERT_EQ(NGSpriteScreenToHardwareY(497), 511, "screen_y=497 -> hw_y=511");
+    ASSERT_EQ(NGSpriteScreenToHardwareY(-600), 72, "screen_y=-600 wraps cleanly mod 512");
+    ASSERT_EQ(NGSpriteScreenToHardwareY(1024), 496, "screen_y=1024 wraps cleanly mod 512");
 
     /* Verify Bresenham horizontal shrink distribution math (modulus 16) */
     /* Test 50% scale (h_shrink_8 = 127 -> h_fp4 = 112 = 7.0 -> every sprite h=7 = 8px) */

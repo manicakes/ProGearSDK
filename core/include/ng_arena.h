@@ -130,35 +130,63 @@ u32 NGArenaRemaining(NGArena *arena);
 /** @name Standard Arenas */
 /** @{ */
 
-/** Default size for persistent arena (can be overridden before including ng_arena.h) */
+/** Default size for persistent arena */
 #ifndef NG_ARENA_PERSISTENT_SIZE
-#define NG_ARENA_PERSISTENT_SIZE 8192 /**< 8 KB */
+#define NG_ARENA_PERSISTENT_SIZE 4096 /**< 4 KB */
 #endif
 
-/** Default size for state arena (can be overridden before including ng_arena.h) */
-#ifndef NG_ARENA_STATE_SIZE
-#define NG_ARENA_STATE_SIZE 24576 /**< 24 KB */
-#endif
-
-/** Default size for frame arena (can be overridden before including ng_arena.h) */
+/** Default size for frame arena */
 #ifndef NG_ARENA_FRAME_SIZE
 #define NG_ARENA_FRAME_SIZE 4096 /**< 4 KB */
+#endif
+
+/** Minimum fallback state arena size for host builds without linker symbols */
+#ifndef NG_ARENA_STATE_SIZE
+#define NG_ARENA_STATE_SIZE 24576 /**< 24 KB (host fallback only; m68k uses all remaining RAM) */
 #endif
 
 /** Persistent arena - lives entire game (player data, global state) */
 extern NGArena ng_arena_persistent;
 
-/** State arena - cleared on level/screen changes */
+/** State arena - cleared on level/screen changes (receives all remaining free Work RAM) */
 extern NGArena ng_arena_state;
 
 /** Frame arena - cleared every frame (temp strings, scratch) */
 extern NGArena ng_arena_frame;
 
 /**
- * Initialize standard arenas.
+ * Initialize standard arenas using default persistent and frame sizes.
+ * On NeoGeo 68000, partitions all free Work RAM between __bss_end and the
+ * stack guard (0x10E300), giving ng_arena_state all remaining bytes.
  * Call once at startup (automatically called by NGEngineInit).
  */
 void NGArenaSystemInit(void);
+
+/**
+ * Initialize standard arenas with custom persistent and frame sizes.
+ * ng_arena_state receives all remaining free Work RAM.
+ *
+ * @param persistent_size Bytes reserved for ng_arena_persistent
+ * @param frame_size      Bytes reserved for ng_arena_frame
+ */
+void NGArenaSystemConfigure(u32 persistent_size, u32 frame_size);
+
+/**
+ * Partition an explicit memory buffer into the three standard arenas.
+ * Useful for custom memory layouts and host unit tests.
+ *
+ * @param pool            Base address of free RAM pool
+ * @param pool_size       Total size of pool in bytes
+ * @param persistent_size Bytes reserved for ng_arena_persistent
+ * @param frame_size      Bytes reserved for ng_arena_frame
+ */
+void NGArenaSystemInitPool(void *pool, u32 pool_size, u32 persistent_size, u32 frame_size);
+
+/**
+ * Get total bytes of free Work RAM managed by the standard arena system.
+ * @return Total bytes across persistent + frame + state arenas
+ */
+u32 NGArenaSystemTotalFree(void);
 /** @} */
 
 /** @} */ /* end of arena group */

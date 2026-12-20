@@ -183,10 +183,6 @@ void NGCameraClampToBounds(u16 world_width, u16 world_height) {
     u16 vis_w = NGCameraGetVisibleWidth();
     u16 vis_h = NGCameraGetVisibleHeight();
 
-    if (world_height > 512) {
-        world_height = 512;
-    }
-
     if (camera.x < 0) {
         camera.x = 0;
     }

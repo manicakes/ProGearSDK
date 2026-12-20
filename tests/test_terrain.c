@@ -1,0 +1,266 @@
+/*
+ * This file is part of ProGearSDK.
+ * Copyright (c) 2024-2025 ProGearSDK contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+/**
+ * Host-compiled unit tests for dynamic RAM arenas and terrain collision/mutability.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#ifndef __CPPCHECK__
+#define __CPPCHECK__
+#endif
+
+#include <ng_types.h>
+#include <ng_math.h>
+#include <ng_arena.h>
+#include <terrain.h>
+#include <graphic.h>
+#include <camera.h>
+
+/* ---- Lightweight stubs for hardware-facing graphic & camera calls ---- */
+static int g_dirty_tile_calls = 0;
+static u16 g_last_dirty_x = 0;
+static u16 g_last_dirty_y = 0;
+static int g_dummy_graphic = 1;
+
+NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
+    (void)config;
+    return (NGGraphic *)&g_dummy_graphic;
+}
+void NGGraphicDestroy(NGGraphic *g) {
+    (void)g;
+}
+void NGGraphicSetSourceTilemap(NGGraphic *g, u32 base_tile, const u16 *tile_data, u16 map_width,
+                               u16 map_height, const u8 *tile_to_palette, u16 tile_to_palette_count,
+                               u8 default_palette) {
+    (void)g;
+    (void)base_tile;
+    (void)tile_data;
+    (void)map_width;
+    (void)map_height;
+    (void)tile_to_palette;
+    (void)tile_to_palette_count;
+    (void)default_palette;
+}
+void NGGraphicSetVisible(NGGraphic *g, u8 visible) {
+    (void)g;
+    (void)visible;
+}
+void NGGraphicSetZOrder(NGGraphic *g, u8 z) {
+    (void)g;
+    (void)z;
+}
+void NGGraphicSetPosition(NGGraphic *g, s16 x, s16 y) {
+    (void)g;
+    (void)x;
+    (void)y;
+}
+void NGGraphicSetSourceOffset(NGGraphic *g, s16 ox, s16 oy) {
+    (void)g;
+    (void)ox;
+    (void)oy;
+}
+void NGGraphicSetScale(NGGraphic *g, u16 scale) {
+    (void)g;
+    (void)scale;
+}
+void NGGraphicDirtyTile(NGGraphic *g, u16 tile_x, u16 tile_y) {
+    (void)g;
+    g_dirty_tile_calls++;
+    g_last_dirty_x = tile_x;
+    g_last_dirty_y = tile_y;
+}
+fixed NGCameraGetRenderX(void) {
+    return 0;
+}
+fixed NGCameraGetRenderY(void) {
+    return 0;
+}
+u8 NGCameraGetZoom(void) {
+    return NG_CAM_ZOOM_100;
+}
+void _NGPaletteMaskSet(u8 *mask, u8 pal) {
+    (void)mask;
+    (void)pal;
+}
+void _NGTerrainSystemInit(void);
+
+static int g_failures = 0;
+
+#define ASSERT_EQ(actual, expected, msg)                                                           \
+    do {                                                                                           \
+        long _a = (long)(actual);                                                                  \
+        long _e = (long)(expected);                                                                \
+        if (_a != _e) {                                                                            \
+            fprintf(stderr, "FAIL [%s:%d]: %s (got %ld, expected %ld)\n", __FILE__, __LINE__, msg, \
+                    _a, _e);                                                                       \
+            g_failures++;                                                                          \
+        }                                                                                          \
+    } while (0)
+
+static void test_dynamic_arenas(void) {
+    static u8 pool[4096];
+    NGArenaSystemInitPool(pool, sizeof(pool), 512, 256);
+
+    ASSERT_EQ(NGArenaSystemTotalFree(), 4096, "total free matches pool size");
+    ASSERT_EQ(NGArenaRemaining(&ng_arena_persistent), 512, "persistent size == 512");
+    ASSERT_EQ(NGArenaRemaining(&ng_arena_frame), 256, "frame size == 256");
+    ASSERT_EQ(NGArenaRemaining(&ng_arena_state), 4096 - 512 - 256,
+              "state arena gets all remaining RAM");
+
+    /* Verify 4-byte alignment and save/restore */
+    NGArenaMark m = NGArenaSave(&ng_arena_state);
+    void *p1 = NGArenaAlloc(&ng_arena_state, 3);
+    void *p2 = NGArenaAlloc(&ng_arena_state, 5);
+    ASSERT_EQ(p1 != NULL, 1, "first alloc succeeds");
+    ASSERT_EQ(((unsigned long)p2 & 3UL), 0, "second alloc is 4-byte aligned");
+    ASSERT_EQ((unsigned long)((u8 *)p2 - (u8 *)p1), 4, "3-byte alloc pads next to +4");
+
+    /* OOM returns NULL without corrupting arena */
+    u32 used_before = NGArenaUsed(&ng_arena_state);
+    void *oom = NGArenaAlloc(&ng_arena_state, 100000);
+    ASSERT_EQ(oom == NULL, 1, "oversized alloc returns NULL");
+    ASSERT_EQ(NGArenaUsed(&ng_arena_state), used_before, "OOM leaves arena intact");
+
+    NGArenaRestore(&ng_arena_state, m);
+    ASSERT_EQ(NGArenaUsed(&ng_arena_state), 0, "restore rewinds arena");
+
+    /* Clamp when requested persistent + frame exceed pool */
+    NGArenaSystemInitPool(pool, 1000, 800, 500);
+    ASSERT_EQ(NGArenaRemaining(&ng_arena_persistent), 800, "persistent takes 800");
+    ASSERT_EQ(NGArenaRemaining(&ng_arena_frame), 200, "frame clamped to remaining 200");
+    ASSERT_EQ(NGArenaRemaining(&ng_arena_state), 0, "state cleanly 0 without underflow");
+}
+
+static void test_terrain_collision_and_slopes(void) {
+    _NGTerrainSystemInit();
+
+    /* 8x8 tile map (128x128 px):
+     * Row 2: one-way platform across cols 1..3 (y = 32..47)
+     * Row 5: solid wall at col 4, and solid floor across row 6 (y = 96..111)
+     * Row 5, col 2: NG_TILE_SLOPE_L ('/' rising left->right)
+     * Row 5, col 3: NG_TILE_SLOPE_R ('\' rising right->left) */
+    static u16 tiles[64];
+    static u8 coll[64];
+    for (int i = 0; i < 64; i++) {
+        tiles[i] = (u16)i;
+        coll[i] = 0;
+    }
+    coll[2 * 8 + 1] = NG_TILE_PLATFORM;
+    coll[2 * 8 + 2] = NG_TILE_PLATFORM;
+    coll[2 * 8 + 3] = NG_TILE_PLATFORM;
+
+    coll[4 * 8 + 4] = NG_TILE_SOLID;
+    coll[5 * 8 + 2] = NG_TILE_SLOPE_L;
+    coll[5 * 8 + 3] = NG_TILE_SLOPE_R;
+    coll[5 * 8 + 4] = NG_TILE_SOLID;
+
+    for (int c = 0; c < 8; c++) {
+        coll[6 * 8 + c] = NG_TILE_SOLID;
+    }
+
+    static const NGTerrainAsset asset = {
+        .name = "test_map",
+        .width_tiles = 8,
+        .height_tiles = 8,
+        .base_tile = 256,
+        .tile_data = tiles,
+        .collision_data = coll,
+        .tile_to_palette = NULL,
+        .tile_to_palette_count = 0,
+        .default_palette = 16,
+    };
+
+    NGTerrainHandle tm = NGTerrainCreate(&asset);
+    ASSERT_EQ(tm != NG_TERRAIN_INVALID, 1, "terrain created");
+
+    /* 1) Fast fall through thin 1-tile platform must snap to hit_ty (row 2 = y 32), NOT bottom_tile
+     * Entity half_h=8 starts at y=20 (bottom=28 < 32), falls vy=+30 (new_y=50, bottom=58 -> row 3)
+     */
+    fixed x = FIX(32);
+    fixed y = FIX(20);
+    fixed vx = 0;
+    fixed vy = FIX(30);
+    u8 hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    ASSERT_EQ(hit, NG_COLL_BOTTOM, "fast fall lands on platform");
+    ASSERT_EQ(FIX_INT(y + FIX(8)), 31, "snapped to platform top (y=32 minus 1px)");
+    ASSERT_EQ(vy, 0, "vy zeroed on landing");
+
+    /* 2) Jumping UP through one-way platform does NOT collide */
+    x = FIX(32);
+    y = FIX(52);
+    vx = 0;
+    vy = FIX(-20);
+    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    ASSERT_EQ(hit, NG_COLL_NONE, "rising passes through one-way platform");
+    ASSERT_EQ(FIX_INT(y), 32, "moved freely upward");
+
+    /* 3) Fast horizontal move into wall at col 4, row 4 (x=64, y=64..79) snaps to col 4 left edge
+     */
+    x = FIX(50);
+    y = FIX(72);
+    vx = FIX(40);
+    vy = 0;
+    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(6), &vx, &vy);
+    ASSERT_EQ(hit, NG_COLL_RIGHT, "fast move right hits wall at col 4");
+    ASSERT_EQ(FIX_INT(x + FIX(6)), 63, "snapped to col 4 left edge (64 - 1)");
+    ASSERT_EQ(vx, 0, "vx zeroed on wall hit");
+
+    /* 4) Slope L ('/' at col 2, row 5: x=32..47, y=80..95)
+     * At foot x=40 -> lx = 8 -> local_surface_y = 15 - 8 = 7 -> surface_y = 80 + 7 = 87 */
+    x = FIX(40);
+    y = FIX(82); /* foot at 82 + 8 = 90 >= 87 */
+    vx = 0;
+    vy = FIX(2);
+    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    ASSERT_EQ(hit, NG_COLL_BOTTOM, "landed on SLOPE_L");
+    ASSERT_EQ(FIX_INT(y + FIX(8)), 86, "snapped to SLOPE_L surface (87 - 1)");
+
+    /* 5) Slope R ('\' at col 3, row 5: x=48..63, y=80..95)
+     * At foot x=54 -> lx = 6 -> local_surface_y = 6 -> surface_y = 80 + 6 = 86 */
+    x = FIX(54);
+    y = FIX(80); /* foot at 80 + 8 = 88 >= 86 */
+    vx = 0;
+    vy = FIX(2);
+    hit = NGTerrainResolveAABB(tm, &x, &y, FIX(6), FIX(8), &vx, &vy);
+    ASSERT_EQ(hit, NG_COLL_BOTTOM, "landed on SLOPE_R");
+    ASSERT_EQ(FIX_INT(y + FIX(8)), 85, "snapped to SLOPE_R surface (86 - 1)");
+
+    /* 6) Runtime mutability: enable RAM copy, mutate tile & collision, verify dirty callback */
+    static u8 arena_buf[1024];
+    NGArena arena;
+    NGArenaInit(&arena, arena_buf, sizeof(arena_buf));
+
+    ASSERT_EQ(NGTerrainEnableMutable(tm, &arena), 1, "mutable enabled");
+    g_dirty_tile_calls = 0;
+    NGTerrainSetTile(tm, 3, 4, 0x0123);
+    ASSERT_EQ(NGTerrainGetTileAt(tm, 3, 4), 0x0123, "mutated tile reads back");
+    ASSERT_EQ(tiles[4 * 8 + 3], 4 * 8 + 3, "original ROM tile array untouched");
+    ASSERT_EQ(g_dirty_tile_calls, 1, "dirty tile callback fired");
+    ASSERT_EQ(g_last_dirty_x, 3, "dirty tile X matches");
+    ASSERT_EQ(g_last_dirty_y, 4, "dirty tile Y matches");
+
+    NGTerrainSetCollision(tm, 1, 1, NG_TILE_SOLID);
+    ASSERT_EQ(NGTerrainGetCollision(tm, FIX(20), FIX(20)), NG_TILE_SOLID,
+              "mutated collision reads back");
+    ASSERT_EQ(coll[1 * 8 + 1], 0, "original ROM collision untouched");
+
+    NGTerrainDestroy(tm);
+}
+
+int main(void) {
+    test_dynamic_arenas();
+    test_terrain_collision_and_slopes();
+
+    if (g_failures > 0) {
+        fprintf(stderr, "FAILED: %d assertion(s) failed\n", g_failures);
+        return 1;
+    }
+    printf("PASS: test_terrain\n");
+    return 0;
+}

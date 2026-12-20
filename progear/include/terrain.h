@@ -37,6 +37,7 @@
 
 #include <ng_types.h>
 #include <ng_math.h>
+#include <ng_arena.h>
 #include <collision.h>
 
 /**
@@ -53,10 +54,10 @@
 #define NG_TERRAIN_INVALID (-1) /**< Invalid handle sentinel */
 #define NG_TILE_SIZE       16   /**< Tile size in pixels */
 
-/** Maximum columns renderable (screen width / 16 + 2 for scroll buffer) */
-#define NG_TERRAIN_MAX_COLS 22
+/** Maximum columns renderable (covers down to 50% zoom: 320/8 + 2; unused cols hidden) */
+#define NG_TERRAIN_MAX_COLS 42
 
-/** Maximum rows renderable (limited by 512px hardware constraint) */
+/** Vertical cycling buffer size in tiles (uses hardware height=33 infinite wrap) */
 #define NG_TERRAIN_MAX_ROWS 32
 /** @} */
 
@@ -211,18 +212,27 @@ u8 NGTerrainResolveAABB(NGTerrainHandle terrain, fixed *x, fixed *y, fixed half_
 /** @{ */
 
 /**
+ * Enable runtime tile and collision modification by copying map data into RAM.
+ * Allocates tile and collision copies from the given arena (typically &ng_arena_state).
+ * @param terrain Terrain handle
+ * @param arena Arena to allocate RAM copies from
+ * @return 1 on success, 0 on failure or out of memory
+ */
+u8 NGTerrainEnableMutable(NGTerrainHandle terrain, NGArena *arena);
+
+/**
  * Set tile at grid position (runtime modification).
- * Note: Requires RAM copy to be enabled for this terrain.
+ * Requires NGTerrainEnableMutable() to be called first.
  * @param terrain Terrain handle
  * @param tile_x Tile X coordinate
  * @param tile_y Tile Y coordinate
- * @param tile_index New tile index
+ * @param tile_entry New 16-bit tile entry (tile index + optional flip/auto-anim flags)
  */
 void NGTerrainSetTile(NGTerrainHandle terrain, u16 tile_x, u16 tile_y, u16 tile_entry);
 
 /**
  * Set collision at grid position (runtime modification).
- * Note: Requires RAM copy to be enabled for this terrain.
+ * Requires NGTerrainEnableMutable() to be called first.
  * @param terrain Terrain handle
  * @param tile_x Tile X coordinate
  * @param tile_y Tile Y coordinate

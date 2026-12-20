@@ -69,6 +69,11 @@
 
 /** Hardware wraparound height (33 = infinite 512px vertical wrap of all 32 SCB1 slots) */
 #define NG_SPRITE_HEIGHT_WRAP 33
+
+/** Hardware auto-animation modes (SCB1 attribute bits 3-2) */
+#define NG_SPRITE_AUTOANIM_NONE 0 /**< Disabled */
+#define NG_SPRITE_AUTOANIM_4    1 /**< 4-frame hardware cycle (tile aligned to 4) */
+#define NG_SPRITE_AUTOANIM_8    2 /**< 8-frame hardware cycle (tile aligned to 8) */
 /** @} */
 
 /** @name Inline Utility Functions */
@@ -84,10 +89,7 @@
  * @return Hardware Y value (9-bit, 0-511)
  */
 static inline s16 NGSpriteScreenToHardwareY(s16 screen_y) {
-    s16 y_val = (s16)(496 - screen_y);
-    if (y_val < 0)
-        y_val = (s16)(y_val + 512);
-    return (s16)(y_val & 0x1FF);
+    return (s16)((496 - screen_y) & 0x1FF);
 }
 
 /**
@@ -201,6 +203,39 @@ static inline void NGSpriteTileWrite(u16 tile_idx, u8 palette, u8 h_flip, u8 v_f
     if (v_flip)
         attr |= 0x02;
     NG_VRAM_WRITE_FAST(attr);
+}
+
+/**
+ * Write one tile entry with full 20-bit C-ROM addressing and auto-animation.
+ * Auto-advances to next row. Requires prior NGSpriteTileBegin().
+ *
+ * @param tile_idx   20-bit C-ROM tile index (0-1048575)
+ * @param palette    Palette index (0-255)
+ * @param auto_anim  NG_SPRITE_AUTOANIM_NONE / _4 / _8
+ * @param h_flip     Horizontal flip (0=normal, 1=flipped)
+ * @param v_flip     Vertical flip (0=normal, 1=flipped)
+ */
+static inline void NGSpriteTileWrite20(u32 tile_idx, u8 palette, u8 auto_anim, u8 h_flip,
+                                       u8 v_flip) {
+    NG_VRAM_DECLARE_BASE();
+    NG_VRAM_WRITE_FAST((u16)(tile_idx & 0xFFFFu));
+    u16 attr =
+        (u16)(((u16)palette << 8) | (((u16)(tile_idx >> 16) & 0x0Fu) << 4) |
+              (((u16)auto_anim & 0x03u) << 2) | (v_flip ? 0x02u : 0u) | (h_flip ? 0x01u : 0u));
+    NG_VRAM_WRITE_FAST(attr);
+}
+
+/**
+ * Write a pre-packed 32-bit SCB1 tile entry (from progear_assets.py) with a palette.
+ * Upper 16 bits hold tile[15:0]; lower 8 bits hold (tile[19:16]<<4 | auto_anim<<2 | vflip<<1 | hflip).
+ *
+ * @param scb1_entry Pre-packed 32-bit SCB1 entry
+ * @param palette    Palette index (0-255)
+ */
+static inline void NGSpriteTileWriteSCB1(u32 scb1_entry, u8 palette) {
+    NG_VRAM_DECLARE_BASE();
+    NG_VRAM_WRITE_FAST((u16)(scb1_entry >> 16));
+    NG_VRAM_WRITE_FAST((u16)(((u16)palette << 8) | (u8)scb1_entry));
 }
 
 /**

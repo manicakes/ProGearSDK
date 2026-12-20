@@ -24,6 +24,8 @@
  * @{
  */
 
+#if defined(__m68k__) || !defined(__STDC_HOSTED__) || (__STDC_HOSTED__ == 0)
+
 /**
  * Copy memory from source to destination
  *
@@ -53,6 +55,10 @@ void *memset(void *s, int c, u32 n);
  * @return dest
  */
 void *memmove(void *dest, const void *src, u32 n);
+
+#else
+#include <string.h>
+#endif
 
 /**
  * Compare two null-terminated strings for equality.

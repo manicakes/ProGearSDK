@@ -58,6 +58,51 @@
  *
  * @param enabled 1 to measure, 0 to stop
  */
+#ifdef NG_DEBUG_DISABLE
+
+static inline void NGDebugSetEnabled(u8 enabled) {
+    (void)enabled;
+}
+static inline u8 NGDebugIsEnabled(void) {
+    return 0;
+}
+static inline u16 NGDebugFrameLines(void) {
+    return 0;
+}
+static inline u16 NGDebugPeakFrameLines(void) {
+    return 0;
+}
+static inline u8 NGDebugFrameOverran(void) {
+    return 0;
+}
+static inline u16 NGDebugOverrunCount(void) {
+    return 0;
+}
+static inline u16 NGDebugPeakSpritesPerLine(void) {
+    return 0;
+}
+static inline u16 NGDebugPeakSpriteLine(void) {
+    return 0;
+}
+static inline u8 NGDebugSpritesOverBudget(void) {
+    return 0;
+}
+static inline void NGDebugDrawBoxes(NGActorHandle actor, u8 kinds) {
+    (void)actor;
+    (void)kinds;
+}
+static inline void NGDebugClearBoxes(void) {}
+static inline void NGDebugSetBoxPalette(u8 kind, u8 palette) {
+    (void)kind;
+    (void)palette;
+}
+static inline void NGDebugResetPeaks(void) {}
+static inline void NGDebugDrawHUD(u8 row) {
+    (void)row;
+}
+
+#else /* !NG_DEBUG_DISABLE */
+
 void NGDebugSetEnabled(u8 enabled);
 
 /**
@@ -209,6 +254,8 @@ void NGDebugResetPeaks(void);
  * @param row Fix-layer row to draw on (0-31)
  */
 void NGDebugDrawHUD(u8 row);
+
+#endif /* NG_DEBUG_DISABLE */
 /** @} */
 
 /** @} */ /* end of debug group */

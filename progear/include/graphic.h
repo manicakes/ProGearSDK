@@ -349,6 +349,17 @@ void NGGraphicCommit(NGGraphic *g);
  * Force full redraw on next commit.
  */
 void NGGraphicInvalidate(NGGraphic *g);
+
+/**
+ * Mark a single tile in a scrolling tilemap graphic as modified.
+ * Updates only that 2-word SCB1 slot on the next commit (falls back to a full
+ * reload if more than 8 tiles are modified in a single frame).
+ *
+ * @param g      Tilemap graphic
+ * @param tile_x Tile column in map coordinates
+ * @param tile_y Tile row in map coordinates
+ */
+void NGGraphicDirtyTile(NGGraphic *g, u16 tile_x, u16 tile_y);
 /** @} */
 
 /** @name Queries */

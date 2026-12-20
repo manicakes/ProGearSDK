@@ -46,6 +46,8 @@
 #define DIRTY_SHRINK 0x08
 #define DIRTY_ALL    0xFF
 
+#define GRAPHIC_MAX_DIRTY_TILES 8
+
 /* ============================================================
  * Internal Structure
  * ============================================================ */
@@ -119,6 +121,9 @@ struct NGGraphic {
     /* Dirty tracking */
     u8 dirty;
     u8 active; /* Slot in use? */
+    u8 dirty_tile_count;
+    u16 dirty_tiles_x[GRAPHIC_MAX_DIRTY_TILES];
+    u16 dirty_tiles_y[GRAPHIC_MAX_DIRTY_TILES];
 
     /* Cache for change detection */
     struct {
@@ -187,10 +192,6 @@ static u8 wrap_tile_coord(s16 v, u8 size) {
     if (m < 0)
         m = (s16)(m + size);
     return (u8)m;
-}
-
-static u16 tiles_to_pixels(u8 tiles) {
-    return (u16)(tiles * TILE_SIZE);
 }
 
 /**
@@ -636,7 +637,7 @@ static void flush_tiles_9slice(NGGraphic *g) {
     NG_VRAM_DECLARE_BASE();
 
     u16 first_sprite = g->hw_sprite_first;
-    u8 src_tiles_h = g->src_tiles_h;
+    u8 src_tiles_h = (u8)g->src_tiles_h;
 
     /* Convert pixel borders to tile borders */
     u8 top_rows = pixels_to_tiles(g->slice_top);
@@ -978,11 +979,10 @@ static void load_tilemap16_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 
     }
 }
 
-static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot) {
+static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot, u8 vis_cols) {
     NG_VRAM_DECLARE_BASE();
 
     u16 src_tiles_w = g->src_tiles_w;
-    u8 num_cols = g->num_cols;
     u32 effective_base = g->effective_base;
     const u16 *tilemap16 = g->tilemap16;
     const u8 *tile_to_palette = g->tile_to_palette;
@@ -995,10 +995,10 @@ static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot) {
     u8 row_in_bounds = (src_row >= 0 && src_row < (s16)g->src_tiles_h);
     u32 row_base = row_in_bounds ? ((u32)(u16)src_row * src_tiles_w) : 0;
 
-    /* Sprite offset cycles by one per column (mod num_cols) */
+    /* Sprite offset cycles by one per column (mod vis_cols) */
     u8 sprite_offset = g->scroll_leftmost;
 
-    for (u8 col = 0; col < num_cols; col++) {
+    for (u8 col = 0; col < vis_cols; col++) {
         u16 sprite_idx = g->hw_sprite_first + sprite_offset;
         s16 src_col = cur_tile_col + col;
 
@@ -1016,16 +1016,23 @@ static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot) {
         }
 
         sprite_offset++;
-        if (sprite_offset == num_cols)
+        if (sprite_offset == vis_cols)
             sprite_offset = 0;
     }
 }
 
+static u8 calc_tilemap_visible_cols(u8 max_cols, s16 tile_width) {
+    u8 needed = (u8)(((SCREEN_WIDTH + tile_width - 1) / tile_width) + 2);
+    return (needed > max_cols) ? max_cols : needed;
+}
+
 /**
- * Flush tilemap with cycling buffer - optimized for scrolling terrain.
- * Uses cycling buffers for both X and Y to minimize tile updates:
+ * Flush tilemap with cycling buffer - optimized for infinite 8-way scrolling terrain.
+ * Uses hardware vertical wrap (SCB3 height=33) with a 32-row Y cycling buffer and
+ * dynamic visible column culling (22 cols at 100% zoom, up to 42 at 50% zoom):
  * - X scroll: only updates the column(s) that enter view
- * - Y scroll: only updates the row(s) that enter view
+ * - Y scroll: only updates the row(s) that enter view (unlimited map height)
+ * - Runtime mutations: flushes individual dirty tiles in 2 VRAM words each
  */
 static void flush_tilemap_scroll(NGGraphic *g) {
     u8 first_draw = (g->hw_sprite_first != g->cache.last_hw_sprite);
@@ -1041,6 +1048,8 @@ static void flush_tilemap_scroll(NGGraphic *g) {
     if (tile_width < 1)
         tile_width = 1;
 
+    u8 vis_cols = calc_tilemap_visible_cols(g->num_cols, tile_width);
+
     /* Current tile offsets */
     s16 cur_tile_col = g->src_offset_x >> TILE_SHIFT;
     s16 cur_tile_row = g->src_offset_y >> TILE_SHIFT;
@@ -1048,46 +1057,60 @@ static void flush_tilemap_scroll(NGGraphic *g) {
     /* Set when the SCB4 X positions must be rewritten this frame */
     u8 need_x = 0;
 
-    /* First draw or tiles invalidated - write all tiles and initialize state */
+    /* First draw or tiles invalidated - write all visible columns and initialize state */
     if (!g->tiles_loaded) {
-        /* Initialize Y cycling state before loading columns */
         g->scroll_topmost = 0;
         g->scroll_leftmost = 0;
 
-        /* Load tiles for all columns */
         u8 need_pad = (g->cache.last_pad_rows != g->num_rows);
-        for (u8 col = 0; col < g->num_cols; col++) {
+        for (u8 col = 0; col < vis_cols; col++) {
             s16 src_col = cur_tile_col + col;
             load_tilemap16_column(g, g->hw_sprite_first + col, src_col, need_pad);
         }
         g->cache.last_pad_rows = g->num_rows;
 
-        /* SCB2: Shrink values */
-        NGSpriteShrinkSet(g->hw_sprite_first, g->num_cols, scale_to_shrink_val(g->scale));
+        if (vis_cols < g->num_cols) {
+            NGSpriteHideRange(g->hw_sprite_first + vis_cols, (u16)(g->num_cols - vis_cols));
+        }
+
+        /* SCB2: Shrink values for visible columns */
+        NGSpriteShrinkSet(g->hw_sprite_first, vis_cols, scale_to_shrink_val(g->scale));
 
         /* Initialize cycling state */
         g->scroll_last_px = cur_tile_col;
         g->scroll_last_row = cur_tile_row;
         g->scroll_last_scb3 = 0xFFFF;
         g->tiles_loaded = 1;
+        g->dirty_tile_count = 0;
         need_x = 1;
 
+        g->cache.last_visible_cols = vis_cols;
         g->cache.last_scale = g->scale;
         g->cache.last_src_offset_x = g->src_offset_x;
         g->cache.last_src_offset_y = g->src_offset_y;
         g->cache.last_hw_sprite = g->hw_sprite_first;
     }
 
-    /* Handle scale changes: tile data in SCB1 is invariant across zoom, so only
-     * update SCB2 shrink and mark SCB3/SCB4 for refresh (avoids reloading all
-     * terrain tiles on every zoom step). */
+    /* Handle scale changes: update SCB2 shrink and adjust visible column count.
+     * When vis_cols is unchanged, SCB1 tile data is invariant across zoom so we
+     * skip reloading tiles entirely. */
     if (g->scale != g->cache.last_scale) {
-        NGSpriteShrinkSet(g->hw_sprite_first, g->num_cols, scale_to_shrink_val(g->scale));
+        if (vis_cols != g->cache.last_visible_cols) {
+            g->scroll_topmost = 0;
+            g->scroll_leftmost = 0;
+            for (u8 col = 0; col < vis_cols; col++) {
+                load_tilemap16_column(g, g->hw_sprite_first + col, (s16)(cur_tile_col + col), 0);
+            }
+            if (vis_cols < g->num_cols) {
+                NGSpriteHideRange(g->hw_sprite_first + vis_cols, (u16)(g->num_cols - vis_cols));
+            }
+            g->scroll_last_px = cur_tile_col;
+            g->scroll_last_row = cur_tile_row;
+            g->dirty_tile_count = 0;
+            g->cache.last_visible_cols = vis_cols;
+        }
 
-        /* Recalculate tile width */
-        tile_width = (s16)((TILE_SIZE * g->scale) >> 8);
-        if (tile_width < 1)
-            tile_width = 1;
+        NGSpriteShrinkSet(g->hw_sprite_first, vis_cols, scale_to_shrink_val(g->scale));
 
         g->scroll_last_scb3 = 0xFFFF;
         need_x = 1;
@@ -1095,26 +1118,21 @@ static void flush_tilemap_scroll(NGGraphic *g) {
     }
 
     /* A jump larger than the cycling buffer cannot be expressed as a shift of
-     * that buffer. The incremental paths below derive the incoming rows and
-     * columns from the *previous* position, and they clamp their loop counts
-     * to the buffer size - so a larger delta fills the buffer with the strip
-     * of map next to where the camera was, not where it now is, and every
-     * later frame cycles on from that wrong state. Reload from the new
-     * position instead. Costs one full tile write on the frame a camera jumps
-     * or snaps, which is exactly when there is nothing to reuse anyway. */
+     * that buffer; reload from the new position instead. */
     {
         s16 row_jump = cur_tile_row - g->scroll_last_row;
         s16 col_jump = cur_tile_col - g->scroll_last_px;
         if (row_jump >= (s16)g->num_rows || row_jump <= -(s16)g->num_rows ||
-            col_jump >= (s16)g->num_cols || col_jump <= -(s16)g->num_cols) {
+            col_jump >= (s16)vis_cols || col_jump <= -(s16)vis_cols) {
             g->scroll_topmost = 0;
             g->scroll_leftmost = 0;
-            for (u8 col = 0; col < g->num_cols; col++) {
+            for (u8 col = 0; col < vis_cols; col++) {
                 load_tilemap16_column(g, g->hw_sprite_first + col, (s16)(cur_tile_col + col), 0);
             }
             g->scroll_last_px = cur_tile_col;
             g->scroll_last_row = cur_tile_row;
             g->scroll_last_scb3 = 0xFFFF;
+            g->dirty_tile_count = 0;
             need_x = 1;
             g->cache.last_src_offset_x = g->src_offset_x;
             g->cache.last_src_offset_y = g->src_offset_y;
@@ -1122,7 +1140,6 @@ static void flush_tilemap_scroll(NGGraphic *g) {
     }
 
     /* Handle vertical scrolling with Y cycling buffer */
-    /* Only update the specific row(s) that enter view - O(columns) per row */
     s16 last_tile_row = g->scroll_last_row;
     s16 row_delta = cur_tile_row - last_tile_row;
 
@@ -1130,36 +1147,25 @@ static void flush_tilemap_scroll(NGGraphic *g) {
         u8 num_rows = g->num_rows;
 
         if (row_delta > 0) {
-            /* Scrolling down: new rows appear at the bottom */
             for (s16 i = 0; i < row_delta && i < (s16)num_rows; i++) {
-                /* Source row that just came into view at the bottom */
                 s16 src_row = (s16)(last_tile_row + (s16)num_rows + i);
-
-                /* The topmost slot will become the new bottom slot */
                 u8 slot = g->scroll_topmost;
 
-                /* Update just this row across all columns */
-                update_tilemap16_row(g, src_row, slot);
+                update_tilemap16_row(g, src_row, slot, vis_cols);
 
-                /* Advance topmost (row that was at top scrolled out) */
                 g->scroll_topmost++;
                 if (g->scroll_topmost == num_rows)
                     g->scroll_topmost = 0;
             }
         } else {
-            /* Scrolling up: new rows appear at the top */
             for (s16 i = 0; i > row_delta && i > -(s16)num_rows; i--) {
-                /* Move topmost back to make room for new row */
                 if (g->scroll_topmost == 0) {
                     g->scroll_topmost = num_rows;
                 }
                 g->scroll_topmost--;
 
-                /* Source row that just came into view at the top */
-                s16 src_row = cur_tile_row - i;
-
-                /* Update just this row across all columns */
-                update_tilemap16_row(g, src_row, g->scroll_topmost);
+                s16 src_row = (s16)(cur_tile_row - i);
+                update_tilemap16_row(g, src_row, g->scroll_topmost, vis_cols);
             }
         }
         g->scroll_last_row = cur_tile_row;
@@ -1172,32 +1178,28 @@ static void flush_tilemap_scroll(NGGraphic *g) {
 
     if (col_delta != 0) {
         if (col_delta > 0) {
-            /* Scrolling right: load new columns on the right */
-            for (s16 i = 0; i < col_delta && i < (s16)g->num_cols; i++) {
-                /* The leftmost sprite will become the new rightmost */
+            for (s16 i = 0; i < col_delta && i < (s16)vis_cols; i++) {
                 u8 sprite_offset = g->scroll_leftmost;
                 u16 spr = g->hw_sprite_first + sprite_offset;
-                s16 new_col = (s16)(last_tile_col + (s16)g->num_cols + i);
+                s16 new_col = (s16)(last_tile_col + (s16)vis_cols + i);
 
                 load_tilemap16_column(g, spr, new_col, 0);
 
                 g->scroll_leftmost++;
-                if (g->scroll_leftmost == g->num_cols) {
+                if (g->scroll_leftmost == vis_cols) {
                     g->scroll_leftmost = 0;
                 }
             }
         } else {
-            /* Scrolling left: load new columns on the left */
-            for (s16 i = 0; i > col_delta && i > -(s16)g->num_cols; i--) {
-                /* Move leftmost back, then load new column */
+            for (s16 i = 0; i > col_delta && i > -(s16)vis_cols; i--) {
                 if (g->scroll_leftmost == 0) {
-                    g->scroll_leftmost = g->num_cols;
+                    g->scroll_leftmost = vis_cols;
                 }
                 g->scroll_leftmost--;
 
                 u8 sprite_offset = g->scroll_leftmost;
                 u16 spr = g->hw_sprite_first + sprite_offset;
-                s16 new_col = cur_tile_col - i;
+                s16 new_col = (s16)(cur_tile_col - i);
 
                 load_tilemap16_column(g, spr, new_col, 0);
             }
@@ -1206,40 +1208,90 @@ static void flush_tilemap_scroll(NGGraphic *g) {
         need_x = 1;
     }
 
-    /* SCB3: Y position adjusted for Y cycling buffer and sub-tile scrolling.
-     * The cycling buffer rotates tile slots, so we adjust Y position to compensate:
-     * - scroll_topmost slots are "above" the visible area
-     * - Sub-tile offset provides smooth pixel-level scrolling */
-    s16 tile_height = tile_width; /* Tiles are square */
-    s16 sub_tile_y = (s16)(((g->src_offset_y & (TILE_SIZE - 1)) * g->scale) >> 8);
-    s16 adjusted_screen_y = (s16)(g->screen_y - (s16)g->scroll_topmost * tile_height - sub_tile_y);
+    /* Flush individual mutated tiles directly into their cycling SCB1 slots */
+    if (g->dirty_tile_count > 0) {
+        NG_VRAM_DECLARE_BASE();
+        u16 src_tiles_w = g->src_tiles_w;
+        u16 src_tiles_h = g->src_tiles_h;
+        u8 num_rows = g->num_rows;
 
-    u8 shrink = scale_to_shrink(g->scale);
-    u8 hw_height = NGSpriteAdjustedHeight(g->num_rows, shrink);
+        for (u8 d = 0; d < g->dirty_tile_count; d++) {
+            s16 tx = (s16)g->dirty_tiles_x[d];
+            s16 ty = (s16)g->dirty_tiles_y[d];
+            s16 rel_col = (s16)(tx - cur_tile_col);
+            s16 rel_row = (s16)(ty - cur_tile_row);
+
+            if (rel_col < 0 || rel_col >= (s16)vis_cols || rel_row < 0 ||
+                rel_row >= (s16)num_rows) {
+                continue;
+            }
+
+            u8 spr_off = (u8)((g->scroll_leftmost + (u8)rel_col) % vis_cols);
+            u8 slot = (u8)((g->scroll_topmost + (u8)rel_row) % num_rows);
+            u16 spr = (u16)(g->hw_sprite_first + spr_off);
+
+            NG_VRAM_SETUP_FAST(NG_SCB1_BASE + (spr * 64) + (slot * 2), 1);
+
+            if (tx < 0 || tx >= (s16)src_tiles_w || ty < 0 || ty >= (s16)src_tiles_h) {
+                NG_VRAM_WRITE_FAST(0);
+                NG_VRAM_WRITE_FAST(0);
+            } else {
+                u16 tile, attr;
+                u32 idx = (u32)(u16)ty * src_tiles_w + (u16)tx;
+                decode_tilemap16_entry(g->tilemap16[idx], g->effective_base, g->tile_to_palette,
+                                       g->tile_to_palette_count, g->palette, 0, &tile, &attr);
+                NG_VRAM_WRITE_FAST(tile);
+                NG_VRAM_WRITE_FAST(attr);
+            }
+        }
+        g->dirty_tile_count = 0;
+    }
+
+    /* SCB3: Y position adjusted for Y cycling buffer and sub-tile scrolling.
+     * For 32-row tilemaps, use hardware wrap mode (SCB3 height = 33) so all 32
+     * SCB1 tile slots loop seamlessly across the 512px boundary for infinite
+     * vertical scrolling. When zoomed out (scale < 256), the hardware wrap
+     * period is 2*scale (< 512), so recenter the ring before dy crosses 512. */
+    s16 sub_tile_y = (s16)(((g->src_offset_y & (TILE_SIZE - 1)) * g->scale) >> 8);
+    s16 ring_offset_y = (s16)(((s32)g->scroll_topmost * (s32)g->scale) >> 4);
+    s16 adjusted_screen_y = (s16)(g->screen_y - ring_offset_y - sub_tile_y);
+
+    if (g->num_rows == NG_SPRITE_MAX_HEIGHT && g->scale < 256 &&
+        adjusted_screen_y < -(512 - SCREEN_HEIGHT)) {
+        g->scroll_topmost = 0;
+        g->scroll_leftmost = 0;
+        for (u8 col = 0; col < vis_cols; col++) {
+            load_tilemap16_column(g, g->hw_sprite_first + col, (s16)(cur_tile_col + col), 0);
+        }
+        g->scroll_last_px = cur_tile_col;
+        g->scroll_last_row = cur_tile_row;
+        g->scroll_last_scb3 = 0xFFFF;
+        need_x = 1;
+        adjusted_screen_y = (s16)(g->screen_y - sub_tile_y);
+    }
+
+    u8 hw_height = (g->num_rows == NG_SPRITE_MAX_HEIGHT)
+                       ? NG_SPRITE_HEIGHT_WRAP
+                       : NGSpriteAdjustedHeight(g->num_rows, scale_to_shrink(g->scale));
     u16 scb3_val = NGSpriteSCB3(adjusted_screen_y, hw_height);
 
     if (scb3_val != g->scroll_last_scb3) {
-        NGSpriteYSetUniform(g->hw_sprite_first, g->num_cols, adjusted_screen_y, hw_height);
+        NGSpriteYSetUniform(g->hw_sprite_first, vis_cols, adjusted_screen_y, hw_height);
         g->scroll_last_scb3 = scb3_val;
     }
 
-    /* SCB4: X positions - account for cycling offset.
-     * Write positions so sprite at scroll_leftmost appears at screen_x.
-     * Only rewritten when the cycling layout or screen_x changed: smooth X
-     * scrolling arrives via screen_x (source offsets are tile-snapped), so a
-     * stationary camera skips this entirely. */
+    /* SCB4: X positions - account for cycling offset across vis_cols. */
     if (need_x || g->screen_x != g->cache.last_screen_x) {
         NGSpriteXBegin(g->hw_sprite_first);
 
-        /* Advance X incrementally by tile_width instead of multiplying per sprite */
-        u8 screen_col = (u8)(g->num_cols - g->scroll_leftmost);
-        if (screen_col == g->num_cols)
+        u8 screen_col = (u8)(vis_cols - g->scroll_leftmost);
+        if (screen_col == vis_cols)
             screen_col = 0;
         s16 x = (s16)(g->screen_x + (s16)((s16)screen_col * tile_width));
-        for (u8 spr_idx = 0; spr_idx < g->num_cols; spr_idx++) {
+        for (u8 spr_idx = 0; spr_idx < vis_cols; spr_idx++) {
             NGSpriteXWriteNext(x);
             screen_col++;
-            if (screen_col == g->num_cols) {
+            if (screen_col == vis_cols) {
                 screen_col = 0;
                 x = g->screen_x;
             } else {
@@ -1809,7 +1861,7 @@ void _NGGraphicApplyPause(u8 paused) {
  * every scanline of every graphic.
  */
 void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
-    static s16 delta[SCREEN_HEIGHT + 1];
+    s16 delta[SCREEN_HEIGHT + 1];
 
     for (u16 i = 0; i <= SCREEN_HEIGHT; i++) {
         delta[i] = 0;
@@ -1820,21 +1872,34 @@ void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
         if (!g->active || !g->visible || g->culled || !g->hw_allocated)
             continue;
 
-        s16 tile_h = (s16)((TILE_SIZE * g->scale) >> 8);
-        if (tile_h < 1)
-            tile_h = 1;
+        u8 is_tilemap_scroll = (g->tilemap16 && g->tile_mode == NG_GRAPHIC_TILE_CLIP);
+        u8 active_sprites = g->hw_sprite_count;
+        if ((g->tile_mode == NG_GRAPHIC_TILE_INFINITE || is_tilemap_scroll) &&
+            g->cache.last_visible_cols > 0) {
+            active_sprites = g->cache.last_visible_cols;
+        }
 
-        s16 y0 = g->screen_y;
-        s16 y1 = (s16)(y0 + (s16)g->num_rows * tile_h);
-        if (y1 <= 0 || y0 >= (s16)SCREEN_HEIGHT)
-            continue;
-        if (y0 < 0)
+        s16 y0, y1;
+        if (is_tilemap_scroll && g->num_rows == NG_SPRITE_MAX_HEIGHT) {
             y0 = 0;
-        if (y1 > (s16)SCREEN_HEIGHT)
-            y1 = (s16)SCREEN_HEIGHT;
+            y1 = SCREEN_HEIGHT;
+        } else {
+            s16 tile_h = (s16)((TILE_SIZE * g->scale) >> 8);
+            if (tile_h < 1)
+                tile_h = 1;
 
-        delta[y0] = (s16)(delta[y0] + g->hw_sprite_count);
-        delta[y1] = (s16)(delta[y1] - g->hw_sprite_count);
+            y0 = g->screen_y;
+            y1 = (s16)(y0 + (s16)g->num_rows * tile_h);
+            if (y1 <= 0 || y0 >= (s16)SCREEN_HEIGHT)
+                continue;
+            if (y0 < 0)
+                y0 = 0;
+            if (y1 > (s16)SCREEN_HEIGHT)
+                y1 = (s16)SCREEN_HEIGHT;
+        }
+
+        delta[y0] = (s16)(delta[y0] + active_sprites);
+        delta[y1] = (s16)(delta[y1] - active_sprites);
     }
 
     u16 peak = 0;
@@ -1871,7 +1936,32 @@ void NGGraphicCommit(NGGraphic *g) {
 void NGGraphicInvalidate(NGGraphic *g) {
     if (!g)
         return;
+    g->dirty_tile_count = 0;
     force_full_redraw(g);
+}
+
+void NGGraphicDirtyTile(NGGraphic *g, u16 tile_x, u16 tile_y) {
+    if (!g)
+        return;
+    if (!g->tiles_loaded || g->dirty == DIRTY_ALL)
+        return;
+
+    /* Coalesce duplicates */
+    for (u8 i = 0; i < g->dirty_tile_count; i++) {
+        if (g->dirty_tiles_x[i] == tile_x && g->dirty_tiles_y[i] == tile_y) {
+            return;
+        }
+    }
+
+    if (g->dirty_tile_count < GRAPHIC_MAX_DIRTY_TILES) {
+        g->dirty_tiles_x[g->dirty_tile_count] = tile_x;
+        g->dirty_tiles_y[g->dirty_tile_count] = tile_y;
+        g->dirty_tile_count++;
+    } else {
+        /* Queue overflow: reload visible viewport cleanly on next flush */
+        g->dirty_tile_count = 0;
+        force_full_redraw(g);
+    }
 }
 
 /* ============================================================

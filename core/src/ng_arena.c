@@ -6,13 +6,18 @@
 
 #include <ng_arena.h>
 
-static u8 persistent_buffer[NG_ARENA_PERSISTENT_SIZE];
-static u8 state_buffer[NG_ARENA_STATE_SIZE];
-static u8 frame_buffer[NG_ARENA_FRAME_SIZE];
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+extern u8 __ram_free_start[];
+extern u8 __ram_free_end[];
+#else
+static u8 host_ram_pool[NG_ARENA_PERSISTENT_SIZE + NG_ARENA_STATE_SIZE + NG_ARENA_FRAME_SIZE];
+#endif
 
 NGArena ng_arena_persistent;
 NGArena ng_arena_state;
 NGArena ng_arena_frame;
+
+static u32 arena_total_free;
 
 void NGArenaInit(NGArena *arena, void *buffer, u32 size) {
     arena->base = (u8 *)buffer;
@@ -21,14 +26,19 @@ void NGArenaInit(NGArena *arena, void *buffer, u32 size) {
 }
 
 void *NGArenaAlloc(NGArena *arena, u32 size) {
-    u8 *aligned = (u8 *)(((u32)arena->current + 3) & ~3); // 4-byte alignment for m68k
-    u8 *next = aligned + size;
-
-    if (next > arena->end) {
+    if (!arena || !arena->base) {
+        return 0;
+    }
+    unsigned long addr = (unsigned long)arena->current;
+    u8 *aligned = (u8 *)((addr + 3UL) & ~3UL); /* 4-byte alignment for m68k */
+    if (aligned < arena->current || aligned > arena->end) {
+        return 0;
+    }
+    if (size > (u32)(arena->end - aligned)) {
         return 0;
     }
 
-    arena->current = next;
+    arena->current = aligned + size;
     return aligned;
 }
 
@@ -52,8 +62,54 @@ u32 NGArenaRemaining(NGArena *arena) {
     return (u32)(arena->end - arena->current);
 }
 
+void NGArenaSystemInitPool(void *pool, u32 pool_size, u32 persistent_size, u32 frame_size) {
+    u8 *base = (u8 *)pool;
+
+    /* Align base up to 4 bytes */
+    unsigned long addr = (unsigned long)base;
+    unsigned long aligned_addr = (addr + 3UL) & ~3UL;
+    u32 pad = (u32)(aligned_addr - addr);
+    if (pad >= pool_size) {
+        pool_size = 0;
+    } else {
+        base = (u8 *)aligned_addr;
+        pool_size -= pad;
+    }
+
+    /* Round partition sizes to 4-byte boundaries and clamp safely */
+    persistent_size = (persistent_size + 3u) & ~3u;
+    frame_size = (frame_size + 3u) & ~3u;
+
+    if (persistent_size > pool_size) {
+        persistent_size = pool_size & ~3u;
+    }
+    u32 after_persistent = pool_size - persistent_size;
+    if (frame_size > after_persistent) {
+        frame_size = after_persistent & ~3u;
+    }
+    u32 state_size = after_persistent - frame_size;
+
+    arena_total_free = pool_size;
+    NGArenaInit(&ng_arena_persistent, base, persistent_size);
+    NGArenaInit(&ng_arena_frame, base + persistent_size, frame_size);
+    NGArenaInit(&ng_arena_state, base + persistent_size + frame_size, state_size);
+}
+
+void NGArenaSystemConfigure(u32 persistent_size, u32 frame_size) {
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    unsigned long start = (unsigned long)&__ram_free_start[0];
+    unsigned long end = (unsigned long)&__ram_free_end[0];
+    u32 total = (end > start) ? (u32)(end - start) : 0;
+    NGArenaSystemInitPool(__ram_free_start, total, persistent_size, frame_size);
+#else
+    NGArenaSystemInitPool(host_ram_pool, (u32)sizeof(host_ram_pool), persistent_size, frame_size);
+#endif
+}
+
 void NGArenaSystemInit(void) {
-    NGArenaInit(&ng_arena_persistent, persistent_buffer, NG_ARENA_PERSISTENT_SIZE);
-    NGArenaInit(&ng_arena_state, state_buffer, NG_ARENA_STATE_SIZE);
-    NGArenaInit(&ng_arena_frame, frame_buffer, NG_ARENA_FRAME_SIZE);
+    NGArenaSystemConfigure(NG_ARENA_PERSISTENT_SIZE, NG_ARENA_FRAME_SIZE);
+}
+
+u32 NGArenaSystemTotalFree(void) {
+    return arena_total_free;
 }

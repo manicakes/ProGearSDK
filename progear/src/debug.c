@@ -5,6 +5,7 @@
  */
 
 #include <debug.h>
+#include <ng_arena.h>
 #include <ng_hardware.h>
 #include <ng_fix.h>
 #include <camera.h>
@@ -12,6 +13,11 @@
 #include <ng_math.h>
 
 #include "sdk_internal.h"
+
+#ifdef NG_DEBUG_DISABLE
+void _NGDebugFrameStart(void) {}
+void _NGDebugFrameEnd(void) {}
+#else
 
 static u8 g_enabled = 0;
 
@@ -36,7 +42,7 @@ static u16 g_overrun_count; /* how many have since the last reset */
  * over wraps and reads just under the limit, indistinguishable from one that
  * fits. The flag answers the question directly.
  */
-#define NG_VBLANK_FLAG (*(volatile u8 *)0x10FD8E)
+#define NG_VBLANK_FLAG      (*(volatile u8 *)0x10FD8E)
 
 /*
  * The LSPC reports the scanline being drawn in the top nine bits of its mode
@@ -126,13 +132,18 @@ u8 NGDebugSpritesOverBudget(void) {
  * cells, so this covers roughly 30 boxes. */
 #define DEBUG_MAX_BOX_CELLS 384
 
-static u16 g_cells[DEBUG_MAX_BOX_CELLS];
+static u16 *g_cells;
 static u16 g_cell_count;
 static u8 g_box_pal[8]; /* indexed by NGBoxKind bit position */
 
 static void put_cell(u8 cx, u8 cy, u8 pal, const char *glyph) {
     if (cx >= NG_FIX_WIDTH || cy < NG_FIX_VISIBLE_TOP || cy > NG_FIX_VISIBLE_BOTTOM)
         return;
+    if (!g_cells) {
+        g_cells = NG_ARENA_ALLOC_ARRAY(&ng_arena_persistent, u16, DEBUG_MAX_BOX_CELLS);
+        if (!g_cells)
+            return;
+    }
     if (g_cell_count >= DEBUG_MAX_BOX_CELLS)
         return;
 
@@ -141,6 +152,10 @@ static void put_cell(u8 cx, u8 cy, u8 pal, const char *glyph) {
 }
 
 void NGDebugClearBoxes(void) {
+    if (!g_cells) {
+        g_cell_count = 0;
+        return;
+    }
     for (u16 i = 0; i < g_cell_count; i++) {
         u8 cx = (u8)(g_cells[i] >> 8);
         u8 cy = (u8)(g_cells[i] & 0xFF);
@@ -241,3 +256,5 @@ void NGDebugDrawHUD(u8 row) {
                  g_peak_frame_lines, over_cpu, g_overrun_count, g_sprites, g_peak_sprites,
                  g_peak_sprite_line, over_spr);
 }
+
+#endif /* !NG_DEBUG_DISABLE */
