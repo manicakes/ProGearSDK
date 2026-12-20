@@ -52,7 +52,9 @@ C_SOURCES = $(SRC_DIR)/lighting.c \
             $(SRC_DIR)/debug.c \
             $(SRC_DIR)/pool.c \
             $(SRC_DIR)/dynlight.c \
-            $(SRC_DIR)/rig.c
+            $(SRC_DIR)/rig.c \
+            $(SRC_DIR)/scaler3d.c \
+            $(SRC_DIR)/flipbook.c
 
 H_SOURCES = $(wildcard $(INC_DIR)/*.h)
 

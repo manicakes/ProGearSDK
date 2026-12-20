@@ -480,6 +480,142 @@ def gen_boss_rig_assets():
     tail.save(OUT_DIR / "boss_tail.png")
 
 
+def gen_scaler3d_assets():
+    """Generate 3D Super-Scaler & C-ROM Flipbook assets for Phase 4D."""
+    # 1. portal_flipbook.png (1024x64 = 16 frames of 64x64): Swirling 3D energy vortex
+    fw, fh, nframes = 64, 64, 16
+    portal = Image.new("RGBA", (fw * nframes, fh), (0, 0, 0, 0))
+    ppx = portal.load()
+    # Clean 13-color luminous vortex palette
+    V_PAL = [
+        (22, 8, 56, 255),
+        (48, 16, 114, 255),
+        (92, 26, 178, 255),
+        (164, 42, 224, 255),
+        (232, 76, 212, 255),
+        (36, 128, 228, 255),
+        (56, 198, 248, 255),
+        (134, 238, 255, 255),
+        (240, 252, 255, 255),
+        (255, 226, 120, 255),
+    ]
+    for f in range(nframes):
+        ox = f * fw
+        phase = f * (2.0 * math.pi / nframes)
+        pulse = 1.0 + 0.06 * math.sin(phase * 2.0)
+        for y in range(fh):
+            for x in range(fw):
+                dx = (x - 31.5) / 29.0
+                dy = (y - 31.5) / 29.0
+                r = math.sqrt(dx * dx + dy * dy) / pulse
+                if r > 1.0:
+                    continue
+                ang = math.atan2(dy, dx)
+                # 3-arm logarithmic plasma spiral rotating smoothly across 16 frames
+                spiral = math.sin(3.0 * ang + 6.5 * r - phase * 2.0)
+                ring = math.sin(10.0 * r - phase * 2.0)
+                if r < 0.22:
+                    # Bright singularity core
+                    ppx[ox + x, y] = V_PAL[8] if r < 0.12 else V_PAL[7]
+                elif r > 0.86:
+                    # Event horizon rim with orbiting golden sparks
+                    spark = math.sin(4.0 * ang - phase)
+                    if spark > 0.82:
+                        ppx[ox + x, y] = V_PAL[9]
+                    elif r < 0.94:
+                        ppx[ox + x, y] = V_PAL[6] if spiral > 0.0 else V_PAL[3]
+                    else:
+                        ppx[ox + x, y] = V_PAL[1]
+                else:
+                    val = spiral * 0.65 + ring * 0.35 + (1.0 - r) * 0.6
+                    if val > 1.05:
+                        ppx[ox + x, y] = V_PAL[8]
+                    elif val > 0.78:
+                        ppx[ox + x, y] = V_PAL[7]
+                    elif val > 0.50:
+                        ppx[ox + x, y] = V_PAL[6]
+                    elif val > 0.24:
+                        ppx[ox + x, y] = V_PAL[5] if spiral > 0.0 else V_PAL[4]
+                    elif val > -0.05:
+                        ppx[ox + x, y] = V_PAL[3]
+                    elif val > -0.35:
+                        ppx[ox + x, y] = V_PAL[2]
+                    elif val > -0.65:
+                        ppx[ox + x, y] = V_PAL[1]
+                    else:
+                        ppx[ox + x, y] = V_PAL[0]
+    portal.save(OUT_DIR / "portal_flipbook.png")
+
+    # 2. drone_360.png (80x16 = 5 frames of 16x16 covering yaw 0..180 deg)
+    # Rendered by rotating a 3D ellipsoid hull + front visor + rear ion thruster + wing pods
+    drone = Image.new("RGBA", (80, 16), (0, 0, 0, 0))
+    dpx = drone.load()
+    D_HULL = [(36, 44, 66, 255), (78, 94, 128, 255), (142, 166, 206, 255), (218, 232, 248, 255)]
+    D_VISOR = [(220, 44, 32, 255), (255, 194, 68, 255)]
+    D_THRUST = [(32, 178, 248, 255), (216, 250, 255, 255)]
+    D_WING = [(154, 34, 64, 255), (228, 76, 98, 255)]
+
+    for f in range(5):
+        ox = f * 16
+        yaw = f * (math.pi / 4.0)  # 0, 45, 90, 135, 180 degrees
+        cy, sy = math.cos(yaw), math.sin(yaw)
+        for y in range(16):
+            for x in range(16):
+                # Screen-space sample in [-1, 1]
+                sx = (x - 7.5) / 6.8
+                sy_p = (y - 7.5) / 6.8
+                # Central metallic body sphere (radius 0.72) + protruding side wings
+                r2 = sx * sx + sy_p * sy_p
+                hit_body = r2 <= 0.56
+                # Check rotated side wing pods (local x = +/-0.82, y = 0, z = 0)
+                wx_l, wz_l = -0.82 * cy, -0.82 * sy
+                wx_r, wz_r = 0.82 * cy, 0.82 * sy
+                hit_wl = ((sx - wx_l) ** 2 + (sy_p * 1.4) ** 2) <= 0.13
+                hit_wr = ((sx - wx_r) ** 2 + (sy_p * 1.4) ** 2) <= 0.13
+
+                if hit_body:
+                    sz = math.sqrt(max(0.0, 0.56 - r2))
+                    # Transform surface point back into drone local space (inverse yaw)
+                    lx = sx * cy - sz * sy
+                    lz = sx * sy + sz * cy
+                    # Front optic visor (+Z local face)
+                    if lz > 0.34 and abs(sy_p) < 0.24 and abs(lx) < 0.42:
+                        dpx[ox + x, y] = D_VISOR[1] if abs(lx) < 0.18 else D_VISOR[0]
+                    # Rear glowing ion thruster (-Z local face)
+                    elif lz < -0.36 and (lx * lx + sy_p * sy_p) < 0.14:
+                        dpx[ox + x, y] = D_THRUST[1] if (lx * lx + sy_p * sy_p) < 0.05 else D_THRUST[0]
+                    else:
+                        # Directional lighting from upper-left-front
+                        ndotl = max(0.0, (-0.4 * sx - 0.5 * sy_p + 0.75 * sz) / 0.75)
+                        lvl = min(3, int(ndotl * 3.8))
+                        dpx[ox + x, y] = D_HULL[lvl]
+                elif hit_wl or hit_wr:
+                    front_wing = (wz_l >= 0.0 and hit_wl) or (wz_r >= 0.0 and hit_wr)
+                    dpx[ox + x, y] = D_WING[1] if front_wing else D_WING[0]
+    drone.save(OUT_DIR / "drone_360.png")
+
+    # 3. pillar_3d.png (16x16): Neon-cyan cyber canyon pylon / beacon
+    pillar = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    plpx = pillar.load()
+    P_BODY = [(22, 18, 44, 255), (48, 40, 88, 255), (86, 74, 142, 255)]
+    P_NEON = [(32, 198, 248, 255), (186, 248, 255, 255), (255, 96, 188, 255)]
+    for y in range(16):
+        for x in range(16):
+            if x < 2 or x > 13:
+                continue
+            if y < 2 or y > 13:
+                plpx[x, y] = P_NEON[2] if (4 <= x <= 11) else P_BODY[0]
+            elif x == 2 or x == 13:
+                plpx[x, y] = P_NEON[0]
+            elif x == 3 or x == 12:
+                plpx[x, y] = P_BODY[0]
+            elif 6 <= x <= 9 and (y % 4 != 0):
+                plpx[x, y] = P_NEON[1] if (x == 7 or x == 8) else P_NEON[0]
+            else:
+                plpx[x, y] = P_BODY[2] if x < 8 else P_BODY[1]
+    pillar.save(OUT_DIR / "pillar_3d.png")
+
+
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     gen_highcolor_vista()
@@ -487,6 +623,7 @@ def main():
     gen_orb_normal_lit()
     gen_crystal_auto4()
     gen_boss_rig_assets()
+    gen_scaler3d_assets()
     print(f"Generated Phase 4 showcase assets in {OUT_DIR}")
 
 

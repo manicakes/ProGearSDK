@@ -23,8 +23,8 @@ $(BUILD_DIR)/test_terrain: test_terrain.c ../core/src/ng_arena.c ../core/src/ng_
 $(BUILD_DIR)/test_phase3: test_phase3.c ../core/src/ng_rand.c ../hal/src/ng_input.c | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_phase3.c ../core/src/ng_rand.c ../hal/src/ng_input.c -o $@
 
-$(BUILD_DIR)/test_phase4: test_phase4.c ../core/src/ng_math.c ../hal/src/ng_copper.c ../progear/src/dynlight.c ../progear/src/rig.c | $(BUILD_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_phase4.c ../core/src/ng_math.c ../hal/src/ng_copper.c ../progear/src/dynlight.c ../progear/src/rig.c -o $@
+$(BUILD_DIR)/test_phase4: test_phase4.c ../core/src/ng_math.c ../hal/src/ng_copper.c ../progear/src/dynlight.c ../progear/src/rig.c ../progear/src/scaler3d.c ../progear/src/flipbook.c | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_phase4.c ../core/src/ng_math.c ../hal/src/ng_copper.c ../progear/src/dynlight.c ../progear/src/rig.c ../progear/src/scaler3d.c ../progear/src/flipbook.c -o $@
 
 test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3 $(BUILD_DIR)/test_phase4
 	@echo "=== Running Host Unit Tests ==="

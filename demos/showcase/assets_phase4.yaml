@@ -41,3 +41,15 @@ visual_assets:
 
   - name: boss_tail
     source: assets/boss_tail.png
+
+  # Phase 4D: 60 FPS 3D Super-Scaler & C-ROM Flipbook Streamer
+  - name: portal_flipbook
+    source: assets/portal_flipbook.png
+    frame_size: [64, 64]
+
+  - name: drone_360
+    source: assets/drone_360.png
+    frame_size: [16, 16]
+
+  - name: pillar_3d
+    source: assets/pillar_3d.png

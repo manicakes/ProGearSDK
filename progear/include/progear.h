@@ -71,7 +71,9 @@
 #include <dynlight.h>
 
 /* UI and animation */
+#include <flipbook.h>
 #include <rig.h>
+#include <scaler3d.h>
 #include <spring.h>
 #include <ui.h>
 

@@ -19,6 +19,7 @@
 #include "copper_demo/copper_demo.h"
 #include "dynlight_demo/dynlight_demo.h"
 #include "rig_demo/rig_demo.h"
+#include "scaler3d_demo/scaler3d_demo.h"
 
 int main(void) {
     NGEngineInit();
@@ -39,6 +40,8 @@ int main(void) {
     NGScreenRegister(DEMO_ID_DYNLIGHT, "Dynamic Lighting", DynLightDemoInit, DynLightDemoUpdate,
                      DynLightDemoCleanup);
     NGScreenRegister(DEMO_ID_RIG, "Skeletal Boss", RigDemoInit, RigDemoUpdate, RigDemoCleanup);
+    NGScreenRegister(DEMO_ID_SCALER3D, "Super-Scaler 3D", Scaler3DDemoInit, Scaler3DDemoUpdate,
+                     Scaler3DDemoCleanup);
 
     NGScreenStart(DEMO_ID_BALL);
 

@@ -17,6 +17,8 @@
 #include <ng_sprite.h>
 #include <dynlight.h>
 #include <rig.h>
+#include <scaler3d.h>
+#include <flipbook.h>
 
 /* Stubs for HAL timer & palette queue calls referenced by ng_copper.c / dynlight.c */
 static u8 stub_timer_enabled = 0;
@@ -60,6 +62,14 @@ u8 NGSpriteBatchPushScaled(s16 screen_x, s16 screen_y, u32 scb1_entry, u8 palett
         return 1;
     }
     return 0;
+}
+
+static u16 stub_graphic_frame = 0xFFFF;
+static u16 stub_graphic_frame_calls = 0;
+void NGGraphicSetFrame(struct NGGraphic *g, u16 frame) {
+    (void)g;
+    stub_graphic_frame = frame;
+    stub_graphic_frame_calls++;
 }
 
 static int g_failures = 0;
@@ -259,10 +269,95 @@ static void test_rig_fk_ik_and_verlet(void) {
     ASSERT_EQ(stub_batch[6].pal, 21, "Verlet tip sprite uses tip_pal");
 }
 
+static void test_scaler3d_and_flipbook(void) {
+    /* 1. 3D Super-Scaler projection monotonicity & culling */
+    NG3DCamera cam;
+    NG3DCameraInit(&cam, 92);
+    cam.x = 0;
+    cam.y = 20;
+    cam.z = 100;
+
+    NG3DProjected near_p, far_p, clipped;
+    ASSERT_EQ(NG3DProject(&cam, 40, 20, 102, 256, &clipped), 0, "Behind near plane culled");
+    ASSERT_EQ(NG3DProject(&cam, 40, 20, 400, 256, &clipped), 0, "Beyond far plane culled");
+    ASSERT_EQ(NG3DProject(&cam, 40, 20, 132, 256, &near_p), 1, "Near point visible");
+    ASSERT_EQ(NG3DProject(&cam, 40, 20, 228, 256, &far_p), 1, "Far point visible");
+
+    ASSERT_EQ(near_p.screen_x, 200, "dz=32 projects wx=+40 to center(160)+40");
+    ASSERT_EQ(near_p.screen_y, 92, "wy == cam.y projects onto horizon_y");
+    ASSERT_EQ(near_p.shrink_v > far_p.shrink_v * 2, 1, "Near sprite scales larger than far sprite");
+    ASSERT_EQ(far_p.screen_x < near_p.screen_x && far_p.screen_x > 160, 1,
+              "Far point converges toward vanishing center");
+
+    /* 2. Z-sorted scene emits strictly far-to-near */
+    NG3DScene s3d;
+    NG3DSceneBegin(&s3d, &cam);
+    NG3DScenePush(&s3d, 0, 20, 132, 0x00010000u, 16, 256); /* Near */
+    NG3DScenePush(&s3d, 0, 20, 220, 0x00030000u, 18, 256); /* Far */
+    NG3DScenePush(&s3d, 0, 20, 170, 0x00020000u, 17, 256); /* Mid */
+
+    stub_batch_count = 0;
+    NG3DSceneFlush(&s3d);
+    ASSERT_EQ(stub_batch_count, 3, "NG3DSceneFlush emits all 3 visible sprites");
+    ASSERT_EQ(stub_batch[0].tile, 0x00030000u, "Farthest sprite drawn first");
+    ASSERT_EQ(stub_batch[1].tile, 0x00020000u, "Mid-depth sprite drawn second");
+    ASSERT_EQ(stub_batch[2].tile, 0x00010000u, "Nearest sprite drawn last (on top)");
+
+    /* 3. 360-degree H-mirror turntable selection */
+    u8 f = 0, hf = 0;
+    NG3DSelectYawFrame(ANGLE_0, 5, &f, &hf);
+    ASSERT_EQ(f, 0, "Yaw 0 selects front frame 0");
+    ASSERT_EQ(hf, 0, "Yaw 0 unflipped");
+    NG3DSelectYawFrame(ANGLE_90, 5, &f, &hf);
+    ASSERT_EQ(f, 2, "Yaw 90 selects side frame 2");
+    ASSERT_EQ(hf, 0, "Yaw 90 unflipped");
+    NG3DSelectYawFrame(ANGLE_180, 5, &f, &hf);
+    ASSERT_EQ(f, 4, "Yaw 180 selects back frame 4");
+    ASSERT_EQ(hf, 0, "Yaw 180 pole unflipped");
+    NG3DSelectYawFrame(ANGLE_270, 5, &f, &hf);
+    ASSERT_EQ(f, 2, "Yaw 270 reuses side frame 2");
+    ASSERT_EQ(hf, 1, "Yaw 270 sets hardware H-flip");
+
+    /* 4. C-ROM Flipbook streamer (loop, once, ping-pong, speed & dirty optimization) */
+    NGVisualAsset fake_asset;
+    fake_asset.frame_count = 4;
+    NGFlipbook fb;
+    stub_graphic_frame_calls = 0;
+    stub_graphic_frame = 0xFFFF;
+    NGFlipbookInit(&fb, (struct NGGraphic *)1, &fake_asset, 128, NG_FLIPBOOK_LOOP);
+    ASSERT_EQ(stub_graphic_frame, 0, "Flipbook init sets frame 0");
+    ASSERT_EQ(NGFlipbookUpdate(&fb), 0, "Half-speed tick 1 keeps frame 0 (no redundant flush)");
+    ASSERT_EQ(NGFlipbookUpdate(&fb), 1, "Half-speed tick 2 advances to frame 1");
+    ASSERT_EQ(NGFlipbookGetFrame(&fb), 1, "Flipbook reports frame 1");
+    ASSERT_EQ(stub_graphic_frame, 1, "Bound graphic updated to frame 1");
+    for (int i = 0; i < 6; i++) {
+        NGFlipbookUpdate(&fb);
+    }
+    ASSERT_EQ(NGFlipbookGetFrame(&fb), 0, "Loop mode wraps cleanly back to frame 0");
+
+    /* Ping-pong reversal check */
+    NGFlipbookInit(&fb, NULL, &fake_asset, 256, NG_FLIPBOOK_PINGPONG);
+    NGFlipbookUpdate(&fb); /* 1 */
+    NGFlipbookUpdate(&fb); /* 2 */
+    NGFlipbookUpdate(&fb); /* 3 -> flips dir to -1 */
+    ASSERT_EQ(NGFlipbookGetFrame(&fb), 3, "Ping-pong reaches last frame");
+    NGFlipbookUpdate(&fb); /* 2 */
+    ASSERT_EQ(NGFlipbookGetFrame(&fb), 2, "Ping-pong reverses cleanly");
+
+    /* Once mode completion check */
+    NGFlipbookInit(&fb, NULL, &fake_asset, 256, NG_FLIPBOOK_ONCE);
+    for (int i = 0; i < 5; i++) {
+        NGFlipbookUpdate(&fb);
+    }
+    ASSERT_EQ(NGFlipbookGetFrame(&fb), 3, "Once mode clamps at final frame");
+    ASSERT_EQ(NGFlipbookIsFinished(&fb), 1, "Once mode sets finished flag");
+}
+
 int main(void) {
     test_copper_abi_and_builder();
     test_dynlight_normal_shading();
     test_rig_fk_ik_and_verlet();
+    test_scaler3d_and_flipbook();
 
     if (g_failures > 0) {
         fprintf(stderr, "test_phase4: %d failure(s)\n", g_failures);

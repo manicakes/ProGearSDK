@@ -19,5 +19,6 @@
 #define DEMO_ID_COPPER      8
 #define DEMO_ID_DYNLIGHT    9
 #define DEMO_ID_RIG         10
+#define DEMO_ID_SCALER3D    11
 
 #endif // DEMO_IDS_H
