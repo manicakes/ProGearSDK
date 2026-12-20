@@ -5,21 +5,29 @@
 ;;;
 
 ;;;
-;;; NeoGeo ProGearSDK Audio Driver
-;;; Simple ADPCM-A (SFX) and ADPCM-B (Music) driver
+;;; NeoGeo ProGearSDK YM2610 Audio Driver (Z80)
 ;;;
-;;; 68k/Z80 Communication Protocol:
-;;; - 68k writes commands to REG_SOUND, which triggers Z80 NMI
-;;; - Z80 reads commands from port $00, replies via port $0C
-;;; - Standard commands acknowledged by echoing with bit 7 set (cmd | 0x80)
+;;; Full YM2610 sound engine:
+;;; - 6-channel ADPCM-A SFX with auto-channel allocation & drum reservation
+;;; - 1-channel ADPCM-B music (looping or one-shot) with live pitch & volume
+;;; - 4-channel FM + 3-channel SSG + ADPCM-A drum sequenced song engine
+;;; - Hardware Timer A (60Hz) smooth music fade-out & fade-in across all engines
+;;; - NMI ring buffer (zero YM2610 I/O inside NMI, saves AF/BC/DE/HL/IX/IY)
+;;; - Sequence-tagged ACK (0x81..0xFF) preventing false repeated-command ACKs
 ;;;
-;;; Mandatory BIOS Commands (must be implemented per SNK spec):
-;;; - $01: Slot switch - stop sounds, enable NMI, reply $01, wait in RAM
-;;;        Failure causes "Z80 ERROR" during BIOS self-test
-;;; - $02: Eyecatcher - play boot music (no reply)
-;;; - $03: Reset - soft reset within 100ms (no reply)
+;;; Memory Map (M1 ROM):
+;;;   0x0000 - 0x00FF  Vectors, NMI handler, driver signature
+;;;   0x0100 - 0x0CFF  Core driver, command parser, ADPCM-A/B, SSG, fade, FM boot
+;;;   0x0D00 - 0x0FFF  FM eyecatcher boot jingle data
+;;;   0x1000 - 0x17FF  Sequenced song engine (FM + SSG + Drums) & note tables
+;;;   0x1800 - 0x1BFF  sfx_table   (256 entries x 4 bytes = 1024 bytes)
+;;;   0x1C00 - 0x1EFF  music_table (128 entries x 6 bytes =  768 bytes)
+;;;   0x2000 - 0xFFFF  SONG_BASE   (compiled sequenced songs via ngsong.py)
 ;;;
-;;; See: https://wiki.neogeodev.org/index.php?title=68k/Z80_communication
+;;; Mandatory BIOS Commands (SNK spec):
+;;; - $01: Slot switch - mute, enable NMI, reply $01, wait in RAM (0xFFF0)
+;;; - $02: Eyecatcher  - trigger FM boot jingle in main loop (no reply)
+;;; - $03: Soft reset  - reinitialize driver within 100ms (replies $00 on ready)
 ;;;
 
     .module driver
@@ -27,18 +35,35 @@
 
 ;;; === Constants ===
 
-    ;; Z80 Stack location
-    .equ    STACK_TOP,      0xFFFC
+    ;; Z80 Stack (kept strictly below SLOT_WAIT_RAM at 0xFFF0)
+    .equ    STACK_TOP,          0xFFEC
+    .equ    SLOT_WAIT_RAM,      0xFFF0
 
     ;; Z80 Ports
     .equ    PORT_FROM_68K,      0x00    ; Read command from 68k
-    .equ    PORT_YM2610_A_ADDR, 0x04    ; YM2610 Port A address
-    .equ    PORT_YM2610_A_VAL,  0x05    ; YM2610 Port A value
-    .equ    PORT_YM2610_B_ADDR, 0x06    ; YM2610 Port B address
-    .equ    PORT_YM2610_B_VAL,  0x07    ; YM2610 Port B value
+    .equ    PORT_YM2610_A_ADDR, 0x04    ; YM2610 Port A address / status 0
+    .equ    PORT_YM2610_A_VAL,  0x05    ; YM2610 Port A data
+    .equ    PORT_YM2610_B_ADDR, 0x06    ; YM2610 Port B address / status 1
+    .equ    PORT_YM2610_B_VAL,  0x07    ; YM2610 Port B data
     .equ    PORT_ENABLE_NMI,    0x08    ; Enable NMI from 68k
     .equ    PORT_TO_68K,        0x0C    ; Write reply to 68k
     .equ    PORT_DISABLE_NMI,   0x18    ; Disable NMI from 68k
+
+    ;; YM2610 SSG Registers (Port A: 0x04/0x05)
+    .equ    REG_SSG_A_FINE,     0x00    ; Ch A tone fine (8-bit)
+    .equ    REG_SSG_A_COARSE,   0x01    ; Ch A tone coarse (4-bit)
+    .equ    REG_SSG_B_FINE,     0x02    ; Ch B tone fine
+    .equ    REG_SSG_B_COARSE,   0x03    ; Ch B tone coarse
+    .equ    REG_SSG_C_FINE,     0x04    ; Ch C tone fine
+    .equ    REG_SSG_C_COARSE,   0x05    ; Ch C tone coarse
+    .equ    REG_SSG_NOISE,      0x06    ; Noise period (5-bit, 0-31)
+    .equ    REG_SSG_MIXER,      0x07    ; Active-low enable (bits 0-2 tone, 3-5 noise)
+    .equ    REG_SSG_A_VOL,      0x08    ; Ch A volume (0-15, bit 4 = env)
+    .equ    REG_SSG_B_VOL,      0x09    ; Ch B volume
+    .equ    REG_SSG_C_VOL,      0x0A    ; Ch C volume
+    .equ    REG_SSG_ENV_FINE,   0x0B    ; Envelope period fine
+    .equ    REG_SSG_ENV_COARSE, 0x0C    ; Envelope period coarse
+    .equ    REG_SSG_ENV_SHAPE,  0x0D    ; Envelope shape
 
     ;; YM2610 ADPCM-A Registers (Port B: 0x06/0x07)
     .equ    REG_ADPCM_A_CTRL,       0x00    ; Start/Stop control
@@ -61,11 +86,16 @@
     .equ    REG_ADPCM_B_VOL,        0x1B    ; Volume (0-FF)
     .equ    REG_ADPCM_FLAG,         0x1C    ; Playback finished flags
 
-    ;; Timer registers (Port A)
-    .equ    REG_TIMER_B_LOAD,       0x26    ; Timer B load value
-    .equ    REG_TIMER_FLAGS,        0x27    ; Timer control
+    ;; Timer Registers (Port A)
+    ;; Timer A: T = 18us * (1024 - N). N = 98 -> 16.668ms (~60Hz fade tick)
+    .equ    REG_TIMER_A_HI,         0x24    ; Timer A bits 9..2
+    .equ    REG_TIMER_A_LO,         0x25    ; Timer A bits 1..0
+    .equ    REG_TIMER_B_LOAD,       0x26    ; Timer B load value (288us * (256-N))
+    .equ    REG_TIMER_FLAGS,        0x27    ; Timer control (A: 0x05/0x10, B: 0x0A/0x20)
+    .equ    TIMER_A_60HZ_HI,        0x18    ; 98 >> 2 = 24
+    .equ    TIMER_A_60HZ_LO,        0x02    ; 98 & 3  = 2
 
-    ;; FM registers
+    ;; FM Registers
     .equ    REG_FM_LFO,             0x22    ; LFO enable/rate (Port A)
     .equ    REG_FM_KEYON,           0x28    ; Key on/off (Port A, all channels)
     .equ    REG_FM_FNUM_LO,         0xA0    ; F-number LSB (+channel offset)
@@ -73,23 +103,17 @@
     .equ    REG_FM_FB_ALGO,         0xB0    ; Feedback/algorithm
     .equ    REG_FM_LR_AMS_PMS,      0xB4    ; Stereo output + LFO sensitivity
 
-    ;; Boot music tempo: ~136 BPM (traced from pbobblen/shocktro, which
-    ;; both play the jingle with a 55.3ms 1/32-note grid).
-    ;; Timer B period is 1152 * (256 - value) / 4MHz = 288us per count:
-    ;; (256 - 64) * 288us = 55.30ms
-    .equ    TIMER_B_32ND,   64
+    ;; Boot jingle tempo: (256 - 64) * 288us = 55.30ms (1/32 note @ ~136 BPM)
+    .equ    TIMER_B_32ND,           64
 
-    ;; Default Delta-N for ADPCM-B sample rates
-    ;; Delta-N = (sample_rate / 55555) * 65536
-    .equ    DELTA_N_44100,      0xCCCD  ; 44100 Hz
-    .equ    DELTA_N_22050,      0x6666  ; 22050 Hz
-    .equ    DELTA_N_18500,      0x5555  ; 18500 Hz (ADPCM-A native)
-    .equ    DELTA_N_11025,      0x3333  ; 11025 Hz
+    ;; Ring buffer size (power of 2)
+    .equ    CMD_BUF_SIZE,           32
+    .equ    CMD_BUF_MASK,           0x1F
 
 ;;; === Entry Point (0x0000) ===
     .org    0x0000
 _start:
-    di                          ; Disable interrupts
+    di
     jp      init_driver
 
 ;;; === RST handlers (unused) ===
@@ -106,45 +130,15 @@ _start:
     .org    0x0030
     ret
 
-;;; === INT handler (0x0038) - YM2610 timer interrupts ===
+;;; === INT handler (0x0038) ===
     .org    0x0038
 int_handler:
-    reti                        ; Not using timers yet
+    reti
 
-;;; === NMI handler (0x0066) - 68k command ===
+;;; === NMI handler (0x0066) - 68k command enqueue ===
     .org    0x0066
 nmi_handler:
-    push    af
-    push    bc
-    push    de
-    push    hl
-
-    ;; Read command from 68k
-    in      a, (PORT_FROM_68K)
-    ld      (current_cmd), a
-
-    ;; Check for BIOS commands first (0x01, 0x02, 0x03)
-    cp      #0x01
-    jp      z, cmd_slot_switch
-    cp      #0x02
-    jp      z, cmd_eyecatcher
-    cp      #0x03
-    jp      z, cmd_reset
-
-    ;; Process regular commands
-    call    process_command
-
-    ;; Acknowledge command (echo with bit 7 set)
-    ld      a, (current_cmd)
-    or      #0x80
-    out     (PORT_TO_68K), a
-
-nmi_exit:
-    pop     hl
-    pop     de
-    pop     bc
-    pop     af
-    retn
+    jp      nmi_body
 
 ;;; === Driver ID (0x00C0) ===
     .org    0x00C0
@@ -153,41 +147,179 @@ nmi_exit:
 ;;; === Main Code (0x0100) ===
     .org    0x0100
 
+;;; NMI handler body: saves ALL registers (including IX/IY) and performs ZERO
+;;; YM2610 I/O for normal game commands so main_loop owns YM2610 exclusively.
+nmi_body:
+    push    af
+    push    bc
+    push    de
+    push    hl
+    push    ix
+    push    iy
+
+    ;; Read byte from 68k
+    in      a, (PORT_FROM_68K)
+    ld      (current_cmd), a
+
+    ;; If expecting argument byte(s) of a multi-byte command, enqueue directly
+    ;; without testing BIOS opcodes ($01/$02/$03)
+    ld      a, (nmi_expect_args)
+    or      a
+    jr      z, _nmi_check_bios
+    dec     a
+    ld      (nmi_expect_args), a
+    jr      _nmi_enqueue
+
+_nmi_check_bios:
+    ld      a, (current_cmd)
+    cp      #0x01
+    jp      z, cmd_slot_switch
+    cp      #0x02
+    jp      z, cmd_eyecatcher
+    cp      #0x03
+    jp      z, cmd_reset
+
+    ;; Determine argument count for multi-byte opcodes:
+    ;;   0x40..0x5F -> 1 arg byte
+    ;;   0x60..0x6F -> 2 arg bytes
+    cp      #0x40
+    jr      c, _nmi_enqueue
+    cp      #0x60
+    jr      nc, _nmi_check_3byte
+    ld      a, #1
+    ld      (nmi_expect_args), a
+    jr      _nmi_enqueue
+
+_nmi_check_3byte:
+    cp      #0x70
+    jr      nc, _nmi_enqueue
+    ld      a, #2
+    ld      (nmi_expect_args), a
+
+_nmi_enqueue:
+    ;; Push current_cmd into 32-byte ring buffer if space available
+    ld      a, (cmd_head)
+    ld      b, a
+    ld      a, (cmd_tail)
+    ld      c, a
+    ld      a, b
+    sub     c
+    cp      #CMD_BUF_SIZE
+    jr      nc, _nmi_ack        ; Full: still ACK so 68k never stalls
+    ld      a, b
+    and     #CMD_BUF_MASK
+    ld      e, a
+    ld      d, #0
+    ld      hl, #cmd_buf
+    add     hl, de
+    ld      a, (current_cmd)
+    ld      (hl), a
+    inc     b
+    ld      a, b
+    ld      (cmd_head), a
+
+_nmi_ack:
+    ;; Sequence-tagged ACK in 0x81..0xFF (cycles 1..127 -> 1)
+    ;; Guarantees identical consecutive commands produce distinct ACKs
+    ld      a, (ack_seq)
+    inc     a
+    cp      #128
+    jr      c, _nmi_ack_store
+    ld      a, #1
+_nmi_ack_store:
+    ld      (ack_seq), a
+    or      #0x80
+    out     (PORT_TO_68K), a
+
+nmi_exit:
+    pop     iy
+    pop     ix
+    pop     hl
+    pop     de
+    pop     bc
+    pop     af
+    retn
+
 ;;; Initialize the sound driver
 init_driver:
     ld      sp, #STACK_TOP
-    im      1                   ; Interrupt mode 1
+    im      1
 
-    ;; Reset YM2610
-    call    ym2610_reset
-
-    ;; Initialize state
+    ;; Clear driver state first
     xor     a
+    ld      (cmd_head), a
+    ld      (cmd_tail), a
+    ld      (cmd_state), a
+    ld      (nmi_expect_args), a
+    ld      (ack_seq), a
     ld      (adpcm_a_busy), a
+    ld      (seq_drum_mask), a
     ld      (current_music), a
-    ld      (next_channel), a
+    ld      (music_loop), a
     ld      (music_paused), a
+    ld      (next_channel), a
     ld      (pending_pan), a
     ld      (fm_active), a
     ld      (fm_request), a
     ld      (seq_active), a
+    ld      (seq_paused), a
     ld      (seq_ntracks), a
+    ld      (seq_atten), a
+    ld      (fade_active), a
+    ld      (timer_ctrl), a
+
+    ld      a, #15
+    ld      (master_vol_15), a
+    ld      (seq_ssg_scale), a
     ld      a, #0x3F
     ld      (master_volume), a
+    ld      (ssg_mixer), a
+    ld      a, #0xFF
+    ld      (music_vol), a
+    ld      (fade_vol), a
+    ld      (eff_music_vol), a
 
-    ;; Enable NMI
+    ;; Initialize per-channel ADPCM-A pan (center) and volume (31)
+    ld      hl, #adpcm_a_pan
+    ld      b, #6
+    ld      a, #0xC0
+_init_pan_loop:
+    ld      (hl), a
+    inc     hl
+    djnz    _init_pan_loop
+
+    ld      hl, #adpcm_a_vol
+    ld      b, #6
+    ld      a, #31
+_init_vol_loop:
+    ld      (hl), a
+    inc     hl
+    djnz    _init_vol_loop
+
+    ;; Reset YM2610 hardware
+    call    ym2610_reset
+
+    ;; Enable NMI from 68k
     xor     a
     out     (PORT_ENABLE_NMI), a
 
-    ;; Signal ready
-    ld      a, #0x00
+    ;; Signal ready (0x00)
+    xor     a
     out     (PORT_TO_68K), a
 
 main_loop:
-    ;; Check if ADPCM-B has ended and needs restart (for looping)
+    ;; 1. Drain any queued 68k commands (all YM2610 writes happen here!)
+    call    drain_commands
+
+    ;; 2. Check ADPCM-B loop / one-shot completion
     call    check_music_loop
 
-    ;; Boot music: start on request, then advance on each Timer B expiry
+    ;; 3. Check 60Hz Timer A fade tick
+    ld      a, (fade_active)
+    or      a
+    call    nz, fade_poll
+
+    ;; 4. Boot eyecatcher jingle (started from BIOS cmd $02)
     ld      a, (fm_request)
     or      a
     call    nz, fm_boot_start
@@ -195,315 +327,671 @@ main_loop:
     or      a
     call    nz, fm_poll
 
-    ;; Sequenced song: advance on each Timer B expiry
+    ;; 5. Sequenced FM + SSG + Drum song tick
     ld      a, (seq_active)
     or      a
-    call    nz, seq_poll
+    jr      z, _ml_delay
+    ld      a, (seq_paused)
+    or      a
+    call    z, seq_poll
 
-    ;; Small delay to avoid hammering the YM2610
-    ld      b, #0x20
+_ml_delay:
+    ld      b, #0x18
 _delay_loop:
     djnz    _delay_loop
-
     jr      main_loop
-
-;;; Check if music needs to loop (ADPCM-B ended)
-check_music_loop:
-    ;; Only check if music is playing and not paused
-    ld      a, (current_music)
-    or      a
-    ret     z                   ; No music playing
-
-    ld      a, (music_paused)
-    or      a
-    ret     nz                  ; Music is paused
-
-    ;; Read ADPCM flag register to check if ADPCM-B ended (bit 7)
-    ld      a, #REG_ADPCM_FLAG
-    out     (PORT_YM2610_A_ADDR), a
-    push    bc
-    pop     bc                  ; Small delay
-    in      a, (PORT_YM2610_A_VAL)
-
-    bit     7, a                ; Check ADPCM-B end flag
-    ret     z                   ; Not ended yet
-
-    ;; Clear the end flag by writing 1 to bit 7
-    push    bc
-    ld      b, #REG_ADPCM_FLAG
-    ld      a, #0x80
-    call    ym_write_a
-    pop     bc
-
-    ;; Restart music from beginning
-    ;; current_music stores index+1, so convert back to 0-31 for play_music
-    ld      a, (current_music)
-    dec     a
-    jp      play_music
 
 ;;; === BIOS Commands ===
 
-;;; Command 0x01: Prepare for slot switch
-;;; Per SNK spec: stop sounds, enable NMI, send $01 back, then wait in RAM loop
-;;; Failure to reply triggers "Z80 ERROR" during BIOS self-test
+;;; Command 0x01: Prepare for slot switch (SNK mandatory)
 cmd_slot_switch:
     di
-    ;; Mute everything
     call    ym2610_reset
 
-    ;; Copy wait loop to RAM and jump there
-    ;; This ensures the Z80 survives any ROM switching
+    ;; Copy wait loop to RAM at 0xFFF0
     ld      hl, #slot_wait_code
     ld      de, #SLOT_WAIT_RAM
     ld      bc, #slot_wait_end - slot_wait_code
     ldir
 
-    ;; Enable NMI before signaling ready (per SNK spec)
+    ;; Enable NMI before signaling ready
     xor     a
     out     (PORT_ENABLE_NMI), a
 
-    ;; Signal ready to 68k
+    ;; Reply $01 per SNK spec
     ld      a, #0x01
     out     (PORT_TO_68K), a
 
-    ;; Jump to wait loop in RAM
     jp      SLOT_WAIT_RAM
 
-;;; Wait loop code to be copied to RAM
 slot_wait_code:
     jr      slot_wait_code
 slot_wait_end:
 
-;;; RAM address for slot switch wait loop
-    .equ    SLOT_WAIT_RAM,  0xFFF0
-
-;;; Command 0x02: Play eyecatcher music
-;;; Used by BIOS to request boot music on cartridge systems
-;;; No acknowledgment expected
+;;; Command 0x02: Play eyecatcher jingle (no reply, zero YM I/O in NMI)
 cmd_eyecatcher:
-    ;; Stop any ADPCM-B music, then request the FM boot jingle.
-    ;; Playback starts from the main loop so the NMI handler stays short
-    ;; and YM writes are not interleaved with a game command's writes.
-    call    stop_music
     ld      a, #1
     ld      (fm_request), a
-    ;; No reply per SNK spec
     jp      nmi_exit
 
-;;; Command 0x03: Reset driver
-;;; Must complete within 100ms per SNK spec
-;;; No acknowledgment expected
+;;; Command 0x03: Soft reset driver (no reply until init_driver outputs $00)
 cmd_reset:
     di
     jp      init_driver
 
-;;; === Command Processing ===
+;;; === Command Ring Buffer Drain & Parser (main_loop context) ===
 
-;;; Process audio command in A
-process_command:
-    ld      a, (current_cmd)
+drain_commands:
+    ld      a, (cmd_head)
+    ld      b, a
+    ld      a, (cmd_tail)
+    cp      b
+    ret     z                   ; Empty
+
+    and     #CMD_BUF_MASK
+    ld      e, a
+    ld      d, #0
+    ld      hl, #cmd_buf
+    add     hl, de
+    ld      a, (hl)
+    push    af
+    ld      a, (cmd_tail)
+    inc     a
+    ld      (cmd_tail), a
+    pop     af
+
+    call    feed_cmd_byte
+    jr      drain_commands
+
+;;; State machine for 1-, 2-, and 3-byte commands (A = next byte)
+feed_cmd_byte:
+    ld      c, a
+    ld      a, (cmd_state)
+    or      a
+    jr      z, _fcb_opcode
+    cp      #1
+    jr      z, _fcb_2byte_arg1
+    cp      #2
+    jr      z, _fcb_3byte_arg1
+
+    ;; cmd_state == 3: got arg2 of 3-byte command
+    xor     a
+    ld      (cmd_state), a
+    ld      a, (cmd_op)
+    ld      b, a                ; B = opcode
+    ld      a, (cmd_arg1)
+    ld      d, a                ; D = arg1
+    ld      a, c                ; A = arg2
+    jp      dispatch_3byte
+
+_fcb_2byte_arg1:
+    xor     a
+    ld      (cmd_state), a
+    ld      a, (cmd_op)
+    ld      b, a                ; B = opcode
+    ld      a, c                ; A = arg1
+    jp      dispatch_2byte
+
+_fcb_3byte_arg1:
+    ld      a, c
+    ld      (cmd_arg1), a
+    ld      a, #3
+    ld      (cmd_state), a
+    ret
+
+_fcb_opcode:
+    ld      a, c
     or      a
     ret     z                   ; 0x00 = NOP
 
-    ;; 0x10-0x1F: Play SFX 0-15
-    cp      #0x10
-    jr      c, _check_music
-    cp      #0x20
-    jr      nc, _check_music
-    sub     #0x10
-    jp      play_sfx
-
-_check_music:
-    ;; 0x20-0x2F: Play music 0-15
-    cp      #0x20
-    jr      c, _check_stop_music
-    cp      #0x30
-    jr      nc, _check_stop_music
-    sub     #0x20
-    jp      play_music
-
-_check_stop_music:
-    ;; 0x30: Stop music
-    cp      #0x30
-    jr      nz, _check_pause
-    jp      stop_music
-
-_check_pause:
-    ;; 0x31: Pause music
-    cp      #0x31
-    jr      nz, _check_resume
-    jp      pause_music
-
-_check_resume:
-    ;; 0x32: Resume music
-    cp      #0x32
-    jr      nz, _check_sfx_ext
-    jp      resume_music
-
-_check_sfx_ext:
-    ;; 0x40-0x4F: Play SFX 16-31
+    ;; 0x40..0x5F: 2-byte command
     cp      #0x40
-    jr      c, _check_music_ext
-    cp      #0x50
-    jr      nc, _check_music_ext
-    sub     #0x30               ; A = 16-31
-    jp      play_sfx
-
-_check_music_ext:
-    ;; 0x50-0x5F: Play music 16-31
-    cp      #0x50
-    jr      c, _check_stop_sfx
+    jr      c, _fcb_1byte
     cp      #0x60
-    jr      nc, _check_stop_sfx
-    sub     #0x40               ; A = 16-31
-    jp      play_music
-
-_check_stop_sfx:
-    ;; 0x60-0x65: Stop SFX channel 0-5
-    cp      #0x60
-    jr      c, _check_stop_all
-    cp      #0x66
-    jr      nc, _check_stop_all
-    sub     #0x60
-    jp      stop_sfx_channel
-
-_check_stop_all:
-    ;; 0x70: Stop all
-    cp      #0x70
-    jr      nz, _check_volume
-    jp      stop_all
-
-_check_volume:
-    ;; 0x80-0x8F: Set master volume
-    cp      #0x80
-    jr      c, _check_seq_play
-    cp      #0x90
-    jr      nc, _check_seq_play
-    and     #0x0F
-    sla     a
-    sla     a                   ; Volume 0-60 (in steps of 4)
-    ld      (master_volume), a
-    jp      set_master_volume
-
-_check_seq_play:
-    ;; 0xA0-0xAF: Play sequenced (FM) song 0-15
-    cp      #0xA0
-    jr      c, _check_seq_stop
-    cp      #0xB0
-    jr      nc, _check_seq_stop
-    and     #0x0F
-    jp      seq_start
-
-_check_seq_stop:
-    ;; 0xB0: Stop sequenced song
-    cp      #0xB0
-    jr      nz, _check_sfx_left
-    jp      seq_stop
-
-_check_sfx_left:
-    ;; 0xC0-0xCF: Play SFX 0-15 panned LEFT
-    cp      #0xC0
-    jr      c, _check_sfx_right
-    cp      #0xD0
-    jr      nc, _check_sfx_right
-    push    af
-    ld      a, #0x80            ; Left pan
-    ld      (pending_pan), a
-    pop     af
-    and     #0x0F
-    jp      play_sfx
-
-_check_sfx_right:
-    ;; 0xD0-0xDF: Play SFX 0-15 panned RIGHT
-    cp      #0xD0
-    jr      c, _check_sfx_ext_left
-    cp      #0xE0
-    jr      nc, _check_sfx_ext_left
-    push    af
-    ld      a, #0x40            ; Right pan
-    ld      (pending_pan), a
-    pop     af
-    and     #0x0F
-    jp      play_sfx
-
-_check_sfx_ext_left:
-    ;; 0xE0-0xEF: Play SFX 16-31 panned LEFT
-    cp      #0xE0
-    jr      c, _check_sfx_ext_right
-    cp      #0xF0
-    jr      nc, _check_sfx_ext_right
-    push    af
-    ld      a, #0x80            ; Left pan
-    ld      (pending_pan), a
-    pop     af
-    sub     #0xD0               ; A = 16-31
-    jp      play_sfx
-
-_check_sfx_ext_right:
-    ;; 0xF0-0xFF: Play SFX 16-31 panned RIGHT
-    cp      #0xF0
-    jr      c, _cmd_done
-    push    af
-    ld      a, #0x40            ; Right pan
-    ld      (pending_pan), a
-    pop     af
-    sub     #0xE0               ; A = 16-31
-    jp      play_sfx
-
-_cmd_done:
+    jr      nc, _fcb_chk3
+    ld      (cmd_op), a
+    ld      a, #1
+    ld      (cmd_state), a
     ret
 
+_fcb_chk3:
+    ;; 0x60..0x6F: 3-byte command
+    cp      #0x70
+    jr      nc, _fcb_1byte
+    ld      (cmd_op), a
+    ld      a, #2
+    ld      (cmd_state), a
+    ret
+
+_fcb_1byte:
+    ;; 0x30: Stop music (ADPCM-B and sequenced song)
+    cp      #0x30
+    jr      nz, _c1_31
+    call    fade_stop
+    call    stop_music
+    jp      seq_stop
+
+_c1_31:
+    ;; 0x31: Pause music (ADPCM-B or sequenced song)
+    cp      #0x31
+    jr      nz, _c1_32
+    jp      pause_music
+
+_c1_32:
+    ;; 0x32: Resume music (ADPCM-B or sequenced song)
+    cp      #0x32
+    jr      nz, _c1_33
+    jp      resume_music
+
+_c1_33:
+    ;; 0x33: Stop sequenced song only
+    cp      #0x33
+    jr      nz, _c1_38
+    jp      seq_stop
+
+_c1_38:
+    ;; 0x38..0x3D: Stop SFX channel 0..5
+    cp      #0x38
+    jr      c, _c1_70
+    cp      #0x3E
+    jr      nc, _c1_3e
+    sub     #0x38
+    jp      stop_sfx_channel
+
+_c1_3e:
+    ;; 0x3E: Stop all non-drum SFX channels (or all if no drums)
+    cp      #0x3E
+    jr      nz, _c1_70
+    jp      stop_all_sfx
+
+_c1_70:
+    ;; 0x70: Stop all audio
+    cp      #0x70
+    jr      nz, _c1_80
+    jp      stop_all
+
+_c1_80:
+    ;; 0x80..0x8F: Set master volume (0..15)
+    cp      #0x80
+    ret     c
+    cp      #0x90
+    ret     nc
+    and     #0x0F
+    ld      (master_vol_15), a
+    sla     a
+    sla     a                   ; 0..60 (step 4)
+    ld      (master_volume), a
+    call    set_master_volume
+    jp      apply_effective_music_vol
+
+;;; Dispatch 2-byte command: B = opcode, A = arg1
+dispatch_2byte:
+    ld      c, a                ; Save arg1 in C
+    ld      a, b
+
+    ;; 0x40: Play SFX center pan
+    cp      #0x40
+    jr      nz, _c2_41
+    ld      a, #0xC0
+    ld      (pending_pan), a
+    ld      a, c
+    jp      play_sfx
+
+_c2_41:
+    ;; 0x41: Play SFX left pan
+    cp      #0x41
+    jr      nz, _c2_42
+    ld      a, #0x80
+    ld      (pending_pan), a
+    ld      a, c
+    jp      play_sfx
+
+_c2_42:
+    ;; 0x42: Play SFX right pan
+    cp      #0x42
+    jr      nz, _c2_44
+    ld      a, #0x40
+    ld      (pending_pan), a
+    ld      a, c
+    jp      play_sfx
+
+_c2_44:
+    ;; 0x44: Play ADPCM-B music looping
+    cp      #0x44
+    jr      nz, _c2_45
+    call    fade_stop
+    ld      a, (music_vol)
+    ld      (fade_vol), a
+    call    apply_effective_music_vol
+    call    seq_stop
+    ld      a, #1
+    ld      (music_loop), a
+    ld      a, c
+    jp      play_music
+
+_c2_45:
+    ;; 0x45: Play ADPCM-B music one-shot
+    cp      #0x45
+    jr      nz, _c2_46
+    call    fade_stop
+    ld      a, (music_vol)
+    ld      (fade_vol), a
+    call    apply_effective_music_vol
+    call    seq_stop
+    xor     a
+    ld      (music_loop), a
+    ld      a, c
+    jp      play_music
+
+_c2_46:
+    ;; 0x46: Play sequenced song (0..15)
+    cp      #0x46
+    jr      nz, _c2_48
+    call    fade_stop
+    ld      a, (music_vol)
+    ld      (fade_vol), a
+    call    apply_effective_music_vol
+    call    stop_music
+    ld      a, c
+    jp      seq_start
+
+_c2_48:
+    ;; 0x48: Set music volume (0..255)
+    cp      #0x48
+    jr      nz, _c2_49
+    call    fade_stop
+    ld      a, c
+    ld      (music_vol), a
+    ld      (fade_vol), a
+    jp      apply_effective_music_vol
+
+_c2_49:
+    ;; 0x49: Fade music OUT over arg1 frames (1..255)
+    cp      #0x49
+    jr      nz, _c2_4a
+    ld      a, c
+    jp      fade_start_out
+
+_c2_4a:
+    ;; 0x4A: Fade music IN over arg1 frames (1..255)
+    cp      #0x4A
+    ret     nz
+    ld      a, c
+    jp      fade_start_in
+
+;;; Dispatch 3-byte command: B = opcode, D = arg1, A = arg2
+dispatch_3byte:
+    ld      e, a                ; E = arg2
+    ld      a, b
+
+    ;; 0x60: Set ADPCM-A channel D (0..5) volume E (0..31)
+    cp      #0x60
+    jr      nz, _c3_61
+    ld      a, d
+    cp      #6
+    ret     nc
+    ld      a, e
+    and     #0x1F
+    ld      e, a
+    ;; Store in adpcm_a_vol[ch]
+    ld      h, #0
+    ld      l, d
+    ld      bc, #adpcm_a_vol
+    add     hl, bc
+    ld      (hl), e
+    ;; Combine with stored pan adpcm_a_pan[ch] and write YM2610
+    ld      h, #0
+    ld      l, d
+    ld      bc, #adpcm_a_pan
+    add     hl, bc
+    ld      a, (hl)
+    or      e
+    ld      c, a                ; C = pan | vol
+    ld      a, #REG_ADPCM_A1_PAN_VOL
+    add     a, d
+    ld      b, a
+    ld      a, c
+    jp      ym_write_b
+
+_c3_61:
+    ;; 0x61: Set ADPCM-B delta-N pitch (D = lo, E = hi)
+    cp      #0x61
+    jr      nz, _c3_62
+    ld      b, #REG_ADPCM_B_DELTA_L
+    ld      a, d
+    call    ym_write_a
+    ld      b, #REG_ADPCM_B_DELTA_H
+    ld      a, e
+    jp      ym_write_a
+
+_c3_62:
+    ;; 0x62: Play SFX idx=D (0..255) with explicit pan=E
+    cp      #0x62
+    ret     nz
+    ld      a, e
+    ld      (pending_pan), a
+    ld      a, d
+    jp      play_sfx
+
+;;; === Hardware Timer Control Helpers (preserves A/B independence) ===
+
+;;; Start Timer A at 60Hz (preserves Timer B state)
+timer_a_start:
+    push    bc
+    ld      b, #REG_TIMER_A_HI
+    ld      a, #TIMER_A_60HZ_HI
+    call    ym_write_a
+    ld      b, #REG_TIMER_A_LO
+    ld      a, #TIMER_A_60HZ_LO
+    call    ym_write_a
+    ld      a, (timer_ctrl)
+    or      #0x05               ; Enable A + Load A
+    ld      (timer_ctrl), a
+    or      #0x10               ; Reset stale A flag
+    ld      b, #REG_TIMER_FLAGS
+    call    ym_write_a
+    pop     bc
+    ret
+
+;;; Stop Timer A (preserves Timer B state)
+timer_a_stop:
+    push    bc
+    ld      a, (timer_ctrl)
+    and     #0xFA               ; Clear A enable + load
+    ld      (timer_ctrl), a
+    or      #0x10               ; Clear A flag
+    ld      b, #REG_TIMER_FLAGS
+    call    ym_write_a
+    pop     bc
+    ret
+
+;;; Start Timer B with load value A (preserves Timer A state)
+timer_b_start:
+    push    bc
+    ld      b, #REG_TIMER_B_LOAD
+    call    ym_write_a
+    ld      a, (timer_ctrl)
+    or      #0x0A               ; Enable B + Load B
+    ld      (timer_ctrl), a
+    or      #0x20               ; Reset stale B flag
+    ld      b, #REG_TIMER_FLAGS
+    call    ym_write_a
+    pop     bc
+    ret
+
+;;; Stop Timer B (preserves Timer A state)
+timer_b_stop:
+    push    bc
+    ld      a, (timer_ctrl)
+    and     #0xF5               ; Clear B enable + load
+    ld      (timer_ctrl), a
+    or      #0x20               ; Clear B flag
+    ld      b, #REG_TIMER_FLAGS
+    call    ym_write_a
+    pop     bc
+    ret
+
+;;; === Smooth 60Hz Fade Engine (YM2610 Timer A) ===
+
+;;; Fade music OUT over A frames (1..255)
+fade_start_out:
+    or      a
+    jr      nz, _fso_nz
+    ld      a, #1
+_fso_nz:
+    ld      (fade_frames), a
+    ld      (fade_remain), a
+    ld      a, (fade_vol)
+    ld      (fade_start_v), a
+    ld      a, #1               ; 1 = fade out
+    ld      (fade_active), a
+    jp      timer_a_start
+
+;;; Fade music IN from 0 to music_vol over A frames (1..255)
+fade_start_in:
+    or      a
+    jr      nz, _fsi_nz
+    ld      a, #1
+_fsi_nz:
+    ld      (fade_frames), a
+    ld      (fade_remain), a
+    xor     a
+    ld      (fade_vol), a
+    ld      a, (music_vol)
+    ld      (fade_start_v), a   ; Target volume for fade-in
+    ld      a, #2               ; 2 = fade in
+    ld      (fade_active), a
+    call    apply_effective_music_vol
+    jp      timer_a_start
+
+;;; Cancel any active fade
+fade_stop:
+    ld      a, (fade_active)
+    or      a
+    ret     z
+    xor     a
+    ld      (fade_active), a
+    jp      timer_a_stop
+
+;;; Poll Timer A for 60Hz fade steps (main_loop context)
+fade_poll:
+    in      a, (PORT_YM2610_A_ADDR)
+    bit     0, a                ; Timer A flag
+    ret     z
+
+    ;; Ack Timer A while preserving Timer B
+    ld      a, (timer_ctrl)
+    or      #0x10
+    ld      b, #REG_TIMER_FLAGS
+    call    ym_write_a
+
+    ld      a, (fade_remain)
+    or      a
+    jr      z, _fp_finish
+    dec     a
+    ld      (fade_remain), a
+    jr      z, _fp_finish
+
+    ;; Compute step = (fade_start_v * numerator) / fade_frames
+    ;; For fade-out (mode 1): numerator = fade_remain
+    ;; For fade-in  (mode 2): numerator = fade_frames - fade_remain
+    ld      c, a                ; C = remain
+    ld      a, (fade_active)
+    cp      #1
+    jr      z, _fp_have_num
+    ld      a, (fade_frames)
+    sub     c
+    ld      c, a                ; C = elapsed
+_fp_have_num:
+    ld      a, (fade_start_v)
+    ld      d, a                ; D = peak vol
+    call    mul8x8              ; HL = D * C
+    ld      a, (fade_frames)
+    ld      c, a                ; C = divisor
+    call    div16x8             ; A = HL / C
+    ld      (fade_vol), a
+    jp      apply_effective_music_vol
+
+_fp_finish:
+    ld      a, (fade_active)
+    cp      #1
+    jr      nz, _fp_in_done
+    ;; Fade-out completed: stop music & restore fade_vol = music_vol for next track
+    call    fade_stop
+    call    stop_music
+    call    seq_stop
+    ld      a, (music_vol)
+    ld      (fade_vol), a
+    jp      apply_effective_music_vol
+
+_fp_in_done:
+    ;; Fade-in completed: snap to full music_vol
+    call    fade_stop
+    ld      a, (music_vol)
+    ld      (fade_vol), a
+    jp      apply_effective_music_vol
+
+;;; 8x8 -> 16-bit unsigned multiply: HL = D * C
+mul8x8:
+    ld      hl, #0
+    ld      e, d
+    ld      d, #0
+    ld      b, #8
+_m8_ok:
+    srl     c
+    jr      nc, _m8_no_add
+    add     hl, de
+_m8_no_add:
+    sla     e
+    rl      d
+    djnz    _m8_ok
+    ret
+
+;;; 16 / 8 -> 8-bit quotient: A = HL / C (C > 0, quotient <= 255)
+div16x8:
+    xor     a                   ; A = quotient
+    ld      d, #0
+    ld      e, c                ; DE = divisor
+    ;; Subtract divisor shifted? Or restoring binary division (8 iterations):
+    ;; HL = dividend (0..65025), C = divisor (1..255), result <= 255 -> H < C
+    ld      b, #8
+_d16_loop:
+    add     hl, hl              ; shift dividend left 1
+    ld      a, h
+    sub     c
+    jr      c, _d16_next
+    ld      h, a
+    inc     l                   ; set quotient bit 0
+_d16_next:
+    djnz    _d16_loop
+    ld      a, l                ; quotient in L
+    ret
+
+;;; Recompute eff_music_vol = (fade_vol * master_vol_15) / 15 and apply to
+;;; ADPCM-B + sequenced FM/SSG channels
+apply_effective_music_vol:
+    push    bc
+    push    de
+    push    hl
+
+    ld      a, (master_vol_15)
+    or      a
+    jr      z, _aemv_zero
+    cp      #15
+    jr      z, _aemv_full
+
+    ;; Scale fade_vol by master_vol_15 / 15: approximate (fade_vol * (m + 1)) >> 4
+    inc     a
+    ld      c, a
+    ld      a, (fade_vol)
+    ld      d, a
+    ;; HL = D * C
+    ld      hl, #0
+    ld      e, d
+    ld      d, #0
+    ld      b, #5               ; C <= 16 (5 bits)
+_aemv_mul:
+    srl     c
+    jr      nc, _aemv_na
+    add     hl, de
+_aemv_na:
+    sla     e
+    rl      d
+    djnz    _aemv_mul
+    ;; A = HL >> 4
+    srl     h
+    rr      l
+    srl     h
+    rr      l
+    srl     h
+    rr      l
+    srl     h
+    rr      l
+    ld      a, l
+    jr      _aemv_store
+
+_aemv_zero:
+    xor     a
+    jr      _aemv_store
+
+_aemv_full:
+    ld      a, (fade_vol)
+
+_aemv_store:
+    ld      (eff_music_vol), a
+
+    ;; Compute seq_atten = (255 - eff) >> 1 (0 loudest .. 127 silent)
+    cpl                         ; A = 255 - eff
+    srl     a
+    ld      (seq_atten), a
+
+    ;; Compute seq_ssg_scale = eff >> 4 (0..15)
+    ld      a, (eff_music_vol)
+    rrca
+    rrca
+    rrca
+    rrca
+    and     #0x0F
+    ld      (seq_ssg_scale), a
+
+    ;; Apply to ADPCM-B if active
+    ld      a, (current_music)
+    or      a
+    jr      z, _aemv_seq
+    ld      b, #REG_ADPCM_B_VOL
+    ld      a, (eff_music_vol)
+    call    ym_write_a
+
+_aemv_seq:
+    ;; Apply immediately to active sequenced FM/SSG tracks
+    ld      a, (seq_active)
+    or      a
+    jr      z, _aemv_done
+    ld      a, (seq_paused)
+    or      a
+    call    z, seq_refresh_volumes
+
+_aemv_done:
+    pop     hl
+    pop     de
+    pop     bc
+    ret
 
 ;;; === ADPCM-A (Sound Effects) ===
 
-;;; Play SFX sample A (0-31) on auto-assigned channel
-;;; A = sample number (0-31)
+;;; Play SFX sample A (0..255) on next non-drum channel
 play_sfx:
     push    bc
     push    de
     push    hl
 
-    ;; Get next channel (round-robin)
-    ld      d, a                ; D = sample number
-    call    find_free_channel
+    ld      d, a                ; D = sample index (0..255)
+    call    find_free_channel   ; A = channel (0..5)
+    ld      c, a                ; C = channel
 
-    ;; A = channel (0-5), D = sample
-    ld      e, a                ; E = channel
-    ld      c, a                ; C = channel for later
-
-    ;; Get sample info from table
-    ;; Each entry: start_l, start_h, stop_l, stop_h (4 bytes)
+    ;; HL = &sfx_table[sample] (sample * 4)
     ld      h, #0
     ld      l, d
     add     hl, hl
-    add     hl, hl              ; HL = sample * 4
+    add     hl, hl
     ld      de, #sfx_table
-    add     hl, de              ; HL = &sfx_table[sample]
+    add     hl, de
 
     ;; Stop channel first
-    ld      a, c                ; Channel number
-    ld      b, #1
-_shift_channel:
-    or      a
-    jr      z, _got_channel_bit
-    sla     b
-    dec     a
-    jr      _shift_channel
-_got_channel_bit:
-    ld      a, b
-    or      #0x80               ; Stop bit
+    ld      a, c
+    call    chan_bit
+    or      #0x80
     ld      b, #REG_ADPCM_A_CTRL
     call    ym_write_b
 
-    ;; Set start address LSB
+    ;; Start/Stop addresses
     ld      a, #REG_ADPCM_A1_START_L
-    add     a, c                ; Add channel offset
+    add     a, c
     ld      b, a
     ld      a, (hl)
     inc     hl
     call    ym_write_b
 
-    ;; Set start address MSB
     ld      a, #REG_ADPCM_A1_START_H
     add     a, c
     ld      b, a
@@ -511,7 +999,6 @@ _got_channel_bit:
     inc     hl
     call    ym_write_b
 
-    ;; Set stop address LSB
     ld      a, #REG_ADPCM_A1_STOP_L
     add     a, c
     ld      b, a
@@ -519,143 +1006,176 @@ _got_channel_bit:
     inc     hl
     call    ym_write_b
 
-    ;; Set stop address MSB
     ld      a, #REG_ADPCM_A1_STOP_H
     add     a, c
     ld      b, a
     ld      a, (hl)
     call    ym_write_b
 
-    ;; Set pan + volume from pending_pan (or default center)
+    ;; Resolve pan (pending_pan or center 0xC0) and store in adpcm_a_pan[c]
+    ld      a, (pending_pan)
+    or      a
+    jr      nz, _ps_has_pan
+    ld      a, #0xC0
+_ps_has_pan:
+    and     #0xC0
+    ld      b, a                ; B = pan bits
+    xor     a
+    ld      (pending_pan), a
+
+    ld      h, #0
+    ld      l, c
+    ld      de, #adpcm_a_pan
+    add     hl, de
+    ld      (hl), b
+
+    ;; Load per-channel volume adpcm_a_vol[c] (0..31) and combine with pan B
+    ld      h, #0
+    ld      l, c
+    ld      de, #adpcm_a_vol
+    add     hl, de
+    ld      a, (hl)
+    and     #0x1F
+    or      b                   ; A = pan | vol
+    ld      e, a
+
     ld      a, #REG_ADPCM_A1_PAN_VOL
     add     a, c
     ld      b, a
-    ld      a, (pending_pan)
-    or      a
-    jr      nz, _use_pending_pan
-    ld      a, #0xDF            ; L+R, volume 31 (default center)
-    jr      _set_pan_vol
-_use_pending_pan:
-    or      #0x1F               ; Add max volume (0-31) to pan bits
-_set_pan_vol:
+    ld      a, e
     call    ym_write_b
-    xor     a
-    ld      (pending_pan), a    ; Clear pending pan
 
     ;; Start channel
-    ld      a, c                ; Channel number
-    ld      b, #1
-_shift_start:
-    or      a
-    jr      z, _got_start_bit
-    sla     b
-    dec     a
-    jr      _shift_start
-_got_start_bit:
-    ld      a, b                ; Channel bit (no stop)
+    ld      a, c
+    call    chan_bit
     ld      b, #REG_ADPCM_A_CTRL
     call    ym_write_b
 
-    ;; Mark channel as busy
-    ld      a, (adpcm_a_busy)
-    ld      d, a
+    ;; Mark busy
     ld      a, c
-    ld      b, #1
-_shift_busy:
-    or      a
-    jr      z, _got_busy_bit
-    sla     b
-    dec     a
-    jr      _shift_busy
-_got_busy_bit:
-    ld      a, d
+    call    chan_bit
+    ld      b, a
+    ld      a, (adpcm_a_busy)
     or      b
     ld      (adpcm_a_busy), a
 
-_play_sfx_done:
     pop     hl
     pop     de
     pop     bc
     ret
 
-;;; Find next ADPCM-A channel using round-robin
-;;; Returns: A = channel (0-5)
+;;; Find next free ADPCM-A channel skipping channels reserved by sequenced drums
+;;; Returns: A = channel (0..5)
 find_free_channel:
+    push    bc
+    push    de
+    ld      a, (seq_drum_mask)
+    ld      d, a                ; D = reserved drum bitmask
     ld      a, (next_channel)
-    ld      c, a                ; Save for return
+    ld      e, a                ; E = candidate channel
+    ld      b, #6               ; Try all 6 channels max
 
-    ;; Advance to next channel (0-5)
+_ffc_try:
+    ld      a, e
+    call    chan_bit
+    and     d
+    jr      z, _ffc_found       ; Not reserved by song drums!
+    inc     e
+    ld      a, e
+    cp      #6
+    jr      c, _ffc_next
+    ld      e, #0
+_ffc_next:
+    djnz    _ffc_try
+    ;; All 6 reserved fallback: use original next_channel
+    ld      a, (next_channel)
+    ld      e, a
+
+_ffc_found:
+    ld      a, e
     inc     a
     cp      #6
-    jr      c, _save_next
-    xor     a                   ; Wrap to 0
-_save_next:
+    jr      c, _ffc_save
+    xor     a
+_ffc_save:
     ld      (next_channel), a
-
-    ld      a, c                ; Return current channel
+    ld      a, e
+    pop     de
+    pop     bc
     ret
 
-;;; Stop SFX on channel A (0-5)
+;;; A = channel (0..5) -> A = (1 << channel)
+chan_bit:
+    push    bc
+    ld      b, a
+    ld      a, #1
+_cb_loop:
+    dec     b
+    jp      m, _cb_done
+    add     a, a
+    jr      _cb_loop
+_cb_done:
+    pop     bc
+    ret
+
+;;; Stop SFX on channel A (0..5)
 stop_sfx_channel:
     push    bc
     ld      c, a
-
-    ;; Calculate channel bit
-    ld      b, #1
-_stop_shift:
-    or      a
-    jr      z, _stop_got_bit
-    sla     b
-    dec     a
-    jr      _stop_shift
-_stop_got_bit:
-
-    ;; Stop channel (set bit + 0x80)
-    ld      a, b
+    call    chan_bit
+    ld      b, a
     or      #0x80
+    push    bc
     ld      b, #REG_ADPCM_A_CTRL
     call    ym_write_b
-
-    ;; Clear busy flag
-    ld      a, c
-    ld      b, #1
-_clear_shift:
-    or      a
-    jr      z, _clear_got_bit
-    sla     b
-    dec     a
-    jr      _clear_shift
-_clear_got_bit:
+    pop     bc
     ld      a, b
     cpl
     ld      b, a
     ld      a, (adpcm_a_busy)
     and     b
     ld      (adpcm_a_busy), a
-
     pop     bc
     ret
 
+;;; Stop all non-drum SFX channels (preserves playing song drums)
+stop_all_sfx:
+    push    bc
+    ld      a, (seq_drum_mask)
+    cpl
+    and     #0x3F               ; All channels NOT reserved for drums
+    jr      z, _sas_done
+    ld      c, a
+    or      #0x80
+    ld      b, #REG_ADPCM_A_CTRL
+    call    ym_write_b
+    ld      a, c
+    cpl
+    ld      b, a
+    ld      a, (adpcm_a_busy)
+    and     b
+    ld      (adpcm_a_busy), a
+_sas_done:
+    pop     bc
+    ret
 
 ;;; === ADPCM-B (Music) ===
 
-;;; Play music sample A (0-31) with looping
-;;; A = sample number
+;;; Play ADPCM-B music sample A (0..127); uses music_loop (1=loop, 0=one-shot)
 play_music:
     push    bc
     push    de
     push    hl
 
-    ;; Store music index + 1 (so 0 = no music, 1-32 = music 0-31)
-    ld      c, a                ; Save music index
+    and     #0x7F
+    ld      c, a
     inc     a
     ld      (current_music), a
     xor     a
-    ld      (music_paused), a   ; Clear paused state when starting new music
-    ld      a, c                ; Restore music index (0-31) for table lookup
+    ld      (music_paused), a
+    ld      a, c
 
-    ;; Get music info from table
-    ;; Each entry: start_l, start_h, stop_l, stop_h, delta_l, delta_h (6 bytes)
+    ;; HL = &music_table[A] (A * 6)
     ld      h, #0
     ld      l, a
     add     hl, hl              ; * 2
@@ -666,56 +1186,61 @@ play_music:
     ld      de, #music_table
     add     hl, de
 
-    ;; Stop current playback
+    ;; Reset ADPCM-B
     ld      b, #REG_ADPCM_B_CTRL
-    ld      a, #0x01            ; Reset
+    ld      a, #0x01
     call    ym_write_a
 
-    ;; Set start address
+    ;; Clear stale ADPCM-B end flag
+    ld      b, #REG_ADPCM_FLAG
+    ld      a, #0x80
+    call    ym_write_a
+
+    ;; Start/Stop/Delta-N
     ld      b, #REG_ADPCM_B_START_L
     ld      a, (hl)
     inc     hl
     call    ym_write_a
-
     ld      b, #REG_ADPCM_B_START_H
     ld      a, (hl)
     inc     hl
     call    ym_write_a
-
-    ;; Set stop address
     ld      b, #REG_ADPCM_B_STOP_L
     ld      a, (hl)
     inc     hl
     call    ym_write_a
-
     ld      b, #REG_ADPCM_B_STOP_H
     ld      a, (hl)
     inc     hl
     call    ym_write_a
-
-    ;; Set delta-N (sample rate)
     ld      b, #REG_ADPCM_B_DELTA_L
     ld      a, (hl)
     inc     hl
     call    ym_write_a
-
     ld      b, #REG_ADPCM_B_DELTA_H
     ld      a, (hl)
     call    ym_write_a
 
-    ;; Set pan (center)
+    ;; Center pan
     ld      b, #REG_ADPCM_B_PAN
-    ld      a, #0xC0            ; L+R
+    ld      a, #0xC0
     call    ym_write_a
 
-    ;; Set volume
+    ;; Apply current effective music volume
     ld      b, #REG_ADPCM_B_VOL
-    ld      a, #0xFF            ; Max volume
+    ld      a, (eff_music_vol)
     call    ym_write_a
 
-    ;; Start with repeat
+    ;; Start (0x90 = Start+Repeat, 0x80 = Start one-shot)
+    ld      a, (music_loop)
+    or      a
+    jr      nz, _pm_loop
+    ld      a, #0x80
+    jr      _pm_go
+_pm_loop:
+    ld      a, #0x90
+_pm_go:
     ld      b, #REG_ADPCM_B_CTRL
-    ld      a, #0x90            ; Start + Repeat
     call    ym_write_a
 
     pop     hl
@@ -723,85 +1248,135 @@ play_music:
     pop     bc
     ret
 
-;;; Stop music playback
-stop_music:
-    push    bc
-
-    ;; Reset ADPCM-B
-    ld      b, #REG_ADPCM_B_CTRL
-    ld      a, #0x01            ; Reset
-    call    ym_write_a
-
-    xor     a
-    ld      (current_music), a
-    ld      (music_paused), a
-
-    pop     bc
-    ret
-
-;;; Pause music playback
-pause_music:
-    push    bc
-
-    ;; Clear start bit to pause (keep repeat bit)
-    ld      b, #REG_ADPCM_B_CTRL
-    ld      a, #0x00            ; Stop without reset
-    call    ym_write_a
-
-    ld      a, #1
-    ld      (music_paused), a
-
-    pop     bc
-    ret
-
-;;; Resume music playback
-resume_music:
-    push    bc
-
-    ;; Check if actually paused
+;;; Check if ADPCM-B finished (loop restart or mark one-shot complete)
+check_music_loop:
+    ld      a, (current_music)
+    or      a
+    ret     z
     ld      a, (music_paused)
     or      a
-    jr      z, _resume_done
+    ret     nz
 
-    ;; Set start + repeat bits to resume
-    ld      b, #REG_ADPCM_B_CTRL
-    ld      a, #0x90            ; Start + Repeat
-    call    ym_write_a
-
-    xor     a
-    ld      (music_paused), a
-
-_resume_done:
+    ld      a, #REG_ADPCM_FLAG
+    out     (PORT_YM2610_A_ADDR), a
+    push    bc
     pop     bc
+    in      a, (PORT_YM2610_A_VAL)
+    bit     7, a
+    ret     z
+
+    ;; Clear ADPCM-B end flag
+    push    bc
+    ld      b, #REG_ADPCM_FLAG
+    ld      a, #0x80
+    call    ym_write_a
+    pop     bc
+
+    ld      a, (music_loop)
+    or      a
+    jr      nz, _cml_restart
+    ;; One-shot finished
+    xor     a
+    ld      (current_music), a
     ret
 
-;;; Stop all audio
-stop_all:
+_cml_restart:
+    ld      a, (current_music)
+    dec     a
+    jp      play_music
+
+;;; Stop ADPCM-B music
+stop_music:
     push    bc
-
-    ;; Stop all ADPCM-A channels
-    ld      b, #REG_ADPCM_A_CTRL
-    ld      a, #0xBF            ; Stop all 6 channels
-    call    ym_write_b
-
-    ;; Stop ADPCM-B
     ld      b, #REG_ADPCM_B_CTRL
     ld      a, #0x01
     call    ym_write_a
+    xor     a
+    ld      (current_music), a
+    ld      (music_paused), a
+    pop     bc
+    ret
 
-    ;; Stop FM boot music if playing
+;;; Pause active music (ADPCM-B or sequenced song)
+pause_music:
+    push    bc
+    ld      a, (current_music)
+    or      a
+    jr      z, _pau_chk_seq
+    ld      b, #REG_ADPCM_B_CTRL
+    ld      a, #0x00
+    call    ym_write_a
+    ld      a, #1
+    ld      (music_paused), a
+_pau_chk_seq:
+    ld      a, (seq_active)
+    or      a
+    jr      z, _pau_done
+    ld      a, #1
+    ld      (seq_paused), a
+    call    timer_b_stop
+    call    fm_keyoff_all
+    call    ssg_mute_all
+_pau_done:
+    pop     bc
+    ret
+
+;;; Resume paused music (ADPCM-B or sequenced song)
+resume_music:
+    push    bc
+    ld      a, (music_paused)
+    or      a
+    jr      z, _res_chk_seq
+    ld      a, (music_loop)
+    or      a
+    jr      nz, _res_loop
+    ld      a, #0x80
+    jr      _res_go
+_res_loop:
+    ld      a, #0x90
+_res_go:
+    ld      b, #REG_ADPCM_B_CTRL
+    call    ym_write_a
+    xor     a
+    ld      (music_paused), a
+_res_chk_seq:
+    ld      a, (seq_paused)
+    or      a
+    jr      z, _res_done
+    xor     a
+    ld      (seq_paused), a
+    ld      a, (seq_timer_b)
+    call    timer_b_start
+_res_done:
+    pop     bc
+    ret
+
+;;; Stop all audio across all YM2610 subsystems
+stop_all:
+    push    bc
+    call    fade_stop
+    call    seq_stop
     call    fm_stop
     xor     a
     ld      (fm_request), a
 
+    ;; Stop all ADPCM-A channels
+    ld      b, #REG_ADPCM_A_CTRL
+    ld      a, #0xBF
+    call    ym_write_b
+
+    ;; Stop ADPCM-B
+    call    stop_music
+
+    ;; Mute SSG
+    call    ssg_mute_all
+
     xor     a
     ld      (adpcm_a_busy), a
-    ld      (current_music), a
-
     pop     bc
     ret
 
-;;; Set master volume (A = volume 0-63)
+;;; Set ADPCM-A master volume (A = 0..63)
 set_master_volume:
     push    bc
     ld      b, #REG_ADPCM_A_MASTER_VOL
@@ -809,58 +1384,59 @@ set_master_volume:
     pop     bc
     ret
 
+;;; Mute all 3 SSG channels and disable tone/noise mixer
+ssg_mute_all:
+    push    bc
+    ld      b, #REG_SSG_A_VOL
+    xor     a
+    call    ym_write_a
+    ld      b, #REG_SSG_B_VOL
+    xor     a
+    call    ym_write_a
+    ld      b, #REG_SSG_C_VOL
+    xor     a
+    call    ym_write_a
+    ld      a, #0x3F
+    ld      (ssg_mixer), a
+    ld      b, #REG_SSG_MIXER
+    call    ym_write_a
+    pop     bc
+    ret
 
 ;;; === FM Boot Music (eyecatcher jingle) ===
-;;;
-;;; Faithful reproduction of the arrangement SNK games play, reverse
-;;; engineered from YM2610 register traces of pbobblen and shocktro
-;;; (both play byte-identical note/velocity/pan data):
-;;; - FM1: jingle melody          FM2: its echo (+1 tick, fnum-6, +2 TL)
-;;; - FM3: 1/32-note run line     FM4: its echo (+1 tick, fnum-6, +2 TL)
-;;; The run line starts 5 ticks before the melody, doubles every pitch
-;;; (strong then soft), and auto-pans C/R/C/L every 4 notes. Velocity
-;;; is a per-event 4-bit value scaled to carrier TL.
-;;; Sequencer is driven by YM2610 Timer B, polled from the main loop.
-;;;
-;;; FM channel addressing (see wiki: FM, YM2610 registers):
-;;; - Channels 1/2: registers on port A at base+1/base+2, key-on codes 1/2
-;;; - Channels 3/4: registers on port B at base+1/base+2, key-on codes 5/6
-;;; - Key-on register 0x28 is always written through port A
-;;; - Block/F-num high (0xA4+ch) must be written before F-num low (0xA0+ch)
 
-;;; Track state layout (fm_tracks, 12 bytes per track):
-    .equ    TRK_ACTIVE,     0   ; 1 while the track is playing
-    .equ    TRK_PTR_L,      1   ; stream read pointer
+    .equ    TRK_ACTIVE,     0
+    .equ    TRK_PTR_L,      1
     .equ    TRK_PTR_H,      2
-    .equ    TRK_DUR,        3   ; 1/32s left of current event
-    .equ    TRK_WAIT,       4   ; 1/32s to wait before starting (echo delay)
-    .equ    TRK_FNUM_SUB,   5   ; subtracted from F-number (echo detune)
-    .equ    TRK_KEYON,      6   ; key-on channel code (1/2/5/6)
-    .equ    TRK_CHOFF,      7   ; register offset (1 or 2)
-    .equ    TRK_PORT,       8   ; 0 = port A, 1 = port B
-    .equ    TRK_TL,         9   ; carrier base level (velocity 0)
-    .equ    TRK_FLAGS,      10  ; bit 0: auto-pan cycle
-    .equ    TRK_CNT,        11  ; key-on counter for the pan cycle
+    .equ    TRK_DUR,        3
+    .equ    TRK_WAIT,       4
+    .equ    TRK_FNUM_SUB,   5
+    .equ    TRK_KEYON,      6
+    .equ    TRK_CHOFF,      7
+    .equ    TRK_PORT,       8
+    .equ    TRK_TL,         9
+    .equ    TRK_FLAGS,      10
+    .equ    TRK_CNT,        11
     .equ    TRK_SIZE,       12
 
-;;; Begin boot music playback (main loop context, on BIOS command 0x02)
 fm_boot_start:
     xor     a
     ld      (fm_request), a
 
-    ;; Keep 68k commands out while we batch ~100 YM writes
-    out     (PORT_DISABLE_NMI), a
+    ;; Stop any active music/song before starting boot jingle
+    call    fade_stop
+    call    stop_music
+    call    seq_stop
 
-    ;; LFO off (the original patches use none)
+    ;; LFO off
     ld      b, #REG_FM_LFO
     xor     a
     call    ym_write_a
 
-    ;; Melody patch on channels 1/2, run patch on channels 3/4
-    ;; (echo loudness is per-track carrier TL, written per note)
+    ;; Load boot jingle patches
     ld      hl, #fm_patch_melody
-    ld      c, #1               ; channel offset 1
-    xor     a                   ; port A
+    ld      c, #1
+    xor     a
     call    fm_load_patch
     ld      hl, #fm_patch_melody
     ld      c, #2
@@ -868,48 +1444,36 @@ fm_boot_start:
     call    fm_load_patch
     ld      hl, #fm_patch_run
     ld      c, #1
-    ld      a, #1               ; port B
+    ld      a, #1
     call    fm_load_patch
     ld      hl, #fm_patch_run
     ld      c, #2
     ld      a, #1
     call    fm_load_patch
 
-    ;; Silence all 4 channels (slots off)
     call    fm_keyoff_all
 
-    ;; Reset track states from the ROM template
     ld      hl, #fm_track_init
     ld      de, #fm_tracks
     ld      bc, #4 * TRK_SIZE
     ldir
 
-    ;; Start Timer B: clear stale flags, enable + load B
-    ld      b, #REG_TIMER_B_LOAD
     ld      a, #TIMER_B_32ND
-    call    ym_write_a
-    ld      b, #REG_TIMER_FLAGS
-    ld      a, #0x3A            ; Reset A+B flags | Enable B | Load B
-    call    ym_write_a
+    call    timer_b_start
 
     ld      a, #1
     ld      (fm_active), a
-
-    out     (PORT_ENABLE_NMI), a
     ret
 
-;;; Poll Timer B and advance the sequencer on expiry (main loop context)
 fm_poll:
-    in      a, (PORT_YM2610_A_ADDR)     ; YM2610 status 0
-    bit     1, a                        ; Timer B flag
+    in      a, (PORT_YM2610_A_ADDR)
+    bit     1, a
     ret     z
 
-    ;; Guard YM writes against NMI handler writes
-    out     (PORT_DISABLE_NMI), a
-
-    ;; Acknowledge: reset B flag, keep enable + load
+    ;; Ack Timer B (preserving Timer A)
+    ld      a, (timer_ctrl)
+    or      #0x20
     ld      b, #REG_TIMER_FLAGS
-    ld      a, #0x2A
     call    ym_write_a
 
     ld      ix, #fm_tracks
@@ -921,7 +1485,6 @@ fm_poll:
     ld      ix, #fm_tracks + 3*TRK_SIZE
     call    fm_track_tick
 
-    ;; All tracks finished?
     ld      a, (fm_tracks + TRK_ACTIVE)
     ld      hl, #fm_tracks + TRK_SIZE + TRK_ACTIVE
     or      (hl)
@@ -929,25 +1492,17 @@ fm_poll:
     or      (hl)
     ld      hl, #fm_tracks + 3*TRK_SIZE + TRK_ACTIVE
     or      (hl)
-    jr      nz, _fm_poll_done
+    ret     nz
 
-    ;; Song over: stop Timer B, mark idle
-    call    fm_stop
-_fm_poll_done:
-    out     (PORT_ENABLE_NMI), a
-    ret
+    jp      fm_stop
 
-;;; Stop boot music: key off channels, stop Timer B, clear state
 fm_stop:
     call    fm_keyoff_all
-    ld      b, #REG_TIMER_FLAGS
-    ld      a, #0x30            ; Reset flags, timers stopped
-    call    ym_write_a
+    call    timer_b_stop
     xor     a
     ld      (fm_active), a
     ret
 
-;;; Key off all 4 FM channels
 fm_keyoff_all:
     push    bc
     ld      b, #REG_FM_KEYON
@@ -965,26 +1520,23 @@ fm_keyoff_all:
     pop     bc
     ret
 
-;;; Load a 30-register instrument patch into one FM channel
-;;; HL = value table, C = channel register offset (1/2), A = port (0=A, 1=B)
 fm_load_patch:
     ld      (fm_cur_port), a
     ld      de, #fm_patch_regs
     ld      b, #30
 _patch_loop:
     push    bc
-    ld      a, (de)             ; register base
+    ld      a, (de)
     inc     de
-    add     a, c                ; + channel offset
+    add     a, c
     ld      b, a
-    ld      a, (hl)             ; value
+    ld      a, (hl)
     inc     hl
     call    fm_write_cur
     pop     bc
     djnz    _patch_loop
     ret
 
-;;; Write B=register, A=value to the port selected by fm_cur_port
 fm_write_cur:
     push    af
     ld      a, (fm_cur_port)
@@ -996,13 +1548,11 @@ _fwc_port_b:
     pop     af
     jp      ym_write_b
 
-;;; Advance one track by one 1/32 note (IX = track state)
 fm_track_tick:
     ld      a, TRK_ACTIVE (ix)
     or      a
     ret     z
 
-    ;; Echo delay before the track starts
     ld      a, TRK_WAIT (ix)
     or      a
     jr      z, _trk_run
@@ -1012,10 +1562,10 @@ fm_track_tick:
 _trk_run:
     ld      a, TRK_DUR (ix)
     or      a
-    jr      z, _trk_fetch       ; current event exhausted
+    jr      z, _trk_fetch
     dec     TRK_DUR (ix)
-    jr      z, _trk_fetch       ; fetch as soon as it hits 0: notes play
-    ret                         ; legato, retriggering articulates repeats
+    jr      z, _trk_fetch
+    ret
 
 _trk_fetch:
     ld      l, TRK_PTR_L (ix)
@@ -1024,38 +1574,36 @@ _trk_fetch:
     cp      #0xFF
     jp      z, _trk_end
     inc     hl
-    ld      d, a                ; D = velocity<<4 | note id
+    ld      d, a
     ld      a, (hl)
     inc     hl
-    ld      TRK_DUR (ix), a     ; event duration in 1/32s
+    ld      TRK_DUR (ix), a
     ld      TRK_PTR_L (ix), l
     ld      TRK_PTR_H (ix), h
 
     ld      a, d
     ld      (fm_cur_note), a
     and     #0x0F
-    jp      z, _trk_keyoff      ; rest: just silence
+    jp      z, _trk_keyoff
 
-    ;; Velocity: carrier TL = track base + 2 * velocity nibble
     ld      a, d
     rrca
     rrca
-    rrca                        ; velocity<<1 in bits 1-4
+    rrca
     and     #0x1E
     add     a, TRK_TL (ix)
     ld      c, a
-    ld      a, #0x48            ; carrier OP2 TL
+    ld      a, #0x48
     add     a, TRK_CHOFF (ix)
     ld      b, a
     ld      a, c
     call    fm_track_write
-    ld      a, #0x4C            ; carrier OP4 TL
+    ld      a, #0x4C
     add     a, TRK_CHOFF (ix)
     ld      b, a
     ld      a, c
     call    fm_track_write
 
-    ;; Auto-pan: cycle C/R/C/L every 4 key-ons (run-line channels)
     ld      a, TRK_FLAGS (ix)
     or      a
     jr      z, _trk_no_pan
@@ -1074,7 +1622,6 @@ _trk_fetch:
     ld      a, (hl)
     call    fm_track_write
 _trk_no_pan:
-    ;; Look up F-number (2 bytes: block|hi, lo), ids start at 1
     ld      a, (fm_cur_note)
     and     #0x0F
     dec     a
@@ -1084,21 +1631,18 @@ _trk_no_pan:
     ld      hl, #fm_note_table
     add     hl, de
     ld      a, (hl)
-    ld      d, a                ; D = block | fnum high
+    ld      d, a
     inc     hl
     ld      a, (hl)
-    sub     TRK_FNUM_SUB (ix)   ; echo detune, borrows into the high byte
-    ld      e, a                ; E = fnum low
+    sub     TRK_FNUM_SUB (ix)
+    ld      e, a
     jr      nc, _trk_no_borrow
     dec     d
 _trk_no_borrow:
-
-    ;; Retrigger: key off before the new note
     ld      b, #REG_FM_KEYON
     ld      a, TRK_KEYON (ix)
     call    ym_write_a
 
-    ;; Block/F-num high must be written before F-num low
     ld      a, #REG_FM_FNUM_HI
     add     a, TRK_CHOFF (ix)
     ld      b, a
@@ -1110,7 +1654,6 @@ _trk_no_borrow:
     ld      a, e
     call    fm_track_write
 
-    ;; Key on, all 4 operators
     ld      b, #REG_FM_KEYON
     ld      a, TRK_KEYON (ix)
     or      #0xF0
@@ -1124,7 +1667,6 @@ _trk_keyoff:
     ld      a, TRK_KEYON (ix)
     jp      ym_write_a
 
-;;; Write B=register, A=value to this track's port (IX = track state)
 fm_track_write:
     push    af
     ld      a, TRK_PORT (ix)
@@ -1136,20 +1678,23 @@ _ftw_port_b:
     pop     af
     jp      ym_write_b
 
-
 ;;; === YM2610 Low-Level Access ===
 
-;;; Reset YM2610
 ym2610_reset:
     push    bc
 
     ;; Reset timers
+    xor     a
+    ld      (timer_ctrl), a
     ld      b, #REG_TIMER_FLAGS
     ld      a, #0x30
     call    ym_write_a
 
     ;; Key off all FM channels
     call    fm_keyoff_all
+
+    ;; Silence all 3 SSG channels
+    call    ssg_mute_all
 
     ;; Stop all ADPCM-A
     ld      b, #REG_ADPCM_A_CTRL
@@ -1174,8 +1719,7 @@ ym2610_reset:
     pop     bc
     ret
 
-;;; Write to YM2610 Port A
-;;; B = register, A = value
+;;; Write B = register, A = value to YM2610 Port A
 ym_write_a:
     push    af
     ld      a, b
@@ -1186,8 +1730,7 @@ ym_write_a:
     call    ym_wait_data
     ret
 
-;;; Write to YM2610 Port B
-;;; B = register, A = value
+;;; Write B = register, A = value to YM2610 Port B
 ym_write_b:
     push    af
     ld      a, b
@@ -1198,12 +1741,10 @@ ym_write_b:
     call    ym_wait_data
     ret
 
-;;; Wait for YM2610 address write (min 2.125µs)
 ym_wait_addr:
     nop
     ret
 
-;;; Wait for YM2610 data write (min 10.375µs)
 ym_wait_data:
     push    bc
     pop     bc
@@ -1213,96 +1754,58 @@ ym_wait_data:
     pop     bc
     ret
 
+;;; === FM Boot Music Data (0x0D00) ===
+    .org    0x0D00
 
-;;; === Sample Tables (fixed at 0x0800) ===
-;;; progear_assets.py will generate these at the known offset
-;;; The Makefile patches these after building the driver
-
-    .org    0x0800
-
-;;; SFX table: 32 entries, 4 bytes each (start_l, start_h, stop_l, stop_h)
-;;; Addresses are in 256-byte units
-sfx_table::
-    .ds     128                 ; 32 * 4 bytes
-
-;;; Music table: 32 entries, 6 bytes each (start_l, start_h, stop_l, stop_h, delta_l, delta_h)
-music_table::
-    .ds     192                 ; 32 * 6 bytes
-
-
-;;; === FM Boot Music Data (0x0940, after the patched sample tables) ===
-;;; The Makefile overwrites 0x0800-0x093F with audio-tables.bin (320 bytes),
-;;; so FM data must stay at or after 0x0940.
-
-    .org    0x0940
-
-;;; Register bases written by fm_load_patch (channel offset added at runtime)
-;;; Operator register order is OP1 (+0), OP3 (+4), OP2 (+8), OP4 (+0xC)
 fm_patch_regs:
-    .byte   0x30, 0x34, 0x38, 0x3C      ; DT/MUL
-    .byte   0x40, 0x44, 0x48, 0x4C      ; TL
-    .byte   0x50, 0x54, 0x58, 0x5C      ; KS/AR
-    .byte   0x60, 0x64, 0x68, 0x6C      ; AM/DR
-    .byte   0x70, 0x74, 0x78, 0x7C      ; SR
-    .byte   0x80, 0x84, 0x88, 0x8C      ; SL/RR
-    .byte   0x90, 0x94, 0x98, 0x9C      ; SSG-EG (cleared)
-    .byte   0xB0                        ; Feedback/Algorithm
-    .byte   0xB4                        ; L/R output
+    .byte   0x30, 0x34, 0x38, 0x3C
+    .byte   0x40, 0x44, 0x48, 0x4C
+    .byte   0x50, 0x54, 0x58, 0x5C
+    .byte   0x60, 0x64, 0x68, 0x6C
+    .byte   0x70, 0x74, 0x78, 0x7C
+    .byte   0x80, 0x84, 0x88, 0x8C
+    .byte   0x90, 0x94, 0x98, 0x9C
+    .byte   0xB0
+    .byte   0xB4
 
-;;; Instrument patches, register-for-register from the pbobblen trace.
-;;; Both are algorithm 4 (two 2-op stacks, carriers OP2/OP4).
-;;; Value order matches fm_patch_regs: OP1, OP3, OP2, OP4
-
-;;; Melody voice: carriers at MUL 8 and MUL 0.5 - a body one octave below
-;;; the written note plus a chime three octaves above it - with heavy
-;;; opposed detune (DT 3/7) for chorus. Soft-ish attack (AR 15).
 fm_patch_melody:
-    .byte   0x33, 0x74, 0x78, 0x30      ; DT/MUL
-    .byte   0x15, 0x40, 0x7F, 0x7F      ; TL (carriers written per note)
-    .byte   0x0F, 0x0F, 0x0F, 0x0F      ; KS/AR
-    .byte   0x0C, 0x0C, 0x0C, 0x05      ; AM/DR
-    .byte   0x06, 0x06, 0x05, 0x00      ; SR
-    .byte   0x07, 0x97, 0x17, 0x27      ; SL/RR
-    .byte   0x00, 0x00, 0x00, 0x00      ; SSG-EG off
-    .byte   0x04                        ; FB=0, ALG=4
-    .byte   0xC0                        ; both speakers
+    .byte   0x33, 0x74, 0x78, 0x30
+    .byte   0x15, 0x40, 0x7F, 0x7F
+    .byte   0x0F, 0x0F, 0x0F, 0x0F
+    .byte   0x0C, 0x0C, 0x0C, 0x05
+    .byte   0x06, 0x06, 0x05, 0x00
+    .byte   0x07, 0x97, 0x17, 0x27
+    .byte   0x00, 0x00, 0x00, 0x00
+    .byte   0x04
+    .byte   0xC0
 
-;;; Run voice: plucky (fast sustain decay on OP4), carriers at MUL 0.5/1,
-;;; 6:1 modulator on the second stack for edge, key scaling on carriers.
 fm_patch_run:
-    .byte   0x00, 0x06, 0x00, 0x01      ; DT/MUL
-    .byte   0x14, 0x1A, 0x7F, 0x7F      ; TL (carriers written per note)
-    .byte   0x19, 0xD9, 0x59, 0x59      ; KS/AR
-    .byte   0x02, 0x02, 0x06, 0x0C      ; AM/DR
-    .byte   0x0A, 0x09, 0x0A, 0x0F      ; SR
-    .byte   0x14, 0x02, 0x15, 0xA5      ; SL/RR
-    .byte   0x00, 0x00, 0x00, 0x00      ; SSG-EG off
-    .byte   0x0C                        ; FB=1, ALG=4
-    .byte   0xC0                        ; both speakers
+    .byte   0x00, 0x06, 0x00, 0x01
+    .byte   0x14, 0x1A, 0x7F, 0x7F
+    .byte   0x19, 0xD9, 0x59, 0x59
+    .byte   0x02, 0x02, 0x06, 0x0C
+    .byte   0x0A, 0x09, 0x0A, 0x0F
+    .byte   0x14, 0x02, 0x15, 0xA5
+    .byte   0x00, 0x00, 0x00, 0x00
+    .byte   0x0C
+    .byte   0xC0
 
-;;; Auto-pan cycle for the run channels: C -> R -> C -> L
 fm_pan_table:
     .byte   0xC0, 0x40, 0xC0, 0x80
 
-;;; Note table: block|fnum_hi, fnum_lo (F-numbers as traced)
 fm_note_table:
-    .byte   0x23, 0x9E          ;  1: G4  (fnum 926, block 4)
-    .byte   0x24, 0x0E          ;  2: A4  (fnum 1038, block 4)
-    .byte   0x2A, 0x6A          ;  3: C5  (fnum 618, block 5)
-    .byte   0x2A, 0xB6          ;  4: D5  (fnum 694, block 5)
-    .byte   0x2B, 0x0A          ;  5: E5  (fnum 778, block 5)
-    .byte   0x2B, 0x39          ;  6: F5  (fnum 825, block 5)
-    .byte   0x2B, 0x9E          ;  7: G5  (fnum 926, block 5)
-    .byte   0x2C, 0x0E          ;  8: A5  (fnum 1038, block 5)
-    .byte   0x2C, 0x4C          ;  9: Bb5 (fnum 1100, block 5)
-    .byte   0x2C, 0x8D          ; 10: B5  (fnum 1165, block 5)
-    .byte   0x32, 0x6A          ; 11: C6  (fnum 618, block 6)
+    .byte   0x23, 0x9E          ;  1: G4
+    .byte   0x24, 0x0E          ;  2: A4
+    .byte   0x2A, 0x6A          ;  3: C5
+    .byte   0x2A, 0xB6          ;  4: D5
+    .byte   0x2B, 0x0A          ;  5: E5
+    .byte   0x2B, 0x39          ;  6: F5
+    .byte   0x2B, 0x9E          ;  7: G5
+    .byte   0x2C, 0x0E          ;  8: A5
+    .byte   0x2C, 0x4C          ;  9: Bb5
+    .byte   0x2C, 0x8D          ; 10: B5
+    .byte   0x32, 0x6A          ; 11: C6
 
-;;; Note streams. Events: velocity<<4 | note id (0 = rest), duration in
-;;; 1/32 notes; 0xFF ends the track. Velocity and rhythm are lifted from
-;;; the pbobblen trace: long notes restrike strong/soft (vel 0/4), the
-;;; repeated-A bars fade out one velocity step per note.
-;;; Melody: G5.G5. E5.E5. B5 B5 | A5 x8 | C6.C6. B5.B5. G5 G5 | A5 x7
 fm_song_melody:
     .byte   0x07,6, 0x47,6, 0x05,6, 0x45,6, 0x0A,4, 0x4A,4
     .byte   0x08,4, 0x18,4, 0x28,4, 0x38,4, 0x48,4, 0x58,4, 0x68,4, 0x78,4
@@ -1311,91 +1814,70 @@ fm_song_melody:
     .byte   0x00,4
     .byte   0xFF
 
-;;; Run line: every 1/16 is a pitch struck twice (strong then vel-4 soft
-;;; 1/32s). Four bars following the harmony (G, Am, C, Am).
 fm_song_run:
-    ;; bar 1: G4 C5 D5 F5 G5 F5 D5 C5  D5 G4 C5 D5 D5 G4 C5 D5
     .byte   0x01,1, 0x41,1, 0x03,1, 0x43,1, 0x04,1, 0x44,1, 0x06,1, 0x46,1
     .byte   0x07,1, 0x47,1, 0x06,1, 0x46,1, 0x04,1, 0x44,1, 0x03,1, 0x43,1
     .byte   0x04,1, 0x44,1, 0x01,1, 0x41,1, 0x03,1, 0x43,1, 0x04,1, 0x44,1
     .byte   0x04,1, 0x44,1, 0x01,1, 0x41,1, 0x03,1, 0x43,1, 0x04,1, 0x44,1
-    ;; bar 2: A4 D5 E5 G5 A5 G5 E5 D5  E5 A4 D5 E5 E5 A4 D5 E5
     .byte   0x02,1, 0x42,1, 0x04,1, 0x44,1, 0x05,1, 0x45,1, 0x07,1, 0x47,1
     .byte   0x08,1, 0x48,1, 0x07,1, 0x47,1, 0x05,1, 0x45,1, 0x04,1, 0x44,1
     .byte   0x05,1, 0x45,1, 0x02,1, 0x42,1, 0x04,1, 0x44,1, 0x05,1, 0x45,1
     .byte   0x05,1, 0x45,1, 0x02,1, 0x42,1, 0x04,1, 0x44,1, 0x05,1, 0x45,1
-    ;; bar 3: C5 E5 G5 Bb5 C6 Bb5 G5 E5  Bb5 C5 E5 G5 Bb5 C5 E5 G5
     .byte   0x03,1, 0x43,1, 0x05,1, 0x45,1, 0x07,1, 0x47,1, 0x09,1, 0x49,1
     .byte   0x0B,1, 0x4B,1, 0x09,1, 0x49,1, 0x07,1, 0x47,1, 0x05,1, 0x45,1
     .byte   0x09,1, 0x49,1, 0x03,1, 0x43,1, 0x05,1, 0x45,1, 0x07,1, 0x47,1
     .byte   0x09,1, 0x49,1, 0x03,1, 0x43,1, 0x05,1, 0x45,1, 0x07,1, 0x47,1
-    ;; bar 4: (A4 D5 E5 A5) x4
     .byte   0x02,1, 0x42,1, 0x04,1, 0x44,1, 0x05,1, 0x45,1, 0x08,1, 0x48,1
     .byte   0x02,1, 0x42,1, 0x04,1, 0x44,1, 0x05,1, 0x45,1, 0x08,1, 0x48,1
     .byte   0x02,1, 0x42,1, 0x04,1, 0x44,1, 0x05,1, 0x45,1, 0x08,1, 0x48,1
     .byte   0x02,1, 0x42,1, 0x04,1, 0x44,1, 0x05,1, 0x45,1, 0x08,1, 0x48,1
     .byte   0xFF
 
-;;; Initial track states, copied to fm_tracks at song start.
-;;; The run line leads by 5 ticks (as traced); each echo trails its lead
-;;; by 1 tick with a constant -6 F-number detune and +2 carrier TL.
-;;; Layout: active, ptr, dur, wait, fnum_sub, keyon, choff, port,
-;;;         tl, flags, cnt
 fm_track_init:
-    .byte   1                   ; track 0: melody, ch1 (port A)
+    .byte   1
     .word   fm_song_melody
     .byte   0, 5, 0, 0x01, 0x01, 0x00, 0x14, 0x00, 0
-    .byte   1                   ; track 1: melody echo, ch2 (port A)
+    .byte   1
     .word   fm_song_melody
     .byte   0, 6, 6, 0x02, 0x02, 0x00, 0x16, 0x00, 0
-    .byte   1                   ; track 2: run line, ch3 (port B)
+    .byte   1
     .word   fm_song_run
     .byte   0, 0, 0, 0x05, 0x01, 0x01, 0x1A, 0x01, 0
-    .byte   1                   ; track 3: run echo, ch4 (port B)
+    .byte   1
     .word   fm_song_run
     .byte   0, 1, 6, 0x06, 0x02, 0x01, 0x1C, 0x01, 0
 
-
-;;; === Sequenced Song Engine (0x0C00) ===
-;;;
-;;; Plays multi-track FM + ADPCM-A songs compiled by tools/ngsong.py. Unlike
-;;; the ADPCM-B music path, which streams ~9.25 KB of V-ROM per second, a song
-;;; here is note data in M1 ROM: a few KB regardless of length.
-;;;
-;;; Driven by the same Timer B the boot jingle uses, so the two never play
-;;; together - seq_start stops the jingle first.
-;;;
-;;; Data blob layout (patched in at SONG_BASE by the Makefile):
-;;;   +0x0000  song table, 16 x 2-byte absolute pointers (0 = unused)
-;;;   +0x0020  instrument records, 32 bytes each (30 patch bytes + carrier mask)
-;;;   ...      song headers and event streams
-;;;
-;;; Song header: timer_b, n_tracks, then 7 bytes per track:
-;;;   type (0=FM, 1=drum), channel, instrument, stream word, loop word
-
-    .org    0x0C00
+;;; === Sequenced Song Engine (0x1000) ===
+;;; Supports up to 11 concurrent tracks:
+;;;   type 0 = YM2610 FM (channels 0..3)
+;;;   type 1 = ADPCM-A Drums (channels 0..5, reserved from SFX allocator)
+;;;   type 2 = YM2610 SSG (channels 0..2: tone, noise, or tone+noise)
+    .org    0x1000
 
     .equ    SONG_BASE,      0x2000
     .equ    SONG_INST_BASE, SONG_BASE + 0x20
-    .equ    SEQ_MAX_TRACKS, 8
+    .equ    SEQ_MAX_TRACKS, 11
 
-;;; Per-track state (16 bytes so the index is a shift, not a multiply)
+    .equ    SEQ_TYPE_FM,    0
+    .equ    SEQ_TYPE_DRUM,  1
+    .equ    SEQ_TYPE_SSG,   2
+
+    ;; Per-track state (16 bytes)
     .equ    SEQ_ACTIVE,     0
     .equ    SEQ_PTR_L,      1
     .equ    SEQ_PTR_H,      2
-    .equ    SEQ_DUR,        3   ; ticks left on the current event
-    .equ    SEQ_TYPE,       4   ; 0 = FM, 1 = ADPCM-A drum
-    .equ    SEQ_CH,         5   ; FM 0-3, or ADPCM-A channel 0-5
-    .equ    SEQ_VOL,        6   ; carrier attenuation (0 loudest)
+    .equ    SEQ_DUR,        3
+    .equ    SEQ_TYPE,       4   ; 0=FM, 1=Drum, 2=SSG
+    .equ    SEQ_CH,         5   ; FM 0..3, Drum 0..5, SSG 0..2
+    .equ    SEQ_VOL,        6   ; FM: atten 0..127, Drum: 0..31, SSG: 0..15
     .equ    SEQ_LOOP_L,     7
     .equ    SEQ_LOOP_H,     8
-    .equ    SEQ_KEYON,      9   ; FM key-on code (1/2/5/6)
-    .equ    SEQ_CHOFF,      10  ; FM register offset (1/2)
-    .equ    SEQ_PORT,       11  ; 0 = port A, 1 = port B
-    .equ    SEQ_CARMASK,    12  ; which TL slots are carriers
+    .equ    SEQ_KEYON,      9   ; FM keyon code / SSG sounding flag (1=on)
+    .equ    SEQ_CHOFF,      10  ; FM reg offset
+    .equ    SEQ_PORT,       11  ; FM port (0=A, 1=B)
+    .equ    SEQ_CARMASK,    12  ; FM carrier mask / SSG mode (0=tone, 1=noise, 2=both)
     .equ    SEQ_SIZE,       16
 
-;;; Stream opcodes
     .equ    SEQ_OP_REST,    0x60
     .equ    SEQ_OP_INST,    0x61
     .equ    SEQ_OP_VOL,     0x62
@@ -1403,9 +1885,6 @@ fm_track_init:
     .equ    SEQ_OP_TIE,     0x64
     .equ    SEQ_OP_END,     0xFF
 
-;;; Write B=register, A=value to this track's port (IX = track state).
-;;; The boot jingle's fm_track_write does the same job but reads TRK_PORT at
-;;; offset 8, which is SEQ_LOOP_H here - it must not be used on seq tracks.
 seq_write:
     push    af
     ld      a, SEQ_PORT (ix)
@@ -1417,28 +1896,30 @@ _seq_write_b:
     pop     af
     jp      ym_write_b
 
-;;; FM channel index -> key-on code, register offset, port
 seq_fm_map:
     .byte   0x01, 1, 0
     .byte   0x02, 2, 0
     .byte   0x05, 1, 1
     .byte   0x06, 2, 1
 
-;;; Start song A (0-15). Main loop context.
+;;; Start sequenced song A (0..15). Main loop context.
 seq_start:
     push    bc
     push    de
     push    hl
 
+    and     #0x0F
     ld      (seq_song), a
 
-    ;; The jingle owns Timer B; make sure it is not also running
     call    seq_stop_quiet
     call    fm_stop
 
-    out     (PORT_DISABLE_NMI), a
+    xor     a
+    ld      (seq_paused), a
+    ld      (seq_drum_mask), a
 
     ;; HL = song_table[A]
+    ld      a, (seq_song)
     ld      l, a
     ld      h, #0
     add     hl, hl
@@ -1449,11 +1930,10 @@ seq_start:
     ld      d, (hl)
     ld      a, d
     or      e
-    jp      z, _seq_start_done      ; empty slot
+    jp      z, _seq_start_done
 
-    ex      de, hl                  ; HL = song header
-
-    ld      a, (hl)                 ; tempo
+    ex      de, hl
+    ld      a, (hl)                 ; tempo (Timer B reload)
     ld      (seq_timer_b), a
     inc     hl
     ld      a, (hl)                 ; track count
@@ -1463,6 +1943,8 @@ seq_start:
     ld      a, #SEQ_MAX_TRACKS
 _seq_count_ok:
     ld      (seq_ntracks), a
+    or      a
+    jp      z, _seq_start_done
     ld      b, a
 
     ld      ix, #seq_tracks
@@ -1475,16 +1957,16 @@ _seq_init_track:
     ld      a, (hl)                 ; channel
     inc     hl
     ld      SEQ_CH (ix), a
-    ld      c, (hl)                 ; instrument
+    ld      c, (hl)                 ; instrument / SSG mode
     inc     hl
 
-    ld      a, (hl)                 ; stream pointer
+    ld      a, (hl)
     inc     hl
     ld      SEQ_PTR_L (ix), a
     ld      a, (hl)
     inc     hl
     ld      SEQ_PTR_H (ix), a
-    ld      a, (hl)                 ; loop pointer
+    ld      a, (hl)
     inc     hl
     ld      SEQ_LOOP_L (ix), a
     ld      a, (hl)
@@ -1495,21 +1977,47 @@ _seq_init_track:
     ld      SEQ_ACTIVE (ix), a
     xor     a
     ld      SEQ_DUR (ix), a
-    ld      a, #0x20                ; a sane default until the stream sets one
-    ld      SEQ_VOL (ix), a
+    ld      SEQ_KEYON (ix), a
 
     ld      a, SEQ_TYPE (ix)
-    or      a
-    jr      nz, _seq_init_next      ; drum tracks need no FM setup
+    cp      #SEQ_TYPE_FM
+    jr      z, _seq_init_fm
+    cp      #SEQ_TYPE_DRUM
+    jr      z, _seq_init_drum
 
-    ;; Resolve the FM channel map
+    ;; SSG track setup (type == 2)
+    ld      a, #12                  ; Default SSG volume (0..15)
+    ld      SEQ_VOL (ix), a
+    ld      a, c
+    and     #0x03
+    ld      SEQ_CARMASK (ix), a     ; SSG mode: 0=tone, 1=noise, 2=both
+    jr      _seq_init_next
+
+_seq_init_drum:
+    ld      a, #31                  ; Default drum volume (0..31)
+    ld      SEQ_VOL (ix), a
+    ;; Reserve this ADPCM-A channel from SFX allocator
+    ld      a, SEQ_CH (ix)
+    cp      #6
+    jr      nc, _seq_init_next
+    call    chan_bit
+    ld      c, a
+    ld      a, (seq_drum_mask)
+    or      c
+    ld      (seq_drum_mask), a
+    jr      _seq_init_next
+
+_seq_init_fm:
+    ld      a, #0x20
+    ld      SEQ_VOL (ix), a
+
     push    hl
     ld      a, SEQ_CH (ix)
     ld      l, a
     ld      h, #0
     ld      d, h
     ld      e, l
-    add     hl, hl                  ; * 2
+    add     hl, hl
     add     hl, de                  ; * 3
     ld      de, #seq_fm_map
     add     hl, de
@@ -1530,27 +2038,21 @@ _seq_init_next:
     ld      de, #SEQ_SIZE
     add     ix, de
     pop     bc
-    djnz    _seq_init_track
+    dec     b
+    jp      nz, _seq_init_track
 
-    ;; Start Timer B at the song's tempo
-    ld      b, #REG_TIMER_B_LOAD
     ld      a, (seq_timer_b)
-    call    ym_write_a
-    ld      b, #REG_TIMER_FLAGS
-    ld      a, #0x3A                ; reset A+B flags, enable B, load B
-    call    ym_write_a
+    call    timer_b_start
 
     ld      a, #1
     ld      (seq_active), a
 
 _seq_start_done:
-    out     (PORT_ENABLE_NMI), a
     pop     hl
     pop     de
     pop     bc
     ret
 
-;;; Load instrument A into the channel described by IX, caching its carrier mask
 seq_load_instrument:
     push    bc
     push    de
@@ -1569,7 +2071,7 @@ seq_load_instrument:
     push    hl
     ld      de, #30
     add     hl, de
-    ld      a, (hl)                 ; carrier mask trails the 30 patch bytes
+    ld      a, (hl)
     ld      SEQ_CARMASK (ix), a
     pop     hl
 
@@ -1582,12 +2084,27 @@ seq_load_instrument:
     pop     bc
     ret
 
-;;; Write SEQ_VOL to every carrier TL register of the channel (IX = track)
+;;; Apply effective volume to FM or SSG track (IX = track)
 seq_apply_volume:
+    ld      a, SEQ_TYPE (ix)
+    cp      #SEQ_TYPE_SSG
+    jp      z, seq_ssg_apply_vol
+    or      a
+    ret     nz                      ; Drums apply on trigger
+
     push    bc
     push    de
+    ;; Effective TL = min(127, SEQ_VOL + seq_atten)
+    ld      a, (seq_atten)
+    add     a, SEQ_VOL (ix)
+    cp      #128
+    jr      c, _sav_tl_ok
+    ld      a, #127
+_sav_tl_ok:
+    ld      (seq_tmp_vol), a
+
     ld      c, SEQ_CARMASK (ix)
-    ld      d, #0x40                ; TL slots: 0x40, 0x44, 0x48, 0x4C
+    ld      d, #0x40
     ld      e, #4
 _seq_vol_slot:
     rr      c
@@ -1595,7 +2112,7 @@ _seq_vol_slot:
     ld      a, d
     add     a, SEQ_CHOFF (ix)
     ld      b, a
-    ld      a, SEQ_VOL (ix)
+    ld      a, (seq_tmp_vol)
     call    seq_write
 _seq_vol_skip:
     ld      a, d
@@ -1607,21 +2124,89 @@ _seq_vol_skip:
     pop     bc
     ret
 
-;;; Poll Timer B and advance every track (main loop context)
+;;; Compute scaled SSG volume (0..15) for track IX and write if sounding
+seq_ssg_apply_vol:
+    ld      a, SEQ_KEYON (ix)
+    or      a
+    ret     z                       ; Not currently sounding
+    push    bc
+    push    de
+    ld      a, (seq_ssg_scale)
+    or      a
+    jr      z, _ssgv_zero
+    cp      #15
+    jr      z, _ssgv_full
+    ;; A = (SEQ_VOL * (scale + 1)) >> 4
+    inc     a
+    ld      b, a
+    ld      d, SEQ_VOL (ix)
+    xor     a
+_ssgv_mul:
+    add     a, d
+    djnz    _ssgv_mul
+    rrca
+    rrca
+    rrca
+    rrca
+    and     #0x0F
+    jr      _ssgv_wr
+_ssgv_zero:
+    xor     a
+    jr      _ssgv_wr
+_ssgv_full:
+    ld      a, SEQ_VOL (ix)
+    and     #0x0F
+_ssgv_wr:
+    ld      d, a
+    ld      a, #REG_SSG_A_VOL
+    add     a, SEQ_CH (ix)
+    ld      b, a
+    ld      a, d
+    call    ym_write_a
+    pop     de
+    pop     bc
+    ret
+
+;;; Refresh volumes on all active sequenced tracks (called on master/fade change)
+seq_refresh_volumes:
+    push    bc
+    push    de
+    push    ix
+    ld      a, (seq_ntracks)
+    or      a
+    jr      z, _srv_done
+    ld      b, a
+    ld      ix, #seq_tracks
+_srv_loop:
+    push    bc
+    ld      a, SEQ_ACTIVE (ix)
+    or      a
+    call    nz, seq_apply_volume
+    ld      de, #SEQ_SIZE
+    add     ix, de
+    pop     bc
+    djnz    _srv_loop
+_srv_done:
+    pop     ix
+    pop     de
+    pop     bc
+    ret
+
+;;; Poll Timer B and advance every track (main_loop context)
 seq_poll:
     in      a, (PORT_YM2610_A_ADDR)
-    bit     1, a                    ; Timer B expired?
+    bit     1, a
     ret     z
 
-    out     (PORT_DISABLE_NMI), a
-
+    ;; Ack Timer B (preserving Timer A)
+    ld      a, (timer_ctrl)
+    or      #0x20
     ld      b, #REG_TIMER_FLAGS
-    ld      a, #0x2A                ; ack B, keep it enabled and loaded
     call    ym_write_a
 
     ld      a, (seq_ntracks)
     or      a
-    jr      z, _seq_poll_done
+    ret     z
     ld      b, a
     ld      ix, #seq_tracks
 _seq_poll_track:
@@ -1631,12 +2216,8 @@ _seq_poll_track:
     add     ix, de
     pop     bc
     djnz    _seq_poll_track
-
-_seq_poll_done:
-    out     (PORT_ENABLE_NMI), a
     ret
 
-;;; Advance one track by one tick (IX = track state)
 seq_track_tick:
     ld      a, SEQ_ACTIVE (ix)
     or      a
@@ -1646,8 +2227,7 @@ seq_track_tick:
     or      a
     jr      z, _seq_fetch
     dec     SEQ_DUR (ix)
-    ret     nz                      ; still sounding
-    ;; fall through: duration hit zero, fetch the next event
+    ret     nz
 
 _seq_fetch:
     ld      l, SEQ_PTR_L (ix)
@@ -1659,7 +2239,7 @@ _seq_fetch_loop:
 
     cp      #SEQ_OP_END
     jr      nz, _seq_not_end
-    ld      l, SEQ_LOOP_L (ix)      ; loop back and keep decoding
+    ld      l, SEQ_LOOP_L (ix)
     ld      h, SEQ_LOOP_H (ix)
     jr      _seq_fetch_loop
 
@@ -1678,8 +2258,21 @@ _seq_not_rest:
     ld      a, (hl)
     inc     hl
     push    hl
+    ld      c, a
+    ld      a, SEQ_TYPE (ix)
+    cp      #SEQ_TYPE_SSG
+    jr      nz, _sni_fm
+    ld      a, c
+    and     #0x03
+    ld      SEQ_CARMASK (ix), a     ; Switch SSG mode (0=tone, 1=noise, 2=both)
+    jr      _sni_done
+_sni_fm:
+    or      a
+    jr      nz, _sni_done
+    ld      a, c
     call    seq_load_instrument
     call    seq_apply_volume
+_sni_done:
     pop     hl
     jr      _seq_fetch_loop
 
@@ -1689,9 +2282,6 @@ _seq_not_inst:
     ld      a, (hl)
     inc     hl
     ld      SEQ_VOL (ix), a
-    ld      a, SEQ_TYPE (ix)
-    or      a
-    jr      nz, _seq_fetch_loop     ; drums carry volume in the trigger
     push    hl
     call    seq_apply_volume
     pop     hl
@@ -1719,27 +2309,33 @@ _seq_pan_done:
 _seq_not_pan:
     cp      #SEQ_OP_TIE
     jr      nz, _seq_note
-    ld      a, (hl)                 ; hold the sounding note, no retrigger
+    ld      a, (hl)
     inc     hl
     ld      SEQ_DUR (ix), a
     jr      _seq_store_ptr
 
 _seq_note:
-    ld      c, a                    ; C = note index
+    ld      c, a
     ld      a, (hl)
     inc     hl
     ld      SEQ_DUR (ix), a
     push    hl
     ld      a, SEQ_TYPE (ix)
-    or      a
-    jr      nz, _seq_note_drum
+    cp      #SEQ_TYPE_FM
+    jr      z, _sn_fm
+    cp      #SEQ_TYPE_DRUM
+    jr      z, _sn_drum
+    ld      a, c
+    call    seq_ssg_note_on
+    jr      _sn_done
+_sn_fm:
     ld      a, c
     call    seq_note_on
-    jr      _seq_note_done
-_seq_note_drum:
+    jr      _sn_done
+_sn_drum:
     ld      a, c
     call    seq_drum_trigger
-_seq_note_done:
+_sn_done:
     pop     hl
 
 _seq_store_ptr:
@@ -1747,20 +2343,15 @@ _seq_store_ptr:
     ld      SEQ_PTR_H (ix), h
     ret
 
-;;; Key on note A on this track's FM channel (IX = track state)
+;;; FM Note On (A = note 0..84)
 seq_note_on:
     push    bc
     push    de
     push    hl
 
-    ;; Stash the note index first: seq_apply_volume clobbers A (it preserves
-    ;; BC, so C is a safe place to keep it).
     ld      c, a
-
-    ;; Refresh carrier levels so a volume change lands on this note
     call    seq_apply_volume
 
-    ;; Look up block|fnum_hi, fnum_lo
     ld      l, c
     ld      h, #0
     add     hl, hl
@@ -1770,12 +2361,11 @@ seq_note_on:
     inc     hl
     ld      e, (hl)
 
-    ;; Retrigger: key off, then set the frequency, then key on
     ld      b, #REG_FM_KEYON
     ld      a, SEQ_KEYON (ix)
     call    ym_write_a
 
-    ld      a, #REG_FM_FNUM_HI      ; must precede the low byte
+    ld      a, #REG_FM_FNUM_HI
     add     a, SEQ_CHOFF (ix)
     ld      b, a
     ld      a, d
@@ -1788,7 +2378,7 @@ seq_note_on:
 
     ld      b, #REG_FM_KEYON
     ld      a, SEQ_KEYON (ix)
-    or      #0xF0                   ; all four operators
+    or      #0xF0
     call    ym_write_a
 
     pop     hl
@@ -1796,11 +2386,126 @@ seq_note_on:
     pop     bc
     ret
 
-;;; Key off this track's FM channel (IX = track state); drums ring out
+;;; SSG Note On (A = note 0..84, IX = SSG track, SEQ_CH = 0..2)
+seq_ssg_note_on:
+    push    bc
+    push    de
+    push    hl
+
+    ld      c, a                    ; C = note index
+    ld      a, SEQ_CH (ix)
+    cp      #3
+    jp      nc, _ssg_on_done
+
+    ;; Update mixer bits for channel ch (bit ch = tone disable, bit ch+3 = noise disable)
+    call    chan_bit                ; A = 1 << ch (tone mask)
+    ld      d, a                    ; D = tone bit
+    add     a, a
+    add     a, a
+    add     a, a                    ; A = 1 << (ch + 3) (noise mask)
+    ld      e, a                    ; E = noise bit
+
+    ;; Disable both first (set both bits), then enable per SEQ_CARMASK mode
+    ld      a, (ssg_mixer)
+    or      d
+    or      e
+    ld      b, a                    ; B = mixer with this ch muted
+    ld      a, SEQ_CARMASK (ix)
+    cp      #1
+    jr      z, _ssg_mode_noise
+    cp      #2
+    jr      z, _ssg_mode_both
+
+    ;; Mode 0: Tone only -> clear tone bit D
+    ld      a, d
+    cpl
+    and     b
+    jr      _ssg_wr_mixer
+
+_ssg_mode_noise:
+    ;; Mode 1: Noise only -> clear noise bit E, write noise period = note & 0x1F
+    push    bc
+    ld      b, #REG_SSG_NOISE
+    ld      a, c
+    and     #0x1F
+    call    ym_write_a
+    pop     bc
+    ld      a, e
+    cpl
+    and     b
+    jr      _ssg_wr_mixer
+
+_ssg_mode_both:
+    ;; Mode 2: Tone + Noise -> clear both D and E, set noise period = 12
+    push    bc
+    ld      b, #REG_SSG_NOISE
+    ld      a, #12
+    call    ym_write_a
+    pop     bc
+    ld      a, d
+    or      e
+    cpl
+    and     b
+
+_ssg_wr_mixer:
+    ld      (ssg_mixer), a
+    ld      b, #REG_SSG_MIXER
+    call    ym_write_a
+
+    ;; Write 12-bit tone period unless pure noise mode
+    ld      a, SEQ_CARMASK (ix)
+    cp      #1
+    jr      z, _ssg_set_vol
+
+    ld      l, c
+    ld      h, #0
+    add     hl, hl
+    ld      de, #ssg_note_table
+    add     hl, de
+    ld      e, (hl)                 ; Fine (low 8 bits)
+    inc     hl
+    ld      d, (hl)                 ; Coarse (high 4 bits)
+
+    ld      a, SEQ_CH (ix)
+    add     a, a                    ; ch * 2 -> 0, 2, 4
+    ld      b, a
+    ld      a, e
+    call    ym_write_a
+    inc     b                       ; 1, 3, 5
+    ld      a, d
+    call    ym_write_a
+
+_ssg_set_vol:
+    ld      a, #1
+    ld      SEQ_KEYON (ix), a
+    call    seq_ssg_apply_vol
+
+_ssg_on_done:
+    pop     hl
+    pop     de
+    pop     bc
+    ret
+
+;;; Note Off (FM key off or SSG mute; drums ring out)
 seq_note_off:
     ld      a, SEQ_TYPE (ix)
-    or      a
+    cp      #SEQ_TYPE_FM
+    jr      z, _sno_fm
+    cp      #SEQ_TYPE_SSG
     ret     nz
+    ;; SSG mute
+    xor     a
+    ld      SEQ_KEYON (ix), a
+    push    bc
+    ld      a, #REG_SSG_A_VOL
+    add     a, SEQ_CH (ix)
+    ld      b, a
+    xor     a
+    call    ym_write_a
+    pop     bc
+    ret
+
+_sno_fm:
     push    bc
     ld      b, #REG_FM_KEYON
     ld      a, SEQ_KEYON (ix)
@@ -1808,7 +2513,7 @@ seq_note_off:
     pop     bc
     ret
 
-;;; Trigger ADPCM-A sample A on this track's fixed channel (IX = track state)
+;;; Trigger ADPCM-A drum sample A (0..255) on track's reserved channel
 seq_drum_trigger:
     push    bc
     push    de
@@ -1816,7 +2521,6 @@ seq_drum_trigger:
 
     ld      c, SEQ_CH (ix)
 
-    ;; HL = &sfx_table[sample]
     ld      l, a
     ld      h, #0
     add     hl, hl
@@ -1824,9 +2528,8 @@ seq_drum_trigger:
     ld      de, #sfx_table
     add     hl, de
 
-    ;; Stop the channel before repointing it
     ld      a, c
-    call    seq_channel_bit         ; A = 1 << channel
+    call    chan_bit
     or      #0x80
     ld      b, #REG_ADPCM_A_CTRL
     call    ym_write_b
@@ -1855,21 +2558,52 @@ seq_drum_trigger:
     ld      a, (hl)
     call    ym_write_b
 
-    ;; Pan centre, level from the track volume (ADPCM-A level is 0-31, and
-    ;; louder is a larger value - the inverse of FM attenuation)
+    ;; Scale drum volume (0..31) by seq_ssg_scale (0..15) so music fades fade drums too
+    ld      a, SEQ_VOL (ix)
+    cp      #32
+    jr      c, _sdt_vok
+    ld      a, #31
+_sdt_vok:
+    ld      d, a
+    ld      a, (seq_ssg_scale)
+    or      a
+    jr      z, _sdt_vzero
+    cp      #15
+    jr      z, _sdt_vfull
+    inc     a
+    ld      b, a
+    ld      hl, #0
+    ld      e, d
+    ld      d, #0
+_sdt_vmul:
+    add     hl, de
+    djnz    _sdt_vmul
+    srl     h
+    rr      l
+    srl     h
+    rr      l
+    srl     h
+    rr      l
+    srl     h
+    rr      l
+    ld      a, l
+    jr      _sdt_vwr
+_sdt_vzero:
+    xor     a
+    jr      _sdt_vwr
+_sdt_vfull:
+    ld      a, d
+_sdt_vwr:
+    or      #0xC0                   ; Center pan
+    ld      d, a
     ld      a, #REG_ADPCM_A1_PAN_VOL
     add     a, c
     ld      b, a
-    ld      a, SEQ_VOL (ix)
-    cp      #32
-    jr      c, _seq_drum_level
-    ld      a, #31
-_seq_drum_level:
-    or      #0xC0                   ; both speakers
+    ld      a, d
     call    ym_write_b
 
     ld      a, c
-    call    seq_channel_bit
+    call    chan_bit
     ld      b, #REG_ADPCM_A_CTRL
     call    ym_write_b
 
@@ -1878,31 +2612,11 @@ _seq_drum_level:
     pop     bc
     ret
 
-;;; A = channel 0-5 -> A = 1 << channel
-seq_channel_bit:
-    push    bc
-    ld      b, a
-    ld      a, #1
-_seq_bit_shift:
-    dec     b                       ; b = -1 (sign set) once the shift is done
-    jp      m, _seq_bit_done
-    add     a, a
-    jr      _seq_bit_shift
-_seq_bit_done:
-    pop     bc
-    ret
-
-;;; Stop the song and silence its channels
+;;; Stop sequenced song and silence FM, SSG, and reserved drum channels
 seq_stop:
     call    seq_stop_quiet
-    push    bc
-    ld      b, #REG_TIMER_FLAGS
-    ld      a, #0x30                ; reset flags, timers off
-    call    ym_write_a
-    pop     bc
-    ret
+    jp      timer_b_stop
 
-;;; Silence tracks without touching the timer (used when restarting)
 seq_stop_quiet:
     push    bc
     push    de
@@ -1926,16 +2640,27 @@ _seq_stopq_track:
     djnz    _seq_stopq_track
 
 _seq_stopq_clear:
+    ;; Stop reserved drum channels cleanly and release reservation
+    ld      a, (seq_drum_mask)
+    or      a
+    jr      z, _seq_stopq_nodrum
+    or      #0x80
+    ld      b, #REG_ADPCM_A_CTRL
+    call    ym_write_b
+    xor     a
+    ld      (seq_drum_mask), a
+_seq_stopq_nodrum:
+    call    ssg_mute_all
     xor     a
     ld      (seq_active), a
+    ld      (seq_paused), a
     ld      (seq_ntracks), a
 _seq_stopq_done:
     pop     de
     pop     bc
     ret
 
-;;; Block|F-number-high, F-number-low for note indices 0..84 (C1..C8).
-;;; Generated by tools/ngsong.py: fnum = freq * 2^20 / (8MHz/144) / 2^(block-1)
+;;; FM Note Table: Block|F-num-hi, F-num-lo for note indices 0..84 (C1..C8)
 seq_note_table:
     .byte   0x04, 0xD3          ;   0: C1
     .byte   0x0A, 0x8E          ;   1: C+1
@@ -2023,64 +2748,198 @@ seq_note_table:
     .byte   0x3C, 0x8D          ;  83: B7
     .byte   0x3C, 0xD3          ;  84: C8
 
+;;; SSG Note Table: 12-bit period (fine, coarse) for C1..C8 (125000 Hz / freq)
+ssg_note_table:
+    .byte   0xEE, 0x0E          ;   0: C1
+    .byte   0x18, 0x0E          ;   1: C+1
+    .byte   0x4D, 0x0D          ;   2: D1
+    .byte   0x8E, 0x0C          ;   3: D+1
+    .byte   0xDA, 0x0B          ;   4: E1
+    .byte   0x2F, 0x0B          ;   5: F1
+    .byte   0x8F, 0x0A          ;   6: F+1
+    .byte   0xF7, 0x09          ;   7: G1
+    .byte   0x68, 0x09          ;   8: G+1
+    .byte   0xE1, 0x08          ;   9: A1
+    .byte   0x61, 0x08          ;  10: A+1
+    .byte   0xE9, 0x07          ;  11: B1
+    .byte   0x77, 0x07          ;  12: C2
+    .byte   0x0C, 0x07          ;  13: C+2
+    .byte   0xA7, 0x06          ;  14: D2
+    .byte   0x47, 0x06          ;  15: D+2
+    .byte   0xED, 0x05          ;  16: E2
+    .byte   0x98, 0x05          ;  17: F2
+    .byte   0x47, 0x05          ;  18: F+2
+    .byte   0xFC, 0x04          ;  19: G2
+    .byte   0xB4, 0x04          ;  20: G+2
+    .byte   0x70, 0x04          ;  21: A2
+    .byte   0x31, 0x04          ;  22: A+2
+    .byte   0xF4, 0x03          ;  23: B2
+    .byte   0xBC, 0x03          ;  24: C3
+    .byte   0x86, 0x03          ;  25: C+3
+    .byte   0x53, 0x03          ;  26: D3
+    .byte   0x24, 0x03          ;  27: D+3
+    .byte   0xF6, 0x02          ;  28: E3
+    .byte   0xCC, 0x02          ;  29: F3
+    .byte   0xA4, 0x02          ;  30: F+3
+    .byte   0x7E, 0x02          ;  31: G3
+    .byte   0x5A, 0x02          ;  32: G+3
+    .byte   0x38, 0x02          ;  33: A3
+    .byte   0x18, 0x02          ;  34: A+3
+    .byte   0xFA, 0x01          ;  35: B3
+    .byte   0xDE, 0x01          ;  36: C4
+    .byte   0xC3, 0x01          ;  37: C+4
+    .byte   0xAA, 0x01          ;  38: D4
+    .byte   0x92, 0x01          ;  39: D+4
+    .byte   0x7B, 0x01          ;  40: E4
+    .byte   0x66, 0x01          ;  41: F4
+    .byte   0x52, 0x01          ;  42: F+4
+    .byte   0x3F, 0x01          ;  43: G4
+    .byte   0x2D, 0x01          ;  44: G+4
+    .byte   0x1C, 0x01          ;  45: A4
+    .byte   0x0C, 0x01          ;  46: A+4
+    .byte   0xFD, 0x00          ;  47: B4
+    .byte   0xEF, 0x00          ;  48: C5
+    .byte   0xE1, 0x00          ;  49: C+5
+    .byte   0xD5, 0x00          ;  50: D5
+    .byte   0xC9, 0x00          ;  51: D+5
+    .byte   0xBE, 0x00          ;  52: E5
+    .byte   0xB3, 0x00          ;  53: F5
+    .byte   0xA9, 0x00          ;  54: F+5
+    .byte   0x9F, 0x00          ;  55: G5
+    .byte   0x96, 0x00          ;  56: G+5
+    .byte   0x8E, 0x00          ;  57: A5
+    .byte   0x86, 0x00          ;  58: A+5
+    .byte   0x7F, 0x00          ;  59: B5
+    .byte   0x77, 0x00          ;  60: C6
+    .byte   0x71, 0x00          ;  61: C+6
+    .byte   0x6A, 0x00          ;  62: D6
+    .byte   0x64, 0x00          ;  63: D+6
+    .byte   0x5F, 0x00          ;  64: E6
+    .byte   0x59, 0x00          ;  65: F6
+    .byte   0x54, 0x00          ;  66: F+6
+    .byte   0x50, 0x00          ;  67: G6
+    .byte   0x4B, 0x00          ;  68: G+6
+    .byte   0x47, 0x00          ;  69: A6
+    .byte   0x43, 0x00          ;  70: A+6
+    .byte   0x3F, 0x00          ;  71: B6
+    .byte   0x3C, 0x00          ;  72: C7
+    .byte   0x38, 0x00          ;  73: C+7
+    .byte   0x35, 0x00          ;  74: D7
+    .byte   0x32, 0x00          ;  75: D+7
+    .byte   0x2F, 0x00          ;  76: E7
+    .byte   0x2D, 0x00          ;  77: F7
+    .byte   0x2A, 0x00          ;  78: F+7
+    .byte   0x28, 0x00          ;  79: G7
+    .byte   0x26, 0x00          ;  80: G+7
+    .byte   0x24, 0x00          ;  81: A7
+    .byte   0x22, 0x00          ;  82: A+7
+    .byte   0x20, 0x00          ;  83: B7
+    .byte   0x1E, 0x00          ;  84: C8
 
-;;; === Data Section ===
-;;; Located in Z80 RAM (0xF800-0xFFFF)
+;;; === Patched Sample Tables (0x1800, seek=6144 in Makefiles) ===
+;;; progear_assets.py writes 1792 bytes to audio-tables.bin:
+;;;   0x1800..0x1BFF: sfx_table   (256 x 4 bytes)
+;;;   0x1C00..0x1EFF: music_table (128 x 6 bytes)
+    .org    0x1800
+
+sfx_table::
+    .ds     1024                ; 256 * 4 bytes
+
+music_table::
+    .ds     768                 ; 128 * 6 bytes
+
+;;; === Z80 RAM Data Section (0xF800 - 0xFFEB) ===
     .area   _DATA
 
-seq_song:
-    .ds     1                   ; index of the song that was started
-
-seq_active:
-    .ds     1                   ; 1 while a sequenced song is playing
-
-seq_ntracks:
+cmd_buf:
+    .ds     CMD_BUF_SIZE
+cmd_head:
     .ds     1
-
-seq_timer_b:
+cmd_tail:
     .ds     1
-
-seq_tracks:
-    .ds     SEQ_MAX_TRACKS * SEQ_SIZE
-
+cmd_state:
+    .ds     1
+cmd_op:
+    .ds     1
+cmd_arg1:
+    .ds     1
+nmi_expect_args:
+    .ds     1
+ack_seq:
+    .ds     1
 current_cmd:
     .ds     1
 
+timer_ctrl:
+    .ds     1
+ssg_mixer:
+    .ds     1
+
 adpcm_a_busy:
-    .ds     1                   ; Bit flags for busy channels
+    .ds     1
+adpcm_a_pan:
+    .ds     6
+adpcm_a_vol:
+    .ds     6
+seq_drum_mask:
+    .ds     1
+next_channel:
+    .ds     1
+pending_pan:
+    .ds     1
 
 current_music:
-    .ds     1                   ; Currently playing music index
-
+    .ds     1
+music_loop:
+    .ds     1
+music_paused:
+    .ds     1
+master_vol_15:
+    .ds     1
 master_volume:
     .ds     1
-
-pending_sfx:
+music_vol:
+    .ds     1
+fade_vol:
+    .ds     1
+eff_music_vol:
     .ds     1
 
-pending_music:
+fade_active:
+    .ds     1
+fade_frames:
+    .ds     1
+fade_remain:
+    .ds     1
+fade_start_v:
     .ds     1
 
-next_channel:
-    .ds     1                   ; Round-robin channel counter (0-5)
-
-music_paused:
-    .ds     1                   ; 1 if music is paused
-
-pending_pan:
-    .ds     1                   ; Pan value for next SFX (0x80=L, 0xC0=C, 0x40=R)
+seq_song:
+    .ds     1
+seq_active:
+    .ds     1
+seq_paused:
+    .ds     1
+seq_ntracks:
+    .ds     1
+seq_timer_b:
+    .ds     1
+seq_atten:
+    .ds     1
+seq_ssg_scale:
+    .ds     1
+seq_tmp_vol:
+    .ds     1
+seq_tracks:
+    .ds     SEQ_MAX_TRACKS * SEQ_SIZE
 
 fm_request:
-    .ds     1                   ; 1 = BIOS requested boot music (cmd 0x02)
-
+    .ds     1
 fm_active:
-    .ds     1                   ; 1 while the boot jingle is playing
-
+    .ds     1
 fm_cur_port:
-    .ds     1                   ; Port for fm_load_patch writes (0=A, 1=B)
-
+    .ds     1
 fm_cur_note:
-    .ds     1                   ; Note byte of the event being processed
-
+    .ds     1
 fm_tracks:
-    .ds     4 * TRK_SIZE        ; Sequencer track states
+    .ds     4 * TRK_SIZE

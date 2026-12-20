@@ -176,7 +176,7 @@ $(M_ROM): $(SDK_Z80_DRIVER) $(GEN_ASSETS_H) $(GEN_SONG) | $(BUILD_DIR)
 	sdld -n -i $(BUILD_DIR)/driver.ihx -b _CODE=0x0000 -b _DATA=0xF800 $(BUILD_DIR)/driver.rel
 	sdobjcopy -I ihex -O binary $(BUILD_DIR)/driver.ihx $@
 	@if [ -f $(GEN_M1_TABLES) ]; then \
-		dd if=$(GEN_M1_TABLES) of=$@ bs=1 seek=2048 conv=notrunc status=none 2>/dev/null || true; \
+		dd if=$(GEN_M1_TABLES) of=$@ bs=1 seek=6144 conv=notrunc status=none 2>/dev/null || true; \
 	fi
 	@if [ -f $(GEN_SONG) ]; then \
 		dd if=$(GEN_SONG) of=$@ bs=1 seek=8192 conv=notrunc status=none 2>/dev/null || true; \

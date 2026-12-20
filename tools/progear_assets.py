@@ -1707,31 +1707,30 @@ def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info, palette_reg
 
 def generate_z80_sample_tables(sfx_info_list, music_info_list):
     """
-    Generate binary sample tables for Z80 driver.
-    Returns: bytes to be written at a known offset in M-ROM
+    Generate binary sample tables for Z80 driver (patched at 0x1800 in M1 ROM).
 
-    SFX table format (32 entries, 4 bytes each):
+    SFX table format (256 entries, 4 bytes each = 1024 bytes):
         start_addr_l, start_addr_h, stop_addr_l, stop_addr_h
 
-    Music table format (32 entries, 6 bytes each):
+    Music table format (128 entries, 6 bytes each = 768 bytes):
         start_addr_l, start_addr_h, stop_addr_l, stop_addr_h, delta_n_l, delta_n_h
     """
-    # SFX table: 32 entries * 4 bytes = 128 bytes
-    sfx_table = bytearray(128)
+    # SFX table: 256 entries * 4 bytes = 1024 bytes (0x1800..0x1BFF)
+    sfx_table = bytearray(256 * 4)
     for sfx in sfx_info_list:
         idx = sfx['index']
-        if idx < 32:
+        if idx < 256:
             offset = idx * 4
             sfx_table[offset] = sfx['start_addr_l']
             sfx_table[offset + 1] = sfx['start_addr_h']
             sfx_table[offset + 2] = sfx['stop_addr_l']
             sfx_table[offset + 3] = sfx['stop_addr_h']
 
-    # Music table: 32 entries * 6 bytes = 192 bytes
-    music_table = bytearray(192)
+    # Music table: 128 entries * 6 bytes = 768 bytes (0x1C00..0x1EFF)
+    music_table = bytearray(128 * 6)
     for music in music_info_list:
         idx = music['index']
-        if idx < 32:
+        if idx < 128:
             offset = idx * 6
             music_table[offset] = music['start_addr_l']
             music_table[offset + 1] = music['start_addr_h']
@@ -2457,8 +2456,8 @@ def main():
     audio_offset = 0
 
     for i, sfx_def in enumerate(sound_effects_config):
-        if i >= 255:
-            print("Warning: Maximum 255 sound effects supported, ignoring extras", file=sys.stderr)
+        if i >= 256:
+            print("Warning: Maximum 256 sound effects supported, ignoring extras", file=sys.stderr)
             break
         try:
             adpcm_data, sfx_info = process_sound_effect(sfx_def, yaml_dir, i, audio_offset)
@@ -2474,8 +2473,8 @@ def main():
             sys.exit(1)
 
     for i, music_def in enumerate(music_config):
-        if i >= 255:
-            print("Warning: Maximum 255 music tracks supported, ignoring extras", file=sys.stderr)
+        if i >= 128:
+            print("Warning: Maximum 128 music tracks supported, ignoring extras", file=sys.stderr)
             break
         try:
             adpcm_data, music_info = process_music(music_def, yaml_dir, i, audio_offset)

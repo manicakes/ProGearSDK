@@ -18,9 +18,9 @@ Song header:
     byte  timer_b      YM2610 Timer B reload for one tick
     byte  n_tracks
     per track (7 bytes):
-        byte  type     0 = FM, 1 = ADPCM-A drum
-        byte  channel  FM 0-3, or ADPCM-A channel 0-5
-        byte  inst     initial FM patch index
+        byte  type     0 = FM, 1 = ADPCM-A drum, 2 = SSG (AY-3-8910)
+        byte  channel  FM 0-3, ADPCM-A channel 0-5, or SSG 0-2
+        byte  inst     initial FM patch index, or SSG mode (0=tone, 1=noise, 2=both)
         word  stream   absolute pointer to the event stream
         word  loop     absolute pointer to resume at after the end marker
 
@@ -92,6 +92,7 @@ OP_END = 0xFF
 NOTE_MAX = 84
 
 PAN_VALUES = {"right": 0x40, "left": 0x80, "center": 0xC0, "centre": 0xC0}
+SSG_MODES = {"tone": 0, "noise": 1, "both": 2, "tone_noise": 2}
 
 SEMITONES = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}
 
@@ -126,6 +127,17 @@ def build_note_table():
         block, fnum = fnum_block(NOTE_BASE_MIDI + i)
         table.append(((block & 7) << 3) | ((fnum >> 8) & 7))
         table.append(fnum & 0xFF)
+    return bytes(table)
+
+
+def build_ssg_note_table():
+    """Build 12-bit YM2610 SSG tone period table (fine, coarse) for C1..C8."""
+    table = bytearray()
+    for i in range(NOTE_MAX + 1):
+        freq = note_frequency(NOTE_BASE_MIDI + i)
+        tp = max(1, min(4095, int(round(125000.0 / freq))))
+        table.append(tp & 0xFF)
+        table.append((tp >> 8) & 0x0F)
     return bytes(table)
 
 
@@ -469,7 +481,14 @@ def compile_song(doc, report=False, sfx_index=None):
             parser = MMLParser(spec.get("mml", ""), tpb)
         elif channel.startswith("drum"):
             ttype, hw = 1, int(channel[4:] or 0)
+            if not 0 <= hw <= 5:
+                raise ValueError(f"drum channel {hw} out of range 0-5")
             parser = MMLParser(spec.get("mml", ""), tpb, drum_map=drum_map)
+        elif channel.startswith("ssg"):
+            ttype, hw = 2, int(channel[3:])
+            if not 0 <= hw <= 2:
+                raise ValueError(f"SSG channel {hw} out of range 0-2")
+            parser = MMLParser(spec.get("mml", ""), tpb)
         else:
             raise ValueError(f"unknown channel '{channel}'")
 
@@ -478,12 +497,26 @@ def compile_song(doc, report=False, sfx_index=None):
 
         prelude = []
         if "volume" in spec:
-            prelude.append(("vol", spec["volume"]))
-        if "pan" in spec:
+            vol = int(spec["volume"])
+            if ttype == 2:
+                vol = max(0, min(15, vol))
+            prelude.append(("vol", vol))
+        if "pan" in spec and ttype == 0:
             prelude.append(("pan", PAN_VALUES[spec["pan"]]))
         events = prelude + events
 
-        inst = inst_index.get(spec.get("instrument"), 0) if ttype == 0 else 0
+        if ttype == 0:
+            inst = inst_index.get(spec.get("instrument"), 0)
+        elif ttype == 2:
+            mode_val = spec.get("mode", "tone")
+            if isinstance(mode_val, int):
+                inst = mode_val & 3
+            elif str(mode_val).lower() in SSG_MODES:
+                inst = SSG_MODES[str(mode_val).lower()]
+            else:
+                raise ValueError(f"unknown SSG mode '{mode_val}'")
+        else:
+            inst = 0
         tracks.append({
             "type": ttype, "hw": hw, "inst": inst,
             "events": events, "name": spec.get("name", channel),
@@ -538,8 +571,13 @@ def compile_song(doc, report=False, sfx_index=None):
         print(f"length: {tracks[0]['ticks']} ticks = {beats:.0f} beats "
               f"= {beats / 4:.0f} bars, {beats * 60 / actual_bpm:.1f} s per loop")
         for t, stream in zip(tracks, streams):
-            print(f"  {t['name']:10s} {t['type'] and 'drum' or 'FM ' + str(t['hw']):5s} "
-                  f"{len(stream):5d} bytes")
+            if t["type"] == 0:
+                ch_label = f"FM {t['hw']}"
+            elif t["type"] == 1:
+                ch_label = f"DR {t['hw']}"
+            else:
+                ch_label = f"SSG{t['hw']}"
+            print(f"  {t['name']:10s} {ch_label:5s} {len(stream):5d} bytes")
         print(f"total: {len(blob)} bytes at 0x{SONG_BASE:04X} "
               f"(vs ~{beats * 60 / actual_bpm * 9250:,.0f} bytes as streamed ADPCM)")
 

@@ -122,7 +122,7 @@ $(M_ROM): $(SDK_Z80_DRIVER) $(GEN_ASSETS_H) | $(BUILD_DIR)
 	sdld -n -i $(BUILD_DIR)/driver.ihx -b _CODE=0x0000 -b _DATA=0xF800 $(BUILD_DIR)/driver.rel
 	sdobjcopy -I ihex -O binary $(BUILD_DIR)/driver.ihx $@
 	@if [ -f $(GEN_M1_TABLES) ]; then \
-		dd if=$(GEN_M1_TABLES) of=$@ bs=1 seek=2048 conv=notrunc status=none 2>/dev/null || true; \
+		dd if=$(GEN_M1_TABLES) of=$@ bs=1 seek=6144 conv=notrunc status=none 2>/dev/null || true; \
 	fi
 	truncate -s 64K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=65536 count=0
 	rm -f $(BUILD_DIR)/driver.rel $(BUILD_DIR)/driver.ihx $(BUILD_DIR)/driver.sym $(BUILD_DIR)/driver.map $(BUILD_DIR)/driver.noi

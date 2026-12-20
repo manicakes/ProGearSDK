@@ -6,27 +6,37 @@
 
 /**
  * @file ng_audio.h
- * @brief NeoGeo audio system - ADPCM-A (SFX) and ADPCM-B (Music) playback
+ * @brief NeoGeo YM2610 audio system (ADPCM-A SFX, ADPCM-B music, FM+SSG songs).
  *
- * This module provides:
- * - Sound effect playback via ADPCM-A (6 channels, 18.5kHz, short samples)
- * - Music playback via ADPCM-B (1 channel, variable rate, long samples, looping)
+ * Driven by the ProGearSDK Z80 driver (hal/z80/driver.s) with an NMI ring
+ * buffer, sequence-tagged ACKs (zero false repeated-command ACKs), ADPCM-A
+ * drum channel reservation, 3-channel SSG support, and hardware Timer A 60Hz
+ * smooth music fades.
  *
  * Audio Command Protocol (68k -> Z80):
- * - 0x10-0x1F: Play SFX 0-15 (center pan)
- * - 0x20-0x2F: Play music 0-15 (looping)
- * - 0x30: Stop music
- * - 0x40-0x4F: Play SFX 16-31 (center pan)
- * - 0x50-0x5F: Play music 16-31 (looping)
- * - 0x60-0x65: Stop SFX channel 0-5
- * - 0x66-0x6B: Set channel 0-5 volume (next byte = volume 0-31)
- * - 0x6C: Set music volume (next byte = volume 0-255)
+ * - 0x01: BIOS slot switch (SNK mandatory)
+ * - 0x02: BIOS eyecatcher boot jingle
+ * - 0x03: BIOS soft reset
+ * - 0x30: Stop music (ADPCM-B and sequenced song)
+ * - 0x31: Pause music (ADPCM-B or sequenced song)
+ * - 0x32: Resume music (ADPCM-B or sequenced song)
+ * - 0x33: Stop sequenced song only
+ * - 0x38-0x3D: Stop SFX channel 0-5
+ * - 0x3E: Stop all non-drum SFX channels
+ * - 0x40, idx: Play SFX 0-255 (center pan)
+ * - 0x41, idx: Play SFX 0-255 (left pan)
+ * - 0x42, idx: Play SFX 0-255 (right pan)
+ * - 0x44, idx: Play ADPCM-B music 0-127 (looping)
+ * - 0x45, idx: Play ADPCM-B music 0-127 (one-shot)
+ * - 0x46, idx: Play sequenced FM+SSG+Drum song 0-15
+ * - 0x48, vol: Set music volume 0-255 (ADPCM-B + sequenced FM/SSG/drums)
+ * - 0x49, frames: Fade music out over 1-255 frames (60Hz Timer A)
+ * - 0x4A, frames: Fade music in over 1-255 frames (60Hz Timer A)
+ * - 0x60, ch, vol: Set ADPCM-A channel 0-5 volume 0-31
+ * - 0x61, lo, hi: Set ADPCM-B Delta-N pitch live
+ * - 0x62, idx, pan: Play SFX 0-255 with explicit pan
  * - 0x70: Stop all audio
- * - 0x80-0x8F: Set master volume (0-15)
- * - 0xC0-0xCF: Play SFX 0-15 (left pan)
- * - 0xD0-0xDF: Play SFX 0-15 (right pan)
- * - 0xE0-0xEF: Play SFX 16-31 (left pan)
- * - 0xF0-0xFF: Play SFX 16-31 (right pan)
+ * - 0x80-0x8F: Set master volume 0-15
  */
 
 #ifndef NG_AUDIO_H
@@ -37,15 +47,21 @@
 /**
  * @defgroup audio Audio System
  * @ingroup hal
- * @brief ADPCM-A sound effects and ADPCM-B music playback.
+ * @brief ADPCM-A SFX, ADPCM-B music, and YM2610 FM+SSG sequenced songs.
  * @{
  */
 
-/* Maximum number of sound effects and music tracks */
-#define NG_AUDIO_MAX_SFX      32
-#define NG_AUDIO_MAX_MUSIC    32
+/* Maximum number of sound effects, streamed music, and sequenced songs */
+#define NG_AUDIO_MAX_SFX      256
+#define NG_AUDIO_MAX_MUSIC    128
 #define NG_AUDIO_MAX_SONGS    16
-#define NG_AUDIO_MAX_CHANNELS 6 /* ADPCM-A channels for SFX */
+#define NG_AUDIO_MAX_CHANNELS 6 /* ADPCM-A channels for SFX / drums */
+
+/* Common ADPCM-B Delta-N values (delta_n = sample_rate * 65536 / 55555) */
+#define NG_ADPCMB_DELTA_44100 0xCCCDu
+#define NG_ADPCMB_DELTA_22050 0x6666u
+#define NG_ADPCMB_DELTA_18500 0x5555u
+#define NG_ADPCMB_DELTA_11025 0x3333u
 
 /* Audio types for scene/actor binding */
 typedef enum {
@@ -66,7 +82,7 @@ typedef enum {
  */
 typedef struct {
     const char *name; /* Sound name for debugging */
-    u8 index;         /* SFX index (0-31) */
+    u8 index;         /* SFX index (0-255) */
 } NGSfxAsset;
 
 /**
@@ -75,7 +91,7 @@ typedef struct {
  */
 typedef struct {
     const char *name; /* Music name for debugging */
-    u8 index;         /* Music index (0-31) */
+    u8 index;         /* Music index (0-127) */
 } NGMusicAsset;
 
 /* ============================================================================
@@ -83,8 +99,8 @@ typedef struct {
  * ========================================================================== */
 
 /**
- * Initialize the audio system
- * Call once at startup after BIOS init
+ * Initialize the audio system.
+ * Resets the Z80 driver and sets master and music volumes to maximum.
  */
 void NGAudioInit(void);
 
@@ -93,108 +109,95 @@ void NGAudioInit(void);
  * ========================================================================== */
 
 /**
- * Play a sound effect
- * Uses auto-channel assignment (first free channel)
- *
- * @param sfx_index Sound effect index (0-31)
+ * Play a sound effect on the next free non-drum ADPCM-A channel (center pan).
+ * @param sfx_index Sound effect index (0-255)
  */
 void NGSfxPlay(u8 sfx_index);
 
 /**
- * Play a sound effect with specific pan
- *
- * @param sfx_index Sound effect index (0-31)
+ * Play a sound effect with stereo panning.
+ * @param sfx_index Sound effect index (0-255)
  * @param pan Pan position (NG_PAN_LEFT, NG_PAN_CENTER, NG_PAN_RIGHT)
  */
 void NGSfxPlayPan(u8 sfx_index, NGPan pan);
 
-/**
- * Play a sound effect from an asset
- *
- * @param sfx Pointer to sound effect asset
- */
+/** Play a sound effect from a generated asset struct. */
 static inline void NGSfxPlayAsset(const NGSfxAsset *sfx) {
     NGSfxPlay(sfx->index);
 }
 
-/**
- * Stop a specific SFX channel
- *
- * @param channel Channel to stop (0-5)
- */
+/** Stop a specific ADPCM-A channel (0-5). */
 void NGSfxStopChannel(u8 channel);
 
-/**
- * Stop all sound effects
- */
+/** Stop all non-drum SFX channels (preserves sequenced song drums). */
 void NGSfxStopAll(void);
 
 /* ============================================================================
- * Music (ADPCM-B)
+ * Music (ADPCM-B Streamed & YM2610 FM+SSG Sequenced Songs)
  * ========================================================================== */
 
 /**
- * Play background music (looping)
- *
- * @param music_index Music index (0-31)
- */
-/**
- * Play a sequenced song on the YM2610's FM channels.
- *
- * Sequenced songs are note data held in M1 ROM (a few KB per song, regardless
- * of length) rather than streamed samples, so they cost essentially no V-ROM.
- * Compile them with tools/ngsong.py; drums still come from ADPCM-A samples.
- *
- * Starting a song stops any streamed music and vice versa - both use the
- * YM2610 timer and the same conceptual "music" slot.
- *
+ * Play a sequenced song on YM2610 FM (4ch), SSG (3ch), and ADPCM-A drums.
+ * Starting a song stops any streamed ADPCM-B music.
  * @param song_index Song index (0 to NG_AUDIO_MAX_SONGS-1)
  */
 void NGSongPlay(u8 song_index);
 
-/**
- * Stop the sequenced song, if one is playing.
- */
+/** Stop the active sequenced song, if playing. */
 void NGSongStop(void);
 
+/**
+ * Play streamed ADPCM-B background music (looping).
+ * Stops any active sequenced song.
+ * @param music_index Music index (0-127)
+ */
 void NGMusicPlay(u8 music_index);
 
 /**
- * Play music from an asset
- *
- * @param music Pointer to music asset
+ * Play a streamed ADPCM-B sample once (one-shot, no repeat).
+ * Useful for voice clips, jingles, or pitched ADPCM-B SFX.
+ * @param music_index Music/sample index (0-127)
  */
+void NGMusicPlayOneShot(u8 music_index);
+
+/** Play streamed music from a generated asset struct. */
 static inline void NGMusicPlayAsset(const NGMusicAsset *music) {
     NGMusicPlay(music->index);
 }
 
 /**
- * Stop music playback
+ * Adjust ADPCM-B playback pitch live by writing Delta-N (sample_rate * 65536 / 55555).
+ * @param delta_n 16-bit Delta-N frequency step
  */
+void NGMusicSetPitch(u16 delta_n);
+
+/** Stop music playback (both streamed ADPCM-B and sequenced songs). */
 void NGMusicStop(void);
 
-/**
- * Pause music playback (can be resumed)
- */
+/** Pause active music playback (ADPCM-B or sequenced song). */
 void NGMusicPause(void);
 
-/**
- * Resume paused music
- */
+/** Resume paused music playback (ADPCM-B or sequenced song). */
 void NGMusicResume(void);
 
 /**
- * Check if music is currently playing
- *
- * @return 1 if playing, 0 if stopped
+ * Smoothly fade current music (ADPCM-B or sequenced song) out to silence and stop.
+ * Driven autonomously at 60Hz by YM2610 Timer A on the Z80 (zero 68k CPU cost).
+ * @param frames Fade duration in 60Hz frames (1-255)
  */
-u8 NGMusicIsPlaying(void);
+void NGMusicFadeOut(u8 frames);
 
 /**
- * Check if music is paused
- *
- * @return 1 if paused, 0 if not
+ * Smoothly fade current music in from silence to the configured music volume.
+ * Call right after NGMusicPlay() or NGSongPlay().
+ * @param frames Fade duration in 60Hz frames (1-255)
  */
+void NGMusicFadeIn(u8 frames);
+
+/** Check if any music (streamed or sequenced) is currently playing (1) or not (0). */
+u8 NGMusicIsPlaying(void);
+
+/** Check if music is currently paused (1) or not (0). */
 u8 NGMusicIsPaused(void);
 
 /* ============================================================================
@@ -202,31 +205,25 @@ u8 NGMusicIsPaused(void);
  * ========================================================================== */
 
 /**
- * Set master volume for all audio
- *
+ * Set master volume for all audio (ADPCM-A, ADPCM-B, FM, SSG).
  * @param volume Volume level (0-15, 0=silent, 15=max)
  */
 void NGAudioSetVolume(u8 volume);
 
 /**
- * Set volume for a specific ADPCM-A channel
- * Allows per-channel volume control for SFX.
- *
+ * Set volume for a specific ADPCM-A channel while preserving its stereo pan.
  * @param channel Channel number (0-5)
  * @param volume Volume level (0-31, 0=silent, 31=max)
  */
 void NGSfxSetChannelVolume(u8 channel, u8 volume);
 
 /**
- * Set ADPCM-B (music) volume independently
- *
+ * Set music volume independently (applies to ADPCM-B, FM, SSG, and song drums).
  * @param volume Volume level (0-255, 0=silent, 255=max)
  */
 void NGMusicSetVolume(u8 volume);
 
-/**
- * Stop all audio (SFX and music)
- */
+/** Stop all audio across every YM2610 channel. */
 void NGAudioStopAll(void);
 
 /* ============================================================================
@@ -234,17 +231,13 @@ void NGAudioStopAll(void);
  * ========================================================================== */
 
 /**
- * Send a raw command to the Z80 audio driver
- * Waits for acknowledgment before returning
- *
+ * Send a raw command byte to the Z80 audio driver and wait for ACK.
  * @param cmd Command byte to send
  */
 void NGAudioSendCommand(u8 cmd);
 
 /**
- * Send a command without waiting for acknowledgment
- * Use with caution - may cause command loss if sent too fast
- *
+ * Send a raw command byte without waiting for acknowledgment.
  * @param cmd Command byte to send
  */
 void NGAudioSendCommandAsync(u8 cmd);
@@ -253,18 +246,10 @@ void NGAudioSendCommandAsync(u8 cmd);
  * Audio State (for debugging/UI)
  * ========================================================================== */
 
-/**
- * Get current music track index
- *
- * @return Current music index (0-31) or 0xFF if none playing
- */
+/** Get current streamed music index (0-127), or 0xFF if none playing. */
 u8 NGAudioGetCurrentMusic(void);
 
-/**
- * Get current master volume
- *
- * @return Volume level (0-15)
- */
+/** Get current master volume (0-15). */
 u8 NGAudioGetVolume(void);
 
 /** @} */ /* end of audio group */

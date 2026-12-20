@@ -176,3 +176,25 @@ tracks:
     mml: |
       [h8 h8 h8 h8 h8 h8 h8 h8]15
       h8 h8 h8 h8 h8 h8 o4
+
+  # --- SSG square sparkle: octave pulse counter-harmony on YM2610 SSG Ch A -
+  - name: ssg_spark
+    channel: ssg0
+    mode: tone
+    volume: 7
+    octave: 5
+    mml: |
+      [
+        e8 r8 b8 r8 e8 r8 g8 r8
+        c8 r8 g8 r8 c8 r8 e8 r8
+        g8 r8 >d8 r8 <g8 r8 b8 r8
+        d8 r8 a8 r8 d8 r8 f+8 r8
+      ]2
+      c8 r8 g8 r8 c8 r8 g8 r8
+      d8 r8 a8 r8 d8 r8 a8 r8
+      e8 r8 b8 r8 e8 r8 b8 r8
+      e8 r8 b8 r8 >e8 r8 <b8 r8
+      e8 r8 b8 r8 e8 r8 g8 r8
+      c8 r8 g8 r8 c8 r8 e8 r8
+      g8 r8 >d8 r8 <g8 r8 b8 r8
+      d8 r8 a8 r8 d4 r4
