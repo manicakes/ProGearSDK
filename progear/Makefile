@@ -29,7 +29,7 @@ HAL_INC_DIR = ../hal/include
 LIBRARY = $(BUILD_DIR)/libprogearsdk.a
 
 # === Compiler Flags ===
-CFLAGS = -m68000 -Os -fomit-frame-pointer -ffreestanding
+CFLAGS = -m68000 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections
 CFLAGS += -Wall -Wextra -Wshadow -Wdouble-promotion -Wformat=2 -Wundef
 CFLAGS += -fno-common -Wconversion -Wno-sign-conversion
 CFLAGS += -I$(INC_DIR) -I$(CORE_INC_DIR) -I$(HAL_INC_DIR)

@@ -13,7 +13,7 @@ SECTIONS
     .text :
     {
         /* crt0.o MUST be first - contains vector table at address 0 */
-        */crt0.o(.text)
+        KEEP(*/crt0.o(.text))
         *(.text)
         *(.text.*)
         *(.rodata)

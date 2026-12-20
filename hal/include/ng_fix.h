@@ -161,6 +161,26 @@ void NGTextPrint(NGFixLayout layout, u8 palette, const char *str);
  * @param ... Format arguments
  */
 void NGTextPrintf(NGFixLayout layout, u8 palette, const char *fmt, ...);
+
+/**
+ * Fast unsigned 16-bit integer HUD printer (avoids printf format parsing and
+ * 32-bit division; writes directly to Fix VRAM using hardware DIVU.W).
+ * @param x Column (0-39)
+ * @param y Row (0-31)
+ * @param palette Palette index (0-15)
+ * @param value Value to print (0-65535)
+ * @param min_digits Minimum width with leading zeros (1-5; 0 = natural width)
+ */
+void NGFixPrintU16(u8 x, u8 y, u8 palette, u16 value, u8 min_digits);
+
+/**
+ * Fast signed 16-bit integer HUD printer (zero printf overhead).
+ * @param x Column (0-39)
+ * @param y Row (0-31)
+ * @param palette Palette index (0-15)
+ * @param value Value to print (-32768 to 32767)
+ */
+void NGFixPrintS16(u8 x, u8 y, u8 palette, s16 value);
 /** @} */
 
 /** @} */ /* end of fix group */

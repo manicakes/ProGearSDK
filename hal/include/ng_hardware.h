@@ -367,6 +367,21 @@ void NGAutoAnimSetDisable(u8 disabled);
 #endif
 
 /**
+ * Fast 16-bit signed multiply using hardware MULS.W (16x16 -> 32-bit).
+ */
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+static inline s32 NGMuls16(s16 a, s16 b) {
+    s32 res;
+    __asm__("muls.w %2, %0" : "=d"(res) : "0"(a), "d"(b) : "cc");
+    return res;
+}
+#else
+static inline s32 NGMuls16(s16 a, s16 b) {
+    return (s32)a * (s32)b;
+}
+#endif
+
+/**
  * Fast 16-bit unsigned multiply using hardware MULU.
  * The 68000 MULU takes 38-70 cycles but is faster than
  * software multiplication for larger values.

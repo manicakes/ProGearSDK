@@ -9,7 +9,7 @@
 // sin(i * 2 * PI / 256) * 65536 (16.16 fixed), 256 entries covering 0-360
 // degrees. Stored at full scale so NGSin/NGCos are a plain table lookup and
 // peak at exactly +/-FIX_ONE.
-static const fixed sin_table[256] = {
+const fixed ng_sin_table[256] = {
     0,      1608,   3216,   4821,   6424,   8022,   9616,   11204,  12785,  14359,  15924,  17479,
     19024,  20557,  22078,  23586,  25080,  26558,  28020,  29466,  30893,  32303,  33692,  35062,
     36410,  37736,  39040,  40320,  41576,  42806,  44011,  45190,  46341,  47464,  48559,  49624,
@@ -34,23 +34,73 @@ static const fixed sin_table[256] = {
     -6424,  -4821,  -3216,  -1608,
 };
 
-fixed NGSin(angle_t angle) {
-    return sin_table[angle];
-}
+// round(atan(i / 64.0) * 128.0 / pi) for i = 0..64 (max error < 0.69 deg)
+static const u8 atan_lut[65] = {
+    0,  1,  1,  2,  3,  3,  4,  4,  5,  6,  6,  7,  8,  8,  9,  9,  10, 11, 11, 12, 12, 13,
+    13, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 24,
+    25, 25, 25, 26, 26, 27, 27, 27, 28, 28, 29, 29, 29, 30, 30, 30, 31, 31, 31, 32, 32,
+};
 
-fixed NGCos(angle_t angle) {
-    return sin_table[(u8)(angle + 64)];
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+#define CORE_DIVU16(dividend, divisor, q, r)                              \
+    do {                                                                  \
+        u32 _d = (u32)(dividend);                                         \
+        __asm__("divu.w %1, %0" : "+d"(_d) : "d"((u16)(divisor)) : "cc"); \
+        (q) = (u16)_d;                                                    \
+        (r) = (u16)(_d >> 16);                                            \
+    } while (0)
+#else
+#define CORE_DIVU16(dividend, divisor, q, r) \
+    do {                                     \
+        u32 _d = (u32)(dividend);            \
+        u16 _v = (u16)(divisor);             \
+        (q) = (u16)(_d / _v);                \
+        (r) = (u16)(_d % _v);                \
+    } while (0)
+#endif
+
+fixed NGFixDiv(fixed a, fixed b) {
+    if (b == 0)
+        return (a >= 0) ? 0x7FFFFFFF : -0x7FFFFFFF;
+    if (a == 0)
+        return 0;
+
+    u8 neg = (u8)(((a ^ b) < 0) ? 1 : 0);
+    u32 ua = (a < 0) ? (u32)(-(u32)a) : (u32)a;
+    u32 ub = (b < 0) ? (u32)(-(u32)b) : (u32)b;
+
+    /* Scale both down so divisor fits in 16 bits for hardware DIVU.W */
+    while (ub > 0xFFFFu) {
+        ub >>= 1;
+        ua >>= 1;
+    }
+
+    /* Quotient integer part >= 65536 would overflow DIVU.W and signed 16.16 */
+    if ((ua >> 16) >= ub) {
+        return neg ? -0x7FFFFFFF : 0x7FFFFFFF;
+    }
+
+    u16 div16 = (u16)ub;
+    u16 q_hi, rem, q_lo, rem2;
+    CORE_DIVU16(ua, div16, q_hi, rem);
+    CORE_DIVU16((u32)rem << 16, div16, q_lo, rem2);
+    (void)rem2;
+
+    u32 res = ((u32)q_hi << 16) | q_lo;
+    if (res > 0x7FFFFFFFu)
+        res = 0x7FFFFFFFu;
+    return neg ? -(fixed)res : (fixed)res;
 }
 
 angle_t NGAtan2(fixed y, fixed x) {
     if (x == 0 && y == 0)
         return 0;
 
-    fixed abs_x = FIX_ABS(x);
-    fixed abs_y = FIX_ABS(y);
+    u32 abs_x = (x < 0) ? (u32)(-(u32)x) : (u32)x;
+    u32 abs_y = (y < 0) ? (u32)(-(u32)y) : (u32)y;
 
     u8 octant = 0;
-    fixed larger, smaller;
+    u32 larger, smaller;
     if (abs_x >= abs_y) {
         larger = abs_x;
         smaller = abs_y;
@@ -60,25 +110,28 @@ angle_t NGAtan2(fixed y, fixed x) {
         octant = 1;
     }
 
-    // Scale the larger magnitude down to 16 bits (smaller follows it, since
-    // smaller <= larger). This turns the ratio into a 32/16-bit divide instead
-    // of FIX_DIV's 64-bit long-long division, and only costs low bits we don't
-    // need for a 0-32 result.
-    while (larger > 0xFFFF) {
+    /* Scale larger down to 16 bits so a single hardware DIVU.W computes ratio * 64 */
+    while (larger > 0xFFFFu) {
         larger >>= 1;
         smaller >>= 1;
     }
 
-    // Linear approximation: angle = (smaller / larger) * 32, evaluated as
-    // (smaller * 32) / larger.
-    angle_t angle = larger ? (angle_t)(((u32)smaller << 5) / (u32)larger) : 0;
+    u16 idx = 0;
+    if (larger) {
+        u16 rem;
+        CORE_DIVU16(smaller << 6, (u16)larger, idx, rem);
+        (void)rem;
+        if (idx > 64)
+            idx = 64;
+    }
+    angle_t angle = atan_lut[idx];
 
     if (octant)
-        angle = 64 - angle;
+        angle = (angle_t)(64 - angle);
     if (x < 0)
-        angle = 128 - angle;
+        angle = (angle_t)(128 - angle);
     if (y < 0)
-        angle = -angle;
+        angle = (angle_t)(-angle);
 
     return angle;
 }
@@ -116,18 +169,6 @@ fixed NGSqrtFix(fixed x) {
     return ((fixed)root) << (FIX_SHIFT / 2);
 }
 
-fixed NGLerp(fixed a, fixed b, fixed t) {
-    return a + FIX_MUL(b - a, t);
-}
-
-fixed NGClamp(fixed x, fixed min, fixed max) {
-    if (x < min)
-        return min;
-    if (x > max)
-        return max;
-    return x;
-}
-
 fixed NGVec2Length(NGVec2 v) {
     fixed len_sq = NGVec2LengthSq(v);
     return NGSqrtFix(len_sq);
@@ -137,5 +178,7 @@ NGVec2 NGVec2Normalize(NGVec2 v) {
     fixed len = NGVec2Length(v);
     if (len == 0)
         return (NGVec2){0, 0};
-    return (NGVec2){FIX_DIV(v.x, len), FIX_DIV(v.y, len)};
+    /* Single reciprocal + two hardware FIX_MUL instead of two divisions */
+    fixed inv_len = NGFixDiv(FIX_ONE, len);
+    return (NGVec2){FIX_MUL(v.x, inv_len), FIX_MUL(v.y, inv_len)};
 }

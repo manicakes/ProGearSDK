@@ -26,7 +26,7 @@ INC_DIR = include
 LIBRARY = $(BUILD_DIR)/libneogeo_core.a
 
 # === Compiler Flags ===
-CFLAGS = -m68000 -Os -fomit-frame-pointer -ffreestanding
+CFLAGS = -m68000 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections
 CFLAGS += -Wall -Wextra -Wshadow -Wdouble-promotion -Wformat=2 -Wundef
 CFLAGS += -fno-common -Wconversion -Wno-sign-conversion
 CFLAGS += -I$(INC_DIR)
@@ -88,6 +88,7 @@ lint:
 		--suppress=unusedFunction \
 		--error-exitcode=1 \
 		--inline-suppr \
+		-D__CPPCHECK__ \
 		-I$(INC_DIR) \
 		$(C_SOURCES)
 	@echo "Static analysis OK."

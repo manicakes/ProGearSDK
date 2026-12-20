@@ -78,6 +78,7 @@ typedef struct {
     NGActorHandle *actors; /**< One actor per slot, or NULL */
     u32 alive[(NG_POOL_MAX_CAPACITY + 31) / 32];
     u16 stride;
+    u16 inv_stride; /**< Ceil(65536 / stride) for divide-free slot_index */
     u8 capacity;
     u8 count;
 } NGPool;
@@ -192,10 +193,10 @@ void *NGPoolNext(const NGPool *pool, const void *entity);
  * @param var Name to bind each entity to
  * @param pool Pool pointer
  */
-#define NG_POOL_FOREACH(type, var, pool)                                             \
-    for (type *var = (type *)NGPoolFirst(pool), *_ng_pool_next = (type *)0;          \
-         (var != (type *)0) && (_ng_pool_next = (type *)NGPoolNext((pool), var), 1); \
-         var = _ng_pool_next)
+#define NG_POOL_FOREACH(type, var, pool)                                           \
+    for (type *var = (type *)NGPoolFirst(pool), *var##_next_ = (type *)0;          \
+         (var != (type *)0) && (var##_next_ = (type *)NGPoolNext((pool), var), 1); \
+         var = var##_next_)
 /** @} */
 
 /** @} */ /* end of pool group */

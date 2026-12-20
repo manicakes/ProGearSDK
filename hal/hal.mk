@@ -40,14 +40,14 @@ HAL_SFIX = $(HAL_PATH)/rom/sfix.bin
 HAL_Z80_DRIVER = $(HAL_PATH)/z80/driver.s
 
 # === Common Compiler Flags ===
-HAL_CFLAGS = -m68000 -Os -fomit-frame-pointer -ffreestanding
+HAL_CFLAGS = -m68000 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections
 HAL_CFLAGS += -Wall -Wextra -Wshadow -Wdouble-promotion -Wformat=2 -Wundef
 HAL_CFLAGS += -fno-common -Wconversion -Wno-sign-conversion
 HAL_CFLAGS += -I$(CORE_INCLUDE) -I$(HAL_INCLUDE)
 
 HAL_ASFLAGS = -m68000
 
-HAL_LDFLAGS = -T$(HAL_LINKER_SCRIPT) -nostdlib
+HAL_LDFLAGS = -T$(HAL_LINKER_SCRIPT) -nostdlib -Wl,--gc-sections
 
 # === Core Build Rule ===
 .PHONY: core

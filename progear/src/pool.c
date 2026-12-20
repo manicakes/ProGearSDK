@@ -5,6 +5,7 @@
  */
 
 #include <pool.h>
+#include <ng_hardware.h>
 #include <ng_string.h>
 
 #include "sdk_internal.h"
@@ -24,13 +25,45 @@ static void slot_clear(NGPool *pool, u8 index) {
     pool->alive[index >> 5] &= ~((u32)1u << (index & 31));
 }
 
-static void *slot_data(const NGPool *pool, u8 index) {
-    return pool->data + (u32)index * pool->stride;
+static inline void *slot_data(const NGPool *pool, u8 index) {
+    return pool->data + (u16)((u16)index * pool->stride);
 }
 
-static u8 slot_index(const NGPool *pool, const void *entity) {
-    u32 offset = (u32)((const u8 *)entity - pool->data);
-    return (u8)(offset / pool->stride);
+/* Compute slot index from entity pointer without software 32-bit division:
+ * for stride in [2..1024] and index in [0..63], ((offset * inv_stride) >> 16)
+ * is mathematically exact and compiles to a single 68000 MULU.W + SWAP. */
+static inline u8 slot_index(const NGPool *pool, const void *entity) {
+    u16 offset = (u16)((const u8 *)entity - pool->data);
+    if (pool->stride == 1)
+        return (u8)offset;
+    return (u8)(((u32)offset * (u32)pool->inv_stride) >> 16);
+}
+
+/* Find the first live slot at or after start_idx, skipping empty 32-bit bitmap
+ * words in a single branch. Returns pool->capacity if no live slot remains. */
+static u8 find_next_alive(const NGPool *pool, u8 start_idx) {
+    u8 cap = pool->capacity;
+    if (start_idx >= cap)
+        return cap;
+
+    u8 word_idx = (u8)(start_idx >> 5);
+    u8 bit = (u8)(start_idx & 31);
+    u8 num_words = (u8)((cap + 31) >> 5);
+
+    while (word_idx < num_words) {
+        u32 word = pool->alive[word_idx] >> bit;
+        if (word != 0) {
+            u8 idx = (u8)((word_idx << 5) + bit);
+            while ((word & 1u) == 0) {
+                word >>= 1;
+                idx++;
+            }
+            return (idx < cap) ? idx : cap;
+        }
+        word_idx++;
+        bit = 0;
+    }
+    return cap;
 }
 
 u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
@@ -43,7 +76,21 @@ u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
     if (cfg->asset && cfg->stride < sizeof(NGActorHandle))
         return 0;
 
+    if (cfg->stride > 1024)
+        return 0;
+
     pool->stride = cfg->stride;
+    if (cfg->stride == 1) {
+        pool->inv_stride = 0;
+    } else {
+        /* One-time setup division (16-bit dividend <= 66559): use hardware DIVU.W
+         * via u32 constant expression or single init compute */
+        u32 num = 65536u + (u32)cfg->stride - 1u;
+        u16 q, r;
+        NG_DIVU16(num, cfg->stride, q, r);
+        (void)r;
+        pool->inv_stride = q;
+    }
     pool->capacity = cfg->capacity;
     pool->count = 0;
     pool->actors = 0;
@@ -147,21 +194,15 @@ u8 NGPoolIsFull(const NGPool *pool) {
 }
 
 void *NGPoolFirst(const NGPool *pool) {
-    if (!pool)
+    if (!pool || pool->count == 0)
         return 0;
-    for (u8 i = 0; i < pool->capacity; i++) {
-        if (slot_alive(pool, i))
-            return slot_data(pool, i);
-    }
-    return 0;
+    u8 i = find_next_alive(pool, 0);
+    return (i < pool->capacity) ? slot_data(pool, i) : 0;
 }
 
 void *NGPoolNext(const NGPool *pool, const void *entity) {
-    if (!pool || !entity)
+    if (!pool || !entity || pool->count == 0)
         return 0;
-    for (u8 i = (u8)(slot_index(pool, entity) + 1); i < pool->capacity; i++) {
-        if (slot_alive(pool, i))
-            return slot_data(pool, i);
-    }
-    return 0;
+    u8 i = find_next_alive(pool, (u8)(slot_index(pool, entity) + 1));
+    return (i < pool->capacity) ? slot_data(pool, i) : 0;
 }

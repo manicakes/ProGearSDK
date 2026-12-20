@@ -48,14 +48,14 @@ SDK_SFIX = $(HAL_SFIX)
 SDK_Z80_DRIVER = $(HAL_Z80_DRIVER)
 
 # === Common Compiler Flags ===
-SDK_CFLAGS = -m68000 -Os -fomit-frame-pointer -ffreestanding
+SDK_CFLAGS = -m68000 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections
 SDK_CFLAGS += -Wall -Wextra -Wshadow -Wdouble-promotion -Wformat=2 -Wundef
 SDK_CFLAGS += -fno-common -Wconversion -Wno-sign-conversion
 SDK_CFLAGS += -I$(SDK_INCLUDE) -I$(CORE_INCLUDE) -I$(HAL_INCLUDE)
 
 SDK_ASFLAGS = -m68000
 
-SDK_LDFLAGS = -T$(SDK_LINKER_SCRIPT) -nostdlib
+SDK_LDFLAGS = -T$(SDK_LINKER_SCRIPT) -nostdlib -Wl,--gc-sections
 
 # === Libraries for linking (order matters: SDK first, then HAL, then Core) ===
 SDK_LIBS = $(SDK_LIB) $(HAL_LIB) $(CORE_LIB)

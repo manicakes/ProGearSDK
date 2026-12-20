@@ -53,32 +53,85 @@ typedef s16 fixed16;
 #define FIX_ROUND(x) ((s16)(((x) + FIX_HALF) >> FIX_SHIFT))
 
 /**
- * Multiply two fixed values.
- * Optimized for m68000: uses four 16x16 multiplies instead of 64-bit math.
+ * Multiply two 16.16 fixed-point values.
+ * On m68000, uses four hardware MULU.W instructions (zero libgcc __mulsi3 calls).
  * @param a First operand
  * @param b Second operand
- * @return a * b in fixed format
+ * @return a * b in fixed format (truncated toward zero)
  */
 static inline fixed FIX_MUL(fixed a, fixed b) {
-    s16 a_hi = (s16)(a >> 16);
-    u16 a_lo = (u16)a;
-    s16 b_hi = (s16)(b >> 16);
-    u16 b_lo = (u16)b;
-    s32 result = ((s32)a_hi * b_hi) << 16;
-    result += (s32)a_hi * b_lo;
-    result += (s32)a_lo * b_hi;
-    result += ((u32)a_lo * b_lo) >> 16;
-    return result;
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    fixed res, tmp, sgn;
+    __asm__("move.l %[a], %[sgn]\n\t"
+            "eor.l  %[b], %[sgn]\n\t"
+            "tst.l  %[a]\n\t"
+            "bpl.s  1f\n\t"
+            "neg.l  %[a]\n"
+            "1:\n\t"
+            "tst.l  %[b]\n\t"
+            "bpl.s  2f\n\t"
+            "neg.l  %[b]\n"
+            "2:\n\t"
+            "move.w %[a], %[res]\n\t"
+            "mulu.w %[b], %[res]\n\t"
+            "clr.w  %[res]\n\t"
+            "swap   %[res]\n\t"
+            "move.l %[a], %[tmp]\n\t"
+            "swap   %[tmp]\n\t"
+            "mulu.w %[b], %[tmp]\n\t"
+            "add.l  %[tmp], %[res]\n\t"
+            "swap   %[b]\n\t"
+            "move.w %[a], %[tmp]\n\t"
+            "mulu.w %[b], %[tmp]\n\t"
+            "add.l  %[tmp], %[res]\n\t"
+            "swap   %[a]\n\t"
+            "mulu.w %[b], %[a]\n\t"
+            "swap   %[a]\n\t"
+            "clr.w  %[a]\n\t"
+            "add.l  %[a], %[res]\n\t"
+            "tst.l  %[sgn]\n\t"
+            "bpl.s  3f\n\t"
+            "neg.l  %[res]\n"
+            "3:"
+            : [a] "+d"(a), [b] "+d"(b), [res] "=&d"(res), [tmp] "=&d"(tmp), [sgn] "=&d"(sgn)
+            :
+            : "cc");
+    return res;
+#else
+    u8 neg = (u8)(((a ^ b) < 0) ? 1 : 0);
+    u32 ua = (a < 0) ? (u32)(-(u32)a) : (u32)a;
+    u32 ub = (b < 0) ? (u32)(-(u32)b) : (u32)b;
+    u16 a_hi = (u16)(ua >> 16);
+    u16 a_lo = (u16)ua;
+    u16 b_hi = (u16)(ub >> 16);
+    u16 b_lo = (u16)ub;
+    u32 res = (((u32)a_hi * b_hi) << 16) + ((u32)a_hi * b_lo) + ((u32)a_lo * b_hi) +
+              (((u32)a_lo * b_lo) >> 16);
+    return neg ? -(fixed)res : (fixed)res;
+#endif
 }
 
-/** Divide two fixed values (slow - prefer multiply by reciprocal) */
-#define FIX_DIV(a, b) ((fixed)((((long long)(a)) << FIX_SHIFT) / (b)))
+/**
+ * Divide two 16.16 fixed-point values using two 68000 hardware DIVU.W instructions
+ * (avoids 64-bit software __divdi3).
+ * @param a Dividend
+ * @param b Divisor
+ * @return a / b in fixed format (saturated on overflow / divide-by-zero)
+ */
+fixed NGFixDiv(fixed a, fixed b);
 
-/** Absolute value of fixed */
-#define FIX_ABS(x) ((x) < 0 ? -(x) : (x))
+/** Divide two fixed values (uses hardware-accelerated NGFixDiv) */
+#define FIX_DIV(a, b) NGFixDiv((a), (b))
 
-/** Sign of fixed value: returns -FIX_ONE, 0, or FIX_ONE */
-#define FIX_SIGN(x) ((x) > 0 ? FIX_ONE : ((x) < 0 ? -FIX_ONE : 0))
+/** Absolute value of fixed (single-evaluation inline) */
+static inline fixed FIX_ABS(fixed x) {
+    return (x < 0) ? -x : x;
+}
+
+/** Sign of fixed value: returns -FIX_ONE, 0, or FIX_ONE (single-evaluation inline) */
+static inline fixed FIX_SIGN(fixed x) {
+    return (x > 0) ? FIX_ONE : ((x < 0) ? -FIX_ONE : 0);
+}
 /** @} */
 
 /** @name 8.8 Fixed-Point Math */
@@ -88,8 +141,8 @@ static inline fixed FIX_MUL(fixed a, fixed b) {
 #define FIX16_ONE   (1 << FIX16_SHIFT)       /**< 1.0 in fixed16 format */
 #define FIX16_HALF  (1 << (FIX16_SHIFT - 1)) /**< 0.5 in fixed16 format */
 
-/** Convert integer to fixed16 */
-#define FIX16(x) ((fixed16)((x) << FIX16_SHIFT))
+/** Convert integer or float literal to fixed16 */
+#define FIX16(x) ((fixed16)((x) * FIX16_ONE))
 
 /** Convert fixed16 to integer (truncates) */
 #define FIX16_INT(x) ((s8)((x) >> FIX16_SHIFT))
@@ -97,11 +150,38 @@ static inline fixed FIX_MUL(fixed a, fixed b) {
 /** Convert fixed16 to integer (rounds) */
 #define FIX16_ROUND(x) ((s8)(((x) + FIX16_HALF) >> FIX16_SHIFT))
 
-/** Multiply two fixed16 values */
-#define FIX16_MUL(a, b) ((fixed16)(((s32)(a) * (s32)(b)) >> FIX16_SHIFT))
+/**
+ * Multiply two 8.8 fixed16 values using a single 68000 MULS.W instruction.
+ * Roughly 4x faster than 16.16 FIX_MUL.
+ */
+static inline fixed16 FIX16_MUL(fixed16 a, fixed16 b) {
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    s32 res;
+    __asm__("muls.w %[b], %[res]\n\t"
+            "asr.l  #8, %[res]"
+            : [res] "=d"(res)
+            : "0"(a), [b] "d"(b)
+            : "cc");
+    return (fixed16)res;
+#else
+    return (fixed16)(((s32)a * (s32)b) >> FIX16_SHIFT);
+#endif
+}
 
-/** Divide two fixed16 values */
-#define FIX16_DIV(a, b) ((fixed16)(((s32)(a) << FIX16_SHIFT) / (b)))
+/**
+ * Divide two 8.8 fixed16 values using a single 68000 DIVS.W instruction.
+ */
+static inline fixed16 FIX16_DIV(fixed16 a, fixed16 b) {
+    if (b == 0)
+        return 0;
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    s32 num = (s32)a << FIX16_SHIFT;
+    __asm__("divs.w %[b], %[num]" : [num] "+d"(num) : [b] "d"(b) : "cc");
+    return (fixed16)num;
+#else
+    return (fixed16)(((s32)a << FIX16_SHIFT) / (s32)b);
+#endif
+}
 
 /** Convert fixed (16.16) to fixed16 (8.8) */
 #define FIX_TO_FIX16(x) ((fixed16)((x) >> (FIX_SHIFT - FIX16_SHIFT)))
@@ -130,19 +210,26 @@ typedef u8 angle_t;
 /** @name Trigonometry */
 /** @{ */
 
+/** Sine lookup table (256 entries, 16.16 fixed, -FIX_ONE to +FIX_ONE) */
+extern const fixed ng_sin_table[256];
+
 /**
- * Get sine of angle.
+ * Get sine of angle (inlined table lookup).
  * @param angle Angle (0-255)
  * @return Sine value as fixed (-FIX_ONE to +FIX_ONE)
  */
-fixed NGSin(angle_t angle);
+static inline fixed NGSin(angle_t angle) {
+    return ng_sin_table[angle];
+}
 
 /**
- * Get cosine of angle.
+ * Get cosine of angle (inlined table lookup).
  * @param angle Angle (0-255)
  * @return Cosine value as fixed (-FIX_ONE to +FIX_ONE)
  */
-fixed NGCos(angle_t angle);
+static inline fixed NGCos(angle_t angle) {
+    return ng_sin_table[(u8)(angle + 64)];
+}
 
 /**
  * Compute angle from vector.
@@ -177,7 +264,9 @@ fixed NGSqrtFix(fixed x);
  * @param t Interpolation factor (0=a, FIX_ONE=b)
  * @return Interpolated value
  */
-fixed NGLerp(fixed a, fixed b, fixed t);
+static inline fixed NGLerp(fixed a, fixed b, fixed t) {
+    return a + FIX_MUL(b - a, t);
+}
 
 /**
  * Clamp value to range.
@@ -186,13 +275,32 @@ fixed NGLerp(fixed a, fixed b, fixed t);
  * @param max Maximum value
  * @return Clamped value
  */
-fixed NGClamp(fixed x, fixed min, fixed max);
+static inline fixed NGClamp(fixed x, fixed min, fixed max) {
+    if (x < min)
+        return min;
+    if (x > max)
+        return max;
+    return x;
+}
 
-/** Return minimum of a and b */
+/** Return minimum of a and b (single-evaluation under GCC) */
+#if defined(__GNUC__) && !defined(__CPPCHECK__)
+#define NG_MIN(a, b)            \
+    ({                          \
+        __typeof__(a) _a = (a); \
+        __typeof__(b) _b = (b); \
+        _a < _b ? _a : _b;      \
+    })
+#define NG_MAX(a, b)            \
+    ({                          \
+        __typeof__(a) _a = (a); \
+        __typeof__(b) _b = (b); \
+        _a > _b ? _a : _b;      \
+    })
+#else
 #define NG_MIN(a, b) ((a) < (b) ? (a) : (b))
-
-/** Return maximum of a and b */
 #define NG_MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
 /** @} */
 
 /** @name 2D Vectors */

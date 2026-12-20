@@ -450,6 +450,18 @@ static void get_tile_row_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 
  * Conditions: has tilemap, no source offset, no flip, no tile_to_palette.
  * This covers the common case of animated sprites like the ball.
  */
+/* At most 2 blank guard rows after num_rows are ever sampled by hardware even
+ * when shrunk vertically to 33% scale (saves up to 56 VRAM writes/column vs
+ * clearing all the way to row 32). */
+static inline u8 scb1_pad_words(u8 rows_written) {
+    if (rows_written >= 32)
+        return 0;
+    u8 rem = (u8)(32 - rows_written);
+    if (rem > 2)
+        rem = 2;
+    return (u8)(rem * 2);
+}
+
 static void flush_tiles_tilemap_fast(NGGraphic *g) {
     NG_VRAM_DECLARE_BASE();
 
@@ -498,9 +510,11 @@ static void flush_tiles_tilemap_fast(NGGraphic *g) {
             }
         }
 
-        /* Pad remaining tiles to 32 (skipped while the pad is already clean) */
-        if (need_pad && num_rows < 32) {
-            NG_VRAM_CLEAR_FAST((32 - num_rows) * 2);
+        /* Pad up to 2 blank guard rows (skipped while pad is already clean) */
+        if (need_pad) {
+            u8 pad_w = scb1_pad_words(num_rows);
+            if (pad_w)
+                NG_VRAM_CLEAR_FAST(pad_w);
         }
 
         src_col++;
@@ -563,8 +577,10 @@ static void flush_tiles_column_major(NGGraphic *g) {
                 src_row = 0;
         }
 
-        if (need_pad && num_rows < 32) {
-            NG_VRAM_CLEAR_FAST((32 - num_rows) * 2);
+        if (need_pad) {
+            u8 pad_w = scb1_pad_words(num_rows);
+            if (pad_w)
+                NG_VRAM_CLEAR_FAST(pad_w);
         }
 
         src_col++;
@@ -613,9 +629,11 @@ static void flush_tiles_standard(NGGraphic *g) {
             NG_VRAM_WRITE_FAST(attr);
         }
 
-        /* Pad remaining tiles to 32 */
-        if (need_pad && g->num_rows < 32) {
-            NG_VRAM_CLEAR_FAST((32 - g->num_rows) * 2);
+        /* Pad up to 2 blank guard rows */
+        if (need_pad) {
+            u8 pad_w = scb1_pad_words(g->num_rows);
+            if (pad_w)
+                NG_VRAM_CLEAR_FAST(pad_w);
         }
     }
 
@@ -692,9 +710,11 @@ static void flush_tiles_9slice(NGGraphic *g) {
             rows_written++;
         }
 
-        /* Pad remaining tiles to 32 (skipped while the pad is already clean) */
-        if (rows_written < 32 && g->cache.last_pad_rows != rows_written) {
-            NG_VRAM_CLEAR_FAST((32 - rows_written) * 2);
+        /* Pad up to 2 blank guard rows (skipped while pad is already clean) */
+        if (g->cache.last_pad_rows != rows_written) {
+            u8 pad_w = scb1_pad_words(rows_written);
+            if (pad_w)
+                NG_VRAM_CLEAR_FAST(pad_w);
         }
         final_rows = rows_written;
     }
@@ -758,17 +778,20 @@ static void update_scroll_positions_limited(NGGraphic *g, s16 pixel_diff, s16 ti
 
     NGSpriteXBegin(g->hw_sprite_first);
 
-    /* screen_col advances by one per sprite (mod visible_cols); start it at
-     * sprite 0's value and wrap incrementally instead of dividing per column */
+    /* Advance X incrementally by tile_width instead of multiplying per column */
     u8 screen_col = (u8)(visible_cols - g->scroll_leftmost);
     if (screen_col == visible_cols)
         screen_col = 0;
+    s16 x = (s16)(base_left_x + (s16)((s16)screen_col * tile_width));
     for (u8 i = 0; i < visible_cols; i++) {
-        s16 x = (s16)(base_left_x + screen_col * tile_width);
         NGSpriteXWriteNext(x);
         screen_col++;
-        if (screen_col == visible_cols)
+        if (screen_col == visible_cols) {
             screen_col = 0;
+            x = base_left_x;
+        } else {
+            x = (s16)(x + tile_width);
+        }
     }
 }
 
@@ -961,7 +984,11 @@ static void load_tilemap8_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 p
     }
 
     if (pad) {
-        NGSpriteTilePadTo32(num_rows);
+        u8 pad_w = scb1_pad_words(num_rows);
+        if (pad_w) {
+            NG_VRAM_DECLARE_BASE();
+            NG_VRAM_CLEAR_FAST(pad_w);
+        }
     }
 }
 
@@ -1082,7 +1109,9 @@ static void flush_tilemap_scroll(NGGraphic *g) {
         g->cache.last_hw_sprite = g->hw_sprite_first;
     }
 
-    /* Handle scale changes - reload all tiles */
+    /* Handle scale changes: tile data in SCB1 is invariant across zoom, so only
+     * update SCB2 shrink and mark SCB3/SCB4 for refresh (avoids reloading all
+     * terrain tiles on every zoom step). */
     if (g->scale != g->cache.last_scale) {
         NGSpriteShrinkSet(g->hw_sprite_first, g->num_cols, scale_to_shrink_val(g->scale));
 
@@ -1091,16 +1120,6 @@ static void flush_tilemap_scroll(NGGraphic *g) {
         if (tile_width < 1)
             tile_width = 1;
 
-        /* Reset cycling state and reload all tiles (pad is already clean) */
-        g->scroll_topmost = 0;
-        g->scroll_leftmost = 0;
-        for (u8 col = 0; col < g->num_cols; col++) {
-            s16 src_col = cur_tile_col + col;
-            load_tilemap8_column(g, g->hw_sprite_first + col, src_col, 0);
-        }
-
-        g->scroll_last_px = cur_tile_col;
-        g->scroll_last_row = cur_tile_row;
         g->scroll_last_scb3 = 0xFFFF;
         need_x = 1;
         g->cache.last_scale = g->scale;
@@ -1154,7 +1173,9 @@ static void flush_tilemap_scroll(NGGraphic *g) {
                 update_tilemap8_row(g, src_row, slot);
 
                 /* Advance topmost (row that was at top scrolled out) */
-                g->scroll_topmost = (u8)((g->scroll_topmost + 1) % num_rows);
+                g->scroll_topmost++;
+                if (g->scroll_topmost == num_rows)
+                    g->scroll_topmost = 0;
             }
         } else {
             /* Scrolling up: new rows appear at the top */
@@ -1241,17 +1262,20 @@ static void flush_tilemap_scroll(NGGraphic *g) {
     if (need_x || g->screen_x != g->cache.last_screen_x) {
         NGSpriteXBegin(g->hw_sprite_first);
 
-        /* screen_col: which visual column (0=leftmost) each sprite represents;
-         * advances by one per sprite (mod num_cols), wrapped incrementally */
+        /* Advance X incrementally by tile_width instead of multiplying per sprite */
         u8 screen_col = (u8)(g->num_cols - g->scroll_leftmost);
         if (screen_col == g->num_cols)
             screen_col = 0;
+        s16 x = (s16)(g->screen_x + (s16)((s16)screen_col * tile_width));
         for (u8 spr_idx = 0; spr_idx < g->num_cols; spr_idx++) {
-            s16 x = (s16)(g->screen_x + screen_col * tile_width);
             NGSpriteXWriteNext(x);
             screen_col++;
-            if (screen_col == g->num_cols)
+            if (screen_col == g->num_cols) {
                 screen_col = 0;
+                x = g->screen_x;
+            } else {
+                x = (s16)(x + tile_width);
+            }
         }
         g->cache.last_screen_x = g->screen_x;
     }

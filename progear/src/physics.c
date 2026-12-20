@@ -103,7 +103,8 @@ static u8 test_circle_circle(NGBody *a, NGBody *b, NGCollision *out) {
         out->normal = (NGVec2){FIX_ONE, 0};
         out->penetration = radii;
     } else {
-        out->normal = (NGVec2){FIX_DIV(delta.x, dist), FIX_DIV(delta.y, dist)};
+        fixed inv_dist = NGFixDiv(FIX_ONE, dist);
+        out->normal = (NGVec2){FIX_MUL(delta.x, inv_dist), FIX_MUL(delta.y, inv_dist)};
         out->penetration = radii - dist;
     }
 
@@ -146,8 +147,66 @@ static u8 test_aabb_aabb(NGBody *a, NGBody *b, NGCollision *out) {
         }
     }
 
-    out->contact_point = (NGVec2){(a->pos.x + b->pos.x) / 2, (a->pos.y + b->pos.y) / 2};
+    out->contact_point = (NGVec2){(a->pos.x + b->pos.x) >> 1, (a->pos.y + b->pos.y) >> 1};
 
+    return 1;
+}
+
+static u8 test_circle_aabb(NGBody *circle, NGBody *box, NGCollision *out, u8 swap_normal) {
+    fixed dx = box->pos.x - circle->pos.x;
+    fixed dy = box->pos.y - circle->pos.y;
+    fixed hw = box->shape.aabb.half_width;
+    fixed hh = box->shape.aabb.half_height;
+    fixed r = circle->shape.circle.radius;
+
+    /* Closest point on AABB to circle center (relative to box center) */
+    fixed rel_x = NGClamp(-dx, -hw, hw);
+    fixed rel_y = NGClamp(-dy, -hh, hh);
+
+    fixed closest_x = box->pos.x + rel_x;
+    fixed closest_y = box->pos.y + rel_y;
+
+    /* Vector from circle center to closest point on AABB */
+    fixed diff_x = closest_x - circle->pos.x;
+    fixed diff_y = closest_y - circle->pos.y;
+    fixed dist_sq = FIX_MUL(diff_x, diff_x) + FIX_MUL(diff_y, diff_y);
+    fixed r_sq = FIX_MUL(r, r);
+
+    if (dist_sq >= r_sq) {
+        return 0;
+    }
+
+    NGVec2 normal;
+    fixed penetration;
+    if (dist_sq == 0) {
+        /* Circle center is inside the AABB: push out along minimum penetration axis */
+        fixed pen_x = hw - FIX_ABS(dx) + r;
+        fixed pen_y = hh - FIX_ABS(dy) + r;
+        if (pen_x < pen_y) {
+            normal = (NGVec2){(dx >= 0) ? FIX_ONE : -FIX_ONE, 0};
+            penetration = pen_x;
+        } else {
+            normal = (NGVec2){0, (dy >= 0) ? FIX_ONE : -FIX_ONE};
+            penetration = pen_y;
+        }
+    } else {
+        fixed dist = NGSqrtFix(dist_sq);
+        fixed inv_dist = NGFixDiv(FIX_ONE, dist);
+        normal = (NGVec2){FIX_MUL(diff_x, inv_dist), FIX_MUL(diff_y, inv_dist)};
+        penetration = r - dist;
+    }
+
+    if (swap_normal) {
+        out->body_a = box;
+        out->body_b = circle;
+        out->normal = (NGVec2){-normal.x, -normal.y};
+    } else {
+        out->body_a = circle;
+        out->body_b = box;
+        out->normal = normal;
+    }
+    out->penetration = penetration;
+    out->contact_point = (NGVec2){closest_x, closest_y};
     return 1;
 }
 
@@ -161,11 +220,20 @@ u8 NGPhysTestCollision(NGBodyHandle a, NGBodyHandle b, NGCollision *out) {
         return 0;
     }
 
+    NGCollision local_out;
+    NGCollision *target = out ? out : &local_out;
+
     if (a->shape.type == NG_SHAPE_CIRCLE && b->shape.type == NG_SHAPE_CIRCLE) {
-        return test_circle_circle(a, b, out);
+        return test_circle_circle(a, b, target);
     }
     if (a->shape.type == NG_SHAPE_AABB && b->shape.type == NG_SHAPE_AABB) {
-        return test_aabb_aabb(a, b, out);
+        return test_aabb_aabb(a, b, target);
+    }
+    if (a->shape.type == NG_SHAPE_CIRCLE && b->shape.type == NG_SHAPE_AABB) {
+        return test_circle_aabb(a, b, target, 0);
+    }
+    if (a->shape.type == NG_SHAPE_AABB && b->shape.type == NG_SHAPE_CIRCLE) {
+        return test_circle_aabb(b, a, target, 1);
     }
 
     return 0;

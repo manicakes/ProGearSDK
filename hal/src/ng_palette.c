@@ -23,59 +23,40 @@ NGColor NGPalGetColor(u8 palette, u8 index) {
 }
 
 /**
- * Set all 16 colors in a palette.
- * Optimized with loop unrolling (4x) for reduced overhead.
- * 16 colors = 4 iterations of 4 writes each.
+ * Copy 32 bytes (16 colors) using 8 unrolled 32-bit post-increment moves.
+ * Takes ~160 cycles on 68000 with zero callee-saved register spills (half the
+ * time of 16 indexed word moves).
  */
-void NGPalSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
-    volatile u16 *pal = NGPalGetPtr(palette);
-    const NGColor *src = colors;
-
-    /* Unrolled 4x: 16 colors / 4 = 4 iterations
-     * Post-increment (An)+ is faster than indexed addressing for sequential access */
-    pal[0] = src[0];
-    pal[1] = src[1];
-    pal[2] = src[2];
-    pal[3] = src[3];
-    pal[4] = src[4];
-    pal[5] = src[5];
-    pal[6] = src[6];
-    pal[7] = src[7];
-    pal[8] = src[8];
-    pal[9] = src[9];
-    pal[10] = src[10];
-    pal[11] = src[11];
-    pal[12] = src[12];
-    pal[13] = src[13];
-    pal[14] = src[14];
-    pal[15] = src[15];
+static inline void pal_copy32(volatile void *dst, const volatile void *src) {
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    volatile void *d = dst;
+    const volatile void *s = src;
+    __asm__ volatile("move.l (%[s])+, (%[d])+\n\t"
+                     "move.l (%[s])+, (%[d])+\n\t"
+                     "move.l (%[s])+, (%[d])+\n\t"
+                     "move.l (%[s])+, (%[d])+\n\t"
+                     "move.l (%[s])+, (%[d])+\n\t"
+                     "move.l (%[s])+, (%[d])+\n\t"
+                     "move.l (%[s])+, (%[d])+\n\t"
+                     "move.l (%[s])+, (%[d])+"
+                     : [d] "+a"(d), [s] "+a"(s)
+                     :
+                     : "memory");
+#else
+    volatile u16 *d16 = (volatile u16 *)dst;
+    const volatile u16 *s16 = (const volatile u16 *)src;
+    for (u8 i = 0; i < NG_PAL_SIZE; i++) {
+        d16[i] = s16[i];
+    }
+#endif
 }
 
-/**
- * Copy one palette to another.
- * Uses fully unrolled copy for 16 colors - eliminates loop overhead entirely.
- */
-void NGPalCopy(u8 dst_palette, u8 src_palette) {
-    volatile u16 *dst = NGPalGetPtr(dst_palette);
-    volatile u16 *src = NGPalGetPtr(src_palette);
+void NGPalSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
+    pal_copy32(NGPalGetPtr(palette), colors);
+}
 
-    /* Fully unrolled for maximum speed on fixed 16-color palette */
-    dst[0] = src[0];
-    dst[1] = src[1];
-    dst[2] = src[2];
-    dst[3] = src[3];
-    dst[4] = src[4];
-    dst[5] = src[5];
-    dst[6] = src[6];
-    dst[7] = src[7];
-    dst[8] = src[8];
-    dst[9] = src[9];
-    dst[10] = src[10];
-    dst[11] = src[11];
-    dst[12] = src[12];
-    dst[13] = src[13];
-    dst[14] = src[14];
-    dst[15] = src[15];
+void NGPalCopy(u8 dst_palette, u8 src_palette) {
+    pal_copy32(NGPalGetPtr(dst_palette), NGPalGetPtr(src_palette));
 }
 
 void NGPalFill(u8 palette, u8 start_idx, u8 count, NGColor color) {
@@ -129,54 +110,12 @@ void NGPalFadeToColor(u8 palette, NGColor target, u8 amount) {
     }
 }
 
-/**
- * Backup a palette to RAM buffer.
- * Fully unrolled for 16 colors to eliminate loop overhead.
- */
 void NGPalBackup(u8 palette, NGColor buffer[NG_PAL_SIZE]) {
-    volatile u16 *pal = NGPalGetPtr(palette);
-
-    buffer[0] = pal[0];
-    buffer[1] = pal[1];
-    buffer[2] = pal[2];
-    buffer[3] = pal[3];
-    buffer[4] = pal[4];
-    buffer[5] = pal[5];
-    buffer[6] = pal[6];
-    buffer[7] = pal[7];
-    buffer[8] = pal[8];
-    buffer[9] = pal[9];
-    buffer[10] = pal[10];
-    buffer[11] = pal[11];
-    buffer[12] = pal[12];
-    buffer[13] = pal[13];
-    buffer[14] = pal[14];
-    buffer[15] = pal[15];
+    pal_copy32(buffer, NGPalGetPtr(palette));
 }
 
-/**
- * Restore a palette from RAM buffer.
- * Fully unrolled for 16 colors to eliminate loop overhead.
- */
 void NGPalRestore(u8 palette, const NGColor buffer[NG_PAL_SIZE]) {
-    volatile u16 *pal = NGPalGetPtr(palette);
-
-    pal[0] = buffer[0];
-    pal[1] = buffer[1];
-    pal[2] = buffer[2];
-    pal[3] = buffer[3];
-    pal[4] = buffer[4];
-    pal[5] = buffer[5];
-    pal[6] = buffer[6];
-    pal[7] = buffer[7];
-    pal[8] = buffer[8];
-    pal[9] = buffer[9];
-    pal[10] = buffer[10];
-    pal[11] = buffer[11];
-    pal[12] = buffer[12];
-    pal[13] = buffer[13];
-    pal[14] = buffer[14];
-    pal[15] = buffer[15];
+    pal_copy32(NGPalGetPtr(palette), buffer);
 }
 
 void NGPalSetupShaded(u8 palette, NGColor base_color) {

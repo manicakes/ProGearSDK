@@ -151,14 +151,32 @@ void NGCameraUpdate(void) {
     update_shake();
 }
 
+/* Precomputed visible viewport sizes for zoom levels 8..16 (eliminates runtime div) */
+static const u16 visible_w_lut[9] = {
+    (SCREEN_WIDTH * 16) / 8,  (SCREEN_WIDTH * 16) / 9,  (SCREEN_WIDTH * 16) / 10,
+    (SCREEN_WIDTH * 16) / 11, (SCREEN_WIDTH * 16) / 12, (SCREEN_WIDTH * 16) / 13,
+    (SCREEN_WIDTH * 16) / 14, (SCREEN_WIDTH * 16) / 15, (SCREEN_WIDTH * 16) / 16,
+};
+static const u16 visible_h_lut[9] = {
+    (SCREEN_HEIGHT * 16) / 8,  (SCREEN_HEIGHT * 16) / 9,  (SCREEN_HEIGHT * 16) / 10,
+    (SCREEN_HEIGHT * 16) / 11, (SCREEN_HEIGHT * 16) / 12, (SCREEN_HEIGHT * 16) / 13,
+    (SCREEN_HEIGHT * 16) / 14, (SCREEN_HEIGHT * 16) / 15, (SCREEN_HEIGHT * 16) / 16,
+};
+
+/* Reciprocals (16 << 12) / zoom for divide-free ScreenToWorld (zoom 8..16) */
+static const u16 inv_zoom_lut[9] = {
+    (16 * 4096) / 8,  (16 * 4096) / 9,  (16 * 4096) / 10, (16 * 4096) / 11, (16 * 4096) / 12,
+    (16 * 4096) / 13, (16 * 4096) / 14, (16 * 4096) / 15, (16 * 4096) / 16,
+};
+
 u16 NGCameraGetVisibleWidth(void) {
     u8 zoom = index_to_zoom(camera.zoom.index);
-    return (SCREEN_WIDTH * 16) / zoom;
+    return visible_w_lut[zoom - 8];
 }
 
 u16 NGCameraGetVisibleHeight(void) {
     u8 zoom = index_to_zoom(camera.zoom.index);
-    return (SCREEN_HEIGHT * 16) / zoom;
+    return visible_h_lut[zoom - 8];
 }
 
 void NGCameraClampToBounds(u16 world_width, u16 world_height) {
@@ -195,29 +213,45 @@ void NGCameraClampToBounds(u16 world_width, u16 world_height) {
 }
 
 void NGCameraWorldToScreen(fixed world_x, fixed world_y, s16 *screen_x, s16 *screen_y) {
-    fixed rel_x = world_x - NGCameraGetRenderX();
-    fixed rel_y = world_y - NGCameraGetRenderY();
+    s16 rel_x = FIX_INT(world_x - NGCameraGetRenderX());
+    s16 rel_y = FIX_INT(world_y - NGCameraGetRenderY());
 
-    s32 zoom = index_to_zoom(camera.zoom.index);
-    s32 scaled_x = (FIX_INT(rel_x) * zoom) >> 4;
-    s32 scaled_y = (FIX_INT(rel_y) * zoom) >> 4;
+    /* Fast path: 100% zoom needs zero multiplies */
+    if (camera.zoom.index == ZOOM_INDEX_MAX) {
+        *screen_x = rel_x;
+        *screen_y = rel_y;
+        return;
+    }
 
-    *screen_x = (s16)scaled_x;
-    *screen_y = (s16)scaled_y;
+    s16 zoom = (s16)index_to_zoom(camera.zoom.index);
+    *screen_x = (s16)(NGMuls16(rel_x, zoom) >> 4);
+    *screen_y = (s16)(NGMuls16(rel_y, zoom) >> 4);
 }
 
 void NGCameraScreenToWorld(s16 screen_x, s16 screen_y, fixed *world_x, fixed *world_y) {
-    s32 zoom = index_to_zoom(camera.zoom.index);
-    s32 unscaled_x = ((s32)screen_x << 4) / zoom;
-    s32 unscaled_y = ((s32)screen_y << 4) / zoom;
+    if (camera.zoom.index == ZOOM_INDEX_MAX) {
+        *world_x = FIX(screen_x) + camera.x;
+        *world_y = FIX(screen_y) + camera.y;
+        return;
+    }
+
+    u8 zoom = index_to_zoom(camera.zoom.index);
+    s16 inv = (s16)inv_zoom_lut[zoom - 8];
+    s16 unscaled_x = (s16)(NGMuls16(screen_x, inv) >> 12);
+    s16 unscaled_y = (s16)(NGMuls16(screen_y, inv) >> 12);
 
     *world_x = FIX(unscaled_x) + camera.x;
     *world_y = FIX(unscaled_y) + camera.y;
 }
 
-static s8 shake_random(void) {
-    camera.shake.rand_state = (u16)(camera.shake.rand_state * 1103515245 + 12345);
-    return (s8)((camera.shake.rand_state >> 8) & 0xFF);
+/* Fast 16-bit xorshift PRNG (zero 32-bit multiply/mod) */
+static u8 shake_random_u8(void) {
+    u16 x = camera.shake.rand_state;
+    x ^= (u16)(x << 7);
+    x ^= (u16)(x >> 9);
+    x ^= (u16)(x << 8);
+    camera.shake.rand_state = x;
+    return (u8)(x >> 8);
 }
 
 void NGCameraShake(u8 intensity, u8 duration) {
@@ -240,15 +274,22 @@ static void update_shake(void) {
     if (camera.shake.timer > 0) {
         camera.shake.timer--;
 
-        s32 current_intensity =
-            (camera.shake.intensity * camera.shake.timer) / camera.shake.duration;
+        u16 current_intensity = 0;
+        if (camera.shake.duration > 0) {
+            u16 q, r;
+            NG_DIVU16((u32)((u16)camera.shake.intensity * (u16)camera.shake.timer),
+                      (u16)camera.shake.duration, q, r);
+            (void)r;
+            current_intensity = q;
+        }
         if (current_intensity < 1 && camera.shake.timer > 0)
             current_intensity = 1;
 
-        camera.shake.offset_x =
-            (s8)((shake_random() % (current_intensity * 2 + 1)) - current_intensity);
-        camera.shake.offset_y =
-            (s8)((shake_random() % (current_intensity * 2 + 1)) - current_intensity);
+        u16 span = (u16)(current_intensity * 2 + 1);
+        u16 rx = (u16)(((u16)shake_random_u8() * span) >> 8);
+        u16 ry = (u16)(((u16)shake_random_u8() * span) >> 8);
+        camera.shake.offset_x = (s8)((s16)rx - (s16)current_intensity);
+        camera.shake.offset_y = (s8)((s16)ry - (s16)current_intensity);
     } else {
         camera.shake.offset_x = 0;
         camera.shake.offset_y = 0;

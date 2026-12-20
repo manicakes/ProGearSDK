@@ -143,18 +143,64 @@ static u8 int_to_str(s32 value, char *buf, u8 base, u8 is_signed) {
 
     if (is_signed && value < 0) {
         neg = 1;
-        uval = (u32)(-value);
+        uval = (u32)(-(u32)value);
     } else {
         uval = (u32)value;
     }
 
     if (uval == 0) {
         tmp[i++] = '0';
-    } else {
+    } else if (base == 16) {
+        /* Hex conversion: pure bit shifts, zero divisions */
         while (uval > 0) {
-            u8 digit = (u8)(uval % base);
+            u8 digit = (u8)(uval & 0x0Fu);
             tmp[i++] = (char)((digit < 10) ? ('0' + digit) : ('A' + digit - 10));
-            uval /= base;
+            uval >>= 4;
+        }
+    } else {
+        /* Decimal conversion without 32-bit libgcc __udivsi3/__umodsi3:
+         * reduce values >= 65536 by subtracting powers of 10, then use 16-bit DIVU.W. */
+        if (uval >= 65536u) {
+            static const u32 pow10[] = {1000000000u, 100000000u, 10000000u,
+                                        1000000u,    100000u,    10000u};
+            u8 started = 0;
+            u8 len = 0;
+            if (neg)
+                buf[len++] = '-';
+            for (u8 p = 0; p < 6; p++) {
+                u8 d = 0;
+                u32 pv = pow10[p];
+                while (uval >= pv) {
+                    uval -= pv;
+                    d++;
+                }
+                if (d || started) {
+                    buf[len++] = (char)('0' + d);
+                    started = 1;
+                }
+            }
+            /* Emit remaining 4 digits (0..9999) via 16-bit hardware DIVU.W */
+            u16 rem16 = (u16)uval;
+            char tail[4];
+            for (u8 k = 0; k < 4; k++) {
+                u16 q, r;
+                NG_DIVU16(rem16, 10, q, r);
+                tail[k] = (char)('0' + r);
+                rem16 = q;
+            }
+            for (s8 k = 3; k >= 0; k--) {
+                buf[len++] = tail[k];
+            }
+            buf[len] = '\0';
+            return len;
+        }
+
+        u16 val16 = (u16)uval;
+        while (val16 > 0) {
+            u16 q, r;
+            NG_DIVU16(val16, (u16)base, q, r);
+            tmp[i++] = (char)((r < 10) ? ('0' + r) : ('A' + r - 10));
+            val16 = q;
         }
     }
 
@@ -251,4 +297,50 @@ void NGTextPrintf(NGFixLayout layout, u8 palette, const char *fmt, ...) {
     *out = '\0';
 
     NGTextPrint(layout, palette, buf);
+}
+
+void NGFixPrintU16(u8 x, u8 y, u8 palette, u16 value, u8 min_digits) {
+    if (x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
+        return;
+
+    char digits[5];
+    u8 n = 0;
+    do {
+        u16 q, r;
+        NG_DIVU16(value, 10, q, r);
+        digits[n++] = (char)('0' + r);
+        value = q;
+    } while (value > 0);
+
+    if (min_digits > 5)
+        min_digits = 5;
+    while (n < min_digits) {
+        digits[n++] = '0';
+    }
+
+    u16 pal = (u16)palette << 12;
+    NG_VRAM_DECLARE_BASE();
+    NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + y, 32);
+
+    while (n > 0 && x < NG_FIX_WIDTH) {
+        NG_VRAM_WRITE_FAST(pal | (u16)(font_base + (u8)digits[--n]));
+        x++;
+    }
+
+    NG_VRAM_SET_MOD_FAST(1);
+}
+
+void NGFixPrintS16(u8 x, u8 y, u8 palette, s16 value) {
+    if (x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
+        return;
+
+    u16 uval;
+    if (value < 0) {
+        NGFixPut(x, y, (u16)(font_base + '-'), palette);
+        x++;
+        uval = (u16)(-(s32)value);
+    } else {
+        uval = (u16)value;
+    }
+    NGFixPrintU16(x, y, palette, uval, 1);
 }
