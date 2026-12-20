@@ -20,6 +20,7 @@
 #include "scaler3d_demo.h"
 #include "../demo_ids.h"
 #include "../scenemenu.h"
+#include <actor.h>
 #include <camera.h>
 #include <debug.h>
 #include <engine.h>
@@ -61,6 +62,7 @@ typedef struct Scaler3DDemoState {
     NGMenuHandle menu;
     NGSceneMenu scene_menu;
     NGGraphic *portal_gfx;
+    NGActorHandle ship_actor;
     NGFlipbook portal_fb;
     NGCopperList copper;
     NGCopperCmd copper_buf0[S3D_COPPER_CAP];
@@ -76,7 +78,6 @@ typedef struct Scaler3DDemoState {
     u16 frame;
     s16 steer_x;
     s16 steer_y;
-    s8 bank_roll;
 } Scaler3DDemoState;
 
 static Scaler3DDemoState *state;
@@ -117,7 +118,7 @@ static void draw_header(void) {
     NGTextPrint(NGFixLayoutXY(2, 4), 0, "Z-SORT:32  1/Z LUT  BOOST:");
     NGTextPrint(NGFixLayoutXY(28, 4), 0, state->boost ? "HYPER!" : "CRUISE");
     NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0,
-                "DPAD:BANK/FLY  A:LASER  B:BOOST");
+                "DPAD:FLY  A:LASER  B:BOOST");
 }
 
 static void build_copper_horizon(void) {
@@ -170,6 +171,7 @@ static void set_menu_open(u8 open) {
     state->menu_open = open;
     if (open) {
         NGEnginePause();
+        NGPalSetBackdrop(SKY_COLORS[0]);
         NGFixClear(0, 0, 40, 28);
     } else {
         NGEngineResume();
@@ -185,8 +187,7 @@ void Scaler3DDemoInit(void) {
     state->manual_steer = 0;
     state->frame = 0;
     state->steer_x = 0;
-    state->steer_y = 26;
-    state->bank_roll = 0;
+    state->steer_y = 30;
 
     for (u8 i = 0; i < MAX_LASERS; i++) {
         state->lasers[i].active = 0;
@@ -199,10 +200,16 @@ void Scaler3DDemoInit(void) {
     NGCameraSetZoom(NG_CAM_ZOOM_100);
     NGPalSetBackdrop(SKY_COLORS[0]);
 
-    /* 3D Super-Scaler camera */
+    /* 3D Super-Scaler camera (steady level horizon matching the Copper floor) */
     NG3DCameraInit(&state->cam, HORIZON_Y);
-    state->cam.y = 26;
+    state->cam.y = 30;
     state->cam.focal = 256;
+    state->cam.roll = 0;
+
+    /* Player delta starfighter cruising in the foreground */
+    state->ship_actor = NGActorCreate(&NGVisualAsset_ship_3d);
+    NGActorSetAnchor(state->ship_actor, NG_ANCHOR_CENTER);
+    NGActorAddToScene(state->ship_actor, FIX(160), FIX(176), 30);
 
     /* 16-frame 64x64 C-ROM Flipbook dimensional vortex portal at the canyon horizon */
     NGGraphicConfig pcfg = {
@@ -226,8 +233,7 @@ void Scaler3DDemoInit(void) {
     NGCopperListInit(&state->copper, state->copper_buf0, state->copper_buf1, S3D_COPPER_CAP);
     build_copper_horizon();
 
-    state->menu = NGMenuCreateFix(&ng_arena_state, 10);
-    NGMenuSetUseHardwareShadow(state->menu, 1);
+    state->menu = NGMenuCreateDefault(&ng_arena_state, 10);
     NGSceneMenuInit(&state->scene_menu, state->menu, "SUPER-SCALER 3D");
     NGSceneMenuAddAction(&state->scene_menu, ACT_RESUME, "Resume");
     NGSceneMenuAddAction(&state->scene_menu, ACT_BOOST, "Toggle Boost");
@@ -247,9 +253,9 @@ u8 Scaler3DDemoUpdate(void) {
             NGMenuHide(state->menu);
             set_menu_open(0);
         } else {
+            set_menu_open(1);
             NGSceneMenuReset(&state->scene_menu);
             NGMenuShow(state->menu);
-            set_menu_open(1);
         }
     }
 
@@ -295,53 +301,44 @@ u8 Scaler3DDemoUpdate(void) {
         draw_header();
     }
 
-    /* Flight steering & smooth camera banking/roll */
+    /* Flight steering (steady horizon so grounded pillars never bob against floor stripes) */
     s8 dx = NGInputGetX(NG_PLAYER_1);
     s8 dy = NGInputGetY(NG_PLAYER_1);
-    s8 target_roll = 0;
     if (dx != 0 || dy != 0) {
         state->manual_steer = 1;
         state->steer_x = (s16)(state->steer_x + dx * 2);
         state->steer_y = (s16)(state->steer_y - dy * 2);
-        if (state->steer_x < -44)
-            state->steer_x = -44;
-        else if (state->steer_x > 44)
-            state->steer_x = 44;
-        if (state->steer_y < 14)
-            state->steer_y = 14;
+        if (state->steer_x < -46)
+            state->steer_x = -46;
+        else if (state->steer_x > 46)
+            state->steer_x = 46;
+        if (state->steer_y < 18)
+            state->steer_y = 18;
         else if (state->steer_y > 54)
             state->steer_y = 54;
-        target_roll = (s8)(dx * 22);
     } else if (!state->manual_steer) {
-        /* Smooth automatic canyon weave + banking until user takes stick */
-        angle_t a = (angle_t)(state->frame * 2);
-        state->steer_x = (s16)(NGMuls16(30, (s16)(NGSin(a) >> 8)) >> 8);
-        state->steer_y = (s16)(28 + (s16)(NGMuls16(10, (s16)(NGCos((angle_t)(a * 2)) >> 8)) >> 8));
-        target_roll = (s8)(NGMuls16(18, (s16)(NGCos(a) >> 8)) >> 8);
-    }
-
-    /* Ease bank_roll smoothly toward target_roll */
-    if (state->bank_roll < target_roll) {
-        state->bank_roll = (s8)(state->bank_roll + 2);
-        if (state->bank_roll > target_roll)
-            state->bank_roll = target_roll;
-    } else if (state->bank_roll > target_roll) {
-        state->bank_roll = (s8)(state->bank_roll - 2);
-        if (state->bank_roll < target_roll)
-            state->bank_roll = target_roll;
+        /* Gentle horizontal canyon weave at constant altitude */
+        angle_t a = (angle_t)(state->frame);
+        state->steer_x = (s16)(NGMuls16(28, (s16)(NGSin(a) >> 8)) >> 8);
+        state->steer_y = 30;
     }
 
     /* Advance forward along endless 3D canyon */
-    s32 speed_z = state->boost ? 5 : 2;
+    s32 speed_z = state->boost ? 4 : 2;
     state->cam.z += speed_z;
     state->cam.x = state->steer_x;
     state->cam.y = state->steer_y;
-    state->cam.roll = state->bank_roll;
+    state->cam.roll = 0;
+
+    /* Move player delta starfighter smoothly in foreground matching flight steering */
+    s16 ship_x = (s16)(160 + (state->steer_x >> 1));
+    s16 ship_y = (s16)(176 - ((state->steer_y - 30) >> 1));
+    NGActorSetPos(state->ship_actor, FIX(ship_x), FIX(ship_y));
 
     /* Stream 16-frame 64x64 C-ROM Flipbook portal at horizon (parallax-shifted) */
     NGFlipbookUpdate(&state->portal_fb);
     s16 portal_x = (s16)(128 - (state->steer_x >> 2));
-    s16 portal_y = (s16)(26 + ((state->steer_y - 26) >> 2));
+    s16 portal_y = (s16)(26 + ((state->steer_y - 30) >> 2));
     NGGraphicSetPosition(state->portal_gfx, portal_x, portal_y);
 
     /* Update NeoCopper rushing perspective floor bands */
@@ -350,31 +347,31 @@ u8 Scaler3DDemoUpdate(void) {
     /* Collect all 3D sprites for Z-sorted Super-Scaler projection */
     NG3DSceneBegin(&state->scene3d, &state->cam);
 
-    /* 1. Twin rows of 8 rushing cyber-canyon pylons rooted along the 3D ground plane */
+    /* 1. Twin rows of 8 ground-locked cyber-canyon pylons (constant world Y = -18,
+     * bottom-anchored so bases stay glued to the perspective floor with zero jumping!) */
     u32 pillar_tile = NGVisualAsset_pillar_3d.tilemap[0];
     u8 pillar_pal = NGVisualAsset_pillar_3d.palette;
     s32 first_gate_z = (state->cam.z & ~(s32)(GATE_SPACING_Z - 1)) + GATE_SPACING_Z;
     for (u8 g = 0; g < NUM_GATES; g++) {
         s32 gz = first_gate_z + ((s32)g << 5);
-        s16 py = (s16)((g & 1u) ? -4 : -14);
-        NG3DScenePush(&state->scene3d, -84, py, gz, pillar_tile, pillar_pal, 340);
-        NG3DScenePush(&state->scene3d, 84, py, gz, pillar_tile, pillar_pal, 340);
+        NG3DScenePushGrounded(&state->scene3d, -82, -18, gz, pillar_tile, pillar_pal, 340);
+        NG3DScenePushGrounded(&state->scene3d, 82, -18, gz, pillar_tile, pillar_pal, 340);
     }
 
-    /* 2. Six 360-degree spinning turntable recon drones weaving down the canyon */
+    /* 2. Six 360-degree spinning turntable recon drones gliding down steady flight lanes */
     u8 drone_pal = NGVisualAsset_drone_360.palette;
     for (u8 d = 0; d < NUM_DRONES; d++) {
-        state->drone_z[d] -= 1; /* Drones fly toward viewer */
+        state->drone_z[d] -= 1; /* Drones cruise toward viewer */
         if (state->drone_z[d] < state->cam.z + 12) {
             state->drone_z[d] += 224;
         }
         s32 dz = state->drone_z[d];
-        angle_t orbit = (angle_t)(state->frame * 3 + d * 43);
-        s16 wx = (s16)(NGMuls16(48, (s16)(NGSin(orbit) >> 8)) >> 8);
-        s16 wy = (s16)(14 + (s16)(NGMuls16(20, (s16)(NGCos((angle_t)(orbit * 2)) >> 8)) >> 8));
+        angle_t drift = (angle_t)(state->frame + d * 43);
+        s16 wx = (s16)(NGMuls16(40, (s16)(NGSin(drift) >> 8)) >> 8);
+        s16 wy = (s16)(14 + (s16)((d & 1u) ? 14 : 0));
 
         /* Full 360-deg rotation from 5 frames via NG3DSelectYawFrame + H-flip */
-        angle_t yaw = (angle_t)(state->frame * 4 + d * 36);
+        angle_t yaw = (angle_t)(state->frame * 3 + d * 40);
         u8 frame_idx = 0, hflip = 0;
         NG3DSelectYawFrame(yaw, 5, &frame_idx, &hflip);
         u32 tile = NGVisualAsset_drone_360.tilemap[frame_idx];
@@ -411,6 +408,8 @@ void Scaler3DDemoCleanup(void) {
     NGCopperDisable();
     NGEngineResume();
 
+    NGActorRemoveFromScene(state->ship_actor);
+    NGActorDestroy(state->ship_actor);
     NGGraphicDestroy(state->portal_gfx);
     NGMenuDestroy(state->menu);
     NGFixClearAll();

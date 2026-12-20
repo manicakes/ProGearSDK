@@ -92,6 +92,11 @@ typedef struct RigDemoState {
     BossMode mode;
     u16 frame;
     u8 lunge_timer;
+    s16 lunge_ox;
+    s16 lunge_oy;
+    s16 impact_x;
+    s16 impact_y;
+    u8 shock_timer;
     s16 boss_x;
     s16 boss_y;
     s16 target_x;
@@ -220,16 +225,18 @@ static void build_boss_rig(void) {
 }
 
 static void trigger_lunge(void) {
-    state->lunge_timer = 24;
-    /* Whip-crack impulse into Verlet energy tail */
-    s16 dir = (state->target_x >= state->boss_x) ? -1 : 1;
-    NGVerletImpulse(&state->tail, (s16)(dir * 42), 26);
+    state->lunge_timer = 56;
+    state->impact_x = state->target_x;
+    state->impact_y = state->target_y;
+    /* Wind-up pull impulse on Verlet tail */
+    NGVerletImpulse(&state->tail, 0, -28);
 }
 
 static void set_menu_open(u8 open) {
     state->menu_open = open;
     if (open) {
         NGEnginePause();
+        NGPalSetBackdrop(BG_GRADIENT[0]);
         NGFixClear(0, 0, 40, 28);
     } else {
         NGEngineResume();
@@ -245,6 +252,11 @@ void RigDemoInit(void) {
     state->mode = BOSS_TRACK;
     state->frame = 0;
     state->lunge_timer = 0;
+    state->lunge_ox = 0;
+    state->lunge_oy = 0;
+    state->impact_x = 160;
+    state->impact_y = 156;
+    state->shock_timer = 0;
     state->boss_x = 160;
     state->boss_y = 88;
     state->target_x = 160;
@@ -270,8 +282,7 @@ void RigDemoInit(void) {
     NGCopperListInit(&state->copper, state->copper_buf0, state->copper_buf1, RIG_COPPER_CAP);
     build_copper_bg(0);
 
-    state->menu = NGMenuCreateFix(&ng_arena_state, 10);
-    NGMenuSetUseHardwareShadow(state->menu, 1);
+    state->menu = NGMenuCreateDefault(&ng_arena_state, 10);
     NGSceneMenuInit(&state->scene_menu, state->menu, "SKELETAL BOSS");
     NGSceneMenuAddAction(&state->scene_menu, ACT_RESUME, "Resume");
     NGSceneMenuAddAction(&state->scene_menu, ACT_LUNGE, "Trigger Lunge");
@@ -291,9 +302,9 @@ u8 RigDemoUpdate(void) {
             NGMenuHide(state->menu);
             set_menu_open(0);
         } else {
+            set_menu_open(1);
             NGSceneMenuReset(&state->scene_menu);
             NGMenuShow(state->menu);
-            set_menu_open(1);
         }
     }
 
@@ -374,27 +385,49 @@ u8 RigDemoUpdate(void) {
 
     u16 scale_x = 234;
     u16 scale_y = 234;
-    s16 lunge_push = 0;
 
     if (state->lunge_timer > 0) {
         state->lunge_timer--;
-        if (state->lunge_timer > 16) {
-            /* Wind-up squash */
-            scale_x = 252;
-            scale_y = 196;
-            lunge_push = -10;
-        } else if (state->lunge_timer > 8) {
-            /* Strike stretch */
-            scale_x = 204;
+        if (state->lunge_timer >= 42) {
+            /* Phase 1: Wind-up telegraph — rear up high & squash torso wide */
+            s16 goal_oy = -24;
+            state->lunge_ox = (s16)(state->lunge_ox - (state->lunge_ox >> 2));
+            state->lunge_oy = (s16)(state->lunge_oy + ((goal_oy - state->lunge_oy) >> 2));
+            scale_x = 254;
+            scale_y = 186;
+            build_copper_bg(0);
+        } else if (state->lunge_timer >= 18) {
+            /* Phase 2: Violent dive slam toward target reticle! */
+            if (state->lunge_timer == 41) {
+                state->impact_x = state->target_x;
+                state->impact_y = state->target_y;
+                state->shock_timer = 22;
+                s16 whip_dir = (state->impact_x >= hover_x) ? -1 : 1;
+                NGVerletImpulse(&state->tail, (s16)(whip_dir * 60), -36);
+            }
+            s16 goal_ox = (s16)((state->impact_x - hover_x) >> 1);
+            s16 goal_oy = (s16)(state->impact_y - hover_y - 34);
+            if (goal_oy < 20)
+                goal_oy = 20;
+            else if (goal_oy > 58)
+                goal_oy = 58;
+            state->lunge_ox = (s16)(state->lunge_ox + ((goal_ox - state->lunge_ox) >> 1));
+            state->lunge_oy = (s16)(state->lunge_oy + ((goal_oy - state->lunge_oy) >> 1));
+            scale_x = 194;
             scale_y = 255;
-            lunge_push = 18;
+            build_copper_bg(state->lunge_timer >= 34);
         } else {
-            /* Spring settle */
+            /* Phase 3: Elastic recoil back to hover */
+            state->lunge_ox = (s16)(state->lunge_ox - (state->lunge_ox >> 2));
+            state->lunge_oy = (s16)(state->lunge_oy - (state->lunge_oy >> 2));
             scale_x = 244;
-            scale_y = 224;
-            lunge_push = 4;
+            scale_y = 222;
+            if (state->lunge_timer == 0) {
+                state->lunge_ox = 0;
+                state->lunge_oy = 0;
+                build_copper_bg(0);
+            }
         }
-        build_copper_bg(state->lunge_timer > 10 && state->lunge_timer <= 16);
     } else {
         /* Smooth organic breathing squash-and-stretch via SCB2 hardware shrink */
         s16 breath = (s16)(NGMuls16(14, (s16)(NGSin((angle_t)(state->frame * 4)) >> 8)) >> 8);
@@ -405,15 +438,27 @@ u8 RigDemoUpdate(void) {
         }
     }
 
-    state->boss_x = hover_x;
-    state->boss_y = (s16)(hover_y + lunge_push);
+    state->boss_x = (s16)(hover_x + state->lunge_ox);
+    state->boss_y = (s16)(hover_y + state->lunge_oy);
 
     NGActorSetPos(state->core_actor, FIX(state->boss_x), FIX(state->boss_y));
     NGActorSetScale(state->core_actor, scale_x, scale_y);
 
-    /* Compute per-arm IK goals based on boss AI mode */
+    /* Compute per-arm IK goals based on lunge phase or boss AI mode */
     s16 l_goal_x, l_goal_y, r_goal_x, r_goal_y;
-    if (state->mode == BOSS_GUARD) {
+    if (state->lunge_timer >= 42) {
+        /* Wind-up: flare both IK arms wide open in menacing charge pose */
+        l_goal_x = (s16)(state->boss_x - 76);
+        l_goal_y = (s16)(state->boss_y + 6);
+        r_goal_x = (s16)(state->boss_x + 76);
+        r_goal_y = (s16)(state->boss_y + 6);
+    } else if (state->lunge_timer >= 18) {
+        /* Dive slam: snap BOTH glowing claws sharply together onto impact target! */
+        l_goal_x = (s16)(state->impact_x - 10);
+        l_goal_y = state->impact_y;
+        r_goal_x = (s16)(state->impact_x + 10);
+        r_goal_y = state->impact_y;
+    } else if (state->mode == BOSS_GUARD) {
         s16 bob = (s16)(NGMuls16(14, (s16)(NGSin((angle_t)(state->frame * 5)) >> 8)) >> 8);
         l_goal_x = (s16)(state->boss_x - 36);
         l_goal_y = (s16)(state->boss_y + 28 + bob);
@@ -484,6 +529,23 @@ u8 RigDemoUpdate(void) {
                       NGVisualAsset_boss_tail.palette, NGVisualAsset_boss_claw.tilemap[0],
                       NGVisualAsset_boss_claw.palette, 14, 7);
     NGRigDrawBatch(&state->rig, 0, 0);
+
+    /* Expanding 6-orb plasma shockwave ring on lunge impact */
+    if (state->shock_timer > 0) {
+        state->shock_timer--;
+        s16 rad = (s16)((22 - state->shock_timer) * 3);
+        u8 sh = (state->shock_timer > 10) ? 13u : (u8)(4u + state->shock_timer);
+        u8 sv = (u8)((((u16)sh + 1u) << 4) - 1u);
+        u32 sp_tile = NGVisualAsset_boss_claw.tilemap[0];
+        u8 sp_pal = NGVisualAsset_boss_claw.palette;
+        for (u8 k = 0; k < 6; k++) {
+            angle_t a = (angle_t)(k * 43 + state->shock_timer * 4);
+            s16 sx = (s16)(state->impact_x + (s16)(NGMuls16(rad, (s16)(NGCos(a) >> 8)) >> 8));
+            s16 sy = (s16)(state->impact_y + (s16)(NGMuls16(rad, (s16)(NGSin(a) >> 8)) >> 8));
+            NGSpriteBatchPushScaled((s16)(sx - ((sh + 1) >> 1)), (s16)(sy - ((sv + 1) >> 5)),
+                                    sp_tile, sp_pal, sh, sv);
+        }
+    }
 
     /* Pulsing target reticle via NGSpriteBatch */
     u8 ret_sh = (u8)(10 + ((state->frame >> 3) & 3));

@@ -304,6 +304,14 @@ static void test_scaler3d_and_flipbook(void) {
     ASSERT_EQ(stub_batch[1].tile, 0x00020000u, "Mid-depth sprite drawn second");
     ASSERT_EQ(stub_batch[2].tile, 0x00010000u, "Nearest sprite drawn last (on top)");
 
+    /* Ground-anchored 3D sprite places bottom edge at projected Y (screen_y = py - full_h) */
+    NG3DSceneBegin(&s3d, &cam);
+    NG3DScenePushGrounded(&s3d, 0, 20, 132, 0x00040000u, 19, 256);
+    stub_batch_count = 0;
+    NG3DSceneFlush(&s3d);
+    ASSERT_EQ(stub_batch_count, 1, "NG3DScenePushGrounded emits sprite");
+    ASSERT_EQ(stub_batch[0].y, 92 - 16, "Grounded sprite top sits full_h above horizon base");
+
     /* 3. 360-degree H-mirror turntable selection */
     u8 f = 0, hf = 0;
     NG3DSelectYawFrame(ANGLE_0, 5, &f, &hf);

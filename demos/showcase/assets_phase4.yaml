@@ -53,3 +53,23 @@ visual_assets:
 
   - name: pillar_3d
     source: assets/pillar_3d.png
+
+  # Dedicated NeoCopper strips (OutRun road, sports car, sunset sun, water mirror, warp tunnel)
+  - name: copper_road
+    source: assets/copper_road.png
+
+  - name: copper_car
+    source: assets/copper_car.png
+
+  - name: copper_sun
+    source: assets/copper_sun.png
+
+  - name: copper_water
+    source: assets/copper_water.png
+
+  - name: copper_tunnel
+    source: assets/copper_tunnel.png
+
+  # Player starfighter for Super-Scaler 3D canyon
+  - name: ship_3d
+    source: assets/ship_3d.png

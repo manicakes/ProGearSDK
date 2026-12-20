@@ -128,6 +128,33 @@ u8 NG3DScenePush(NG3DScene *scene, s16 wx, s16 wy, s32 wz, u32 scb1_entry, u8 pa
     return 1;
 }
 
+u8 NG3DScenePushGrounded(NG3DScene *scene, s16 wx, s16 wy_base, s32 wz, u32 scb1_entry, u8 palette,
+                         u16 scale_256) {
+    if (!scene || !scene->cam || scene->count >= NG_3D_MAX_SPRITES) {
+        return 0;
+    }
+
+    NG3DProjected p;
+    if (!NG3DProject(scene->cam, wx, wy_base, wz, scale_256, &p)) {
+        return 0;
+    }
+
+    u8 idx = scene->count++;
+    NG3DItem *it = &scene->items[idx];
+    s16 half_w = (s16)((p.shrink_h + 1u) >> 1);
+    s16 full_h = (s16)((p.shrink_v + 1u) >> 4);
+    it->screen_x = (s16)(p.screen_x - half_w);
+    it->screen_y = (s16)(p.screen_y - full_h);
+    it->scb1_entry = scb1_entry;
+    it->depth = p.depth;
+    it->palette = palette;
+    it->shrink_h = p.shrink_h;
+    it->shrink_v = p.shrink_v;
+    it->_pad = 0;
+    scene->order[idx] = idx;
+    return 1;
+}
+
 void NG3DSceneFlush(NG3DScene *scene) {
     if (!scene || scene->count == 0) {
         return;

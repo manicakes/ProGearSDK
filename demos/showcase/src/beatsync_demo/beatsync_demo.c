@@ -196,6 +196,7 @@ static void set_menu_open(u8 open) {
     state->menu_open = open;
     if (open) {
         NGEnginePause();
+        NGPalSetBackdrop(NG_RGB(3, 1, 8));
         NGFixClear(0, 0, 40, 28);
     } else {
         NGEngineResume();
@@ -242,8 +243,7 @@ void BeatSyncDemoInit(void) {
     NGAudioSetFMFilter(0);
     NGSongPlay(0);
 
-    state->menu = NGMenuCreateFix(&ng_arena_state, 10);
-    NGMenuSetUseHardwareShadow(state->menu, 1);
+    state->menu = NGMenuCreateDefault(&ng_arena_state, 10);
     NGSceneMenuInit(&state->scene_menu, state->menu, "BEAT VISUALIZER");
     NGSceneMenuAddAction(&state->scene_menu, ACT_RESUME, "Resume");
     NGSceneMenuAddAction(&state->scene_menu, ACT_UNDERWATER, "Toggle Underwater");
@@ -264,9 +264,9 @@ u8 BeatSyncDemoUpdate(void) {
             NGMenuHide(state->menu);
             set_menu_open(0);
         } else {
+            set_menu_open(1);
             NGSceneMenuReset(&state->scene_menu);
             NGMenuShow(state->menu);
-            set_menu_open(1);
         }
     }
 

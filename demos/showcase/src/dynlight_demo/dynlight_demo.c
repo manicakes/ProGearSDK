@@ -191,8 +191,7 @@ void DynLightDemoInit(void) {
     NGDynLightApply(&state->lights, &NGDynLightMat_emblem_lit, EMBLEM_X, EMBLEM_Y);
     NGDynLightApply(&state->lights, &NGDynLightMat_orb_lit, ORB_X, ORB_Y);
 
-    state->menu = NGMenuCreateFix(&ng_arena_state, 10);
-    NGMenuSetUseHardwareShadow(state->menu, 1);
+    state->menu = NGMenuCreateDefault(&ng_arena_state, 10);
     NGSceneMenuInit(&state->scene_menu, state->menu, "DYN LIGHTING");
     NGSceneMenuAddAction(&state->scene_menu, ACT_RESUME, "Resume");
     NGSceneMenuAddAction(&state->scene_menu, ACT_LIGHT_RIG, "Next Light Rig");
@@ -212,9 +211,9 @@ u8 DynLightDemoUpdate(void) {
             NGMenuHide(state->menu);
             set_menu_open(0);
         } else {
+            set_menu_open(1);
             NGSceneMenuReset(&state->scene_menu);
             NGMenuShow(state->menu);
-            set_menu_open(1);
         }
     }
 

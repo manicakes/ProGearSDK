@@ -95,8 +95,13 @@ void NGCopperDisable(void) {
 void NGCopperSetPaused(u8 paused) {
     u16 sr = NGInterruptDisable();
     if (paused) {
+        u8 was_active =
+            (ng_copper_front != 0 || ng_copper_pending != 0 || ng_copper_ptr != 0) ? 1 : 0;
         ng_copper_paused = 1;
         ng_copper_ptr = 0;
+        if (was_active) {
+            NGTimerDisable();
+        }
         if (ng_copper_vb_flags & NG_COPPER_RESET_PALBANK) {
             NG_REG_PALBANK0 = 0;
         }

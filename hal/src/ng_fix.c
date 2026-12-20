@@ -6,6 +6,7 @@
 
 #include <ng_fix.h>
 #include <ng_hardware.h>
+#include <ng_interrupt.h>
 #include <stdarg.h>
 
 static u16 font_base = 0;
@@ -16,17 +17,20 @@ void NGFixPut(u8 x, u8 y, u16 tile, u8 palette) {
 
     /* Use optimized indexed addressing for VRAM access.
      * "move.w X,d(An)" is faster than "move.w X,xxx.L" */
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
 
     /* Fix layer is column-major: address = base + (x * 32) + y */
     NG_VRAM_SET_ADDR_FAST(NG_FIX_VRAM + (x << 5) + y);
     NG_VRAM_WRITE_FAST(((u16)palette << 12) | (tile & 0x0FFF));
+    NGInterruptRestore(sr);
 }
 
 void NGFixClear(u8 x, u8 y, u8 w, u8 h) {
     NG_VRAM_DECLARE_BASE();
 
     for (u8 row = 0; row < h && (y + row) < NG_FIX_HEIGHT; row++) {
+        u16 sr = NGInterruptDisable();
         NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + (y + row), 32);
         /* Use optimized DBF loop for clearing columns */
         if (w > 0) {
@@ -35,17 +39,20 @@ void NGFixClear(u8 x, u8 y, u8 w, u8 h) {
                 count = NG_FIX_WIDTH - x;
             NG_VRAM_CLEAR_FAST(count);
         }
+        NG_VRAM_SET_MOD_FAST(1);
+        NGInterruptRestore(sr);
     }
-    NG_VRAM_SET_MOD_FAST(1);
 }
 
 void NGFixClearAll(void) {
     /* Optimized full-screen clear using DBF loop.
      * Total tiles: 40 columns * 32 rows = 1280 words.
      * DBF loop is significantly faster than C for-loop. */
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_FIX_VRAM, 1);
     NG_VRAM_CLEAR_FAST(NG_FIX_WIDTH * NG_FIX_HEIGHT);
+    NGInterruptRestore(sr);
 }
 
 void NGFixFill(u8 x, u8 y, u8 w, u8 h, u16 tile, u8 palette) {
@@ -60,12 +67,14 @@ void NGFixFill(u8 x, u8 y, u8 w, u8 h, u16 tile, u8 palette) {
     NG_VRAM_DECLARE_BASE();
 
     for (u8 row = 0; row < h && (u16)y + row < NG_FIX_HEIGHT; row++) {
+        u16 sr = NGInterruptDisable();
         NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + (y + row), 32);
         for (u8 col = 0; col < cols; col++) {
             NG_VRAM_WRITE_FAST(entry);
         }
+        NG_VRAM_SET_MOD_FAST(1);
+        NGInterruptRestore(sr);
     }
-    NG_VRAM_SET_MOD_FAST(1);
 }
 
 void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 bl, u16 br,
@@ -88,6 +97,7 @@ void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 b
     NG_VRAM_DECLARE_BASE();
 
     for (u8 row = y; row <= bottom && row < NG_FIX_HEIGHT; row++) {
+        u16 sr = NGInterruptDisable();
         NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + row, 32);
         for (u8 col = x; col <= right && col < NG_FIX_WIDTH; col++) {
             u16 val;
@@ -113,14 +123,16 @@ void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 b
             }
             NG_VRAM_WRITE_FAST(val);
         }
+        NG_VRAM_SET_MOD_FAST(1);
+        NGInterruptRestore(sr);
     }
-    NG_VRAM_SET_MOD_FAST(1);
 }
 
 void NGFixDrawBox(u8 x, u8 y, u8 w, u8 h, u8 palette) {
+    /* Use ':' for vertical edges (ASCII '|' 0x7C maps to 'v' in NeoGeo sfix.bin) */
     NGFixDrawBoxTiles(x, y, w, h, palette, (u16)(font_base + '+'), (u16)(font_base + '+'),
                       (u16)(font_base + '+'), (u16)(font_base + '+'), (u16)(font_base + '-'),
-                      (u16)(font_base + '|'), 0);
+                      (u16)(font_base + ':'), 0);
 }
 
 NGFixLayout NGFixLayoutAlign(NGFixHAlign h, NGFixVAlign v) {
@@ -200,7 +212,8 @@ void NGTextPrint(NGFixLayout layout, u8 palette, const char *str) {
     u16 pal = (u16)palette << 12;
 
     /* Use optimized indexed addressing for faster VRAM writes.
-     * Fix layer is column-major, VRAMMOD = 32 advances one column per write. */
+     * Guarded against raster timer ISRs modifying VRAMADDR/VRAMMOD. */
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + y, 32);
 
@@ -212,6 +225,7 @@ void NGTextPrint(NGFixLayout layout, u8 palette, const char *str) {
     }
 
     NG_VRAM_SET_MOD_FAST(1);
+    NGInterruptRestore(sr);
 }
 
 static u8 int_to_str(s32 value, char *buf, u8 base, u8 is_signed) {

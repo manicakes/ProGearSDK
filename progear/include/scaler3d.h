@@ -92,11 +92,20 @@ u8 NG3DProject(const NG3DCamera *cam, s16 wx, s16 wy, s32 wz, u16 scale_256, NG3
 void NG3DSceneBegin(NG3DScene *scene, const NG3DCamera *cam);
 
 /**
- * Project and queue a 3D sprite into the scene (automatically culls clipped sprites).
+ * Project and queue a center-anchored 3D sprite into the scene (auto-culls clipped sprites).
  * @return 1 if queued, 0 if culled or scene full
  */
 u8 NG3DScenePush(NG3DScene *scene, s16 wx, s16 wy, s32 wz, u32 scb1_entry, u8 palette,
                  u16 scale_256);
+
+/**
+ * Project and queue a ground-anchored (bottom-aligned) 3D sprite such as a pillar,
+ * tree, or roadside sign so its base rests firmly at world Y = wy_base and grows
+ * smoothly upward as it approaches the camera.
+ * @return 1 if queued, 0 if culled or scene full
+ */
+u8 NG3DScenePushGrounded(NG3DScene *scene, s16 wx, s16 wy_base, s32 wz, u32 scb1_entry, u8 palette,
+                         u16 scale_256);
 
 /**
  * Sort queued 3D sprites far-to-near (insertion sort on index table) and

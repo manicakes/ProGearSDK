@@ -616,6 +616,220 @@ def gen_scaler3d_assets():
     pillar.save(OUT_DIR / "pillar_3d.png")
 
 
+def gen_copper_and_ship_assets():
+    """Generate crisp OutRun road, sports car, water reflection, tunnel, and 3D starfighter."""
+    # 1. copper_road.png (384x64): Classic OutRun 3D highway strip (32px tileable Y stripe pair)
+    w, h = 384, 64
+    road = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    rpx = road.load()
+    GRASS_LT = (44, 176, 68, 255)
+    GRASS_DK = (28, 134, 52, 255)
+    CURB_RED = (232, 42, 42, 255)
+    CURB_WHT = (248, 248, 248, 255)
+    ASPH_LT = (74, 78, 92, 255)
+    ASPH_DK = (58, 62, 74, 255)
+    LANE_YEL = (252, 214, 56, 255)
+    EDGE_WHT = (224, 228, 236, 255)
+
+    for y in range(h):
+        band = (y % 32) < 16
+        for x in range(w):
+            dx = abs(x - 191.5)
+            if dx > 86.0:
+                # Lush alternating grass verges with subtle mowing strips
+                rpx[x, y] = GRASS_LT if band else GRASS_DK
+            elif dx > 74.0:
+                # Classic red & white alternating OutRun rumble curbs
+                rpx[x, y] = CURB_RED if band else CURB_WHT
+            elif dx > 71.0:
+                # Crisp white shoulder edge line
+                rpx[x, y] = EDGE_WHT
+            elif dx < 3.2 and ((y % 32) < 14):
+                # Dashed golden-yellow center highway divider
+                rpx[x, y] = LANE_YEL
+            else:
+                # Charcoal asphalt with subtle alternating texture bands
+                rpx[x, y] = ASPH_LT if band else ASPH_DK
+    road.save(OUT_DIR / "copper_road.png")
+
+    # 2. copper_car.png (48x32): Sleek red OutRun-style rear-view arcade sports coupe
+    car = Image.new("RGBA", (48, 32), (0, 0, 0, 0))
+    cpx = car.load()
+    C_OUT = (20, 14, 24, 255)
+    C_TIRE = (34, 36, 44, 255)
+    C_RED_DK = (144, 18, 28, 255)
+    C_RED = (218, 32, 42, 255)
+    C_RED_HI = (252, 108, 96, 255)
+    C_GLASS = (44, 82, 134, 255)
+    C_GL_HI = (138, 206, 248, 255)
+    C_TAIL = (255, 224, 72, 255)
+    C_CHROME = (204, 214, 228, 255)
+
+    for y in range(32):
+        for x in range(48):
+            dx = abs(x - 23.5)
+            # Ground shadow underneath car
+            if 26 <= y <= 30 and dx <= 21.0:
+                cpx[x, y] = C_OUT
+            # Wide rear tires (left and right)
+            if 20 <= y <= 29 and 11.5 <= dx <= 19.5:
+                cpx[x, y] = C_TIRE if y < 28 else C_OUT
+            # Main lower rear fender & bumper
+            if 13 <= y <= 25 and dx <= (20.5 - max(0.0, (16 - y) * 0.6)):
+                if y == 13 or y == 25 or dx > 19.3:
+                    cpx[x, y] = C_OUT
+                elif 16 <= y <= 19 and 9.0 <= dx <= 17.5:
+                    # Bright glowing amber/red wrap-around tail-lights
+                    cpx[x, y] = C_TAIL if dx > 13.5 else C_RED_HI
+                elif 21 <= y <= 23 and 5.0 <= dx <= 8.5:
+                    # Twin chrome exhaust ports
+                    cpx[x, y] = C_CHROME if y == 22 else C_OUT
+                elif 21 <= y <= 23 and dx <= 3.5:
+                    # Rear license plate highlight
+                    cpx[x, y] = C_TAIL
+                elif y <= 15:
+                    cpx[x, y] = C_RED_HI
+                elif y >= 22:
+                    cpx[x, y] = C_RED_DK
+                else:
+                    cpx[x, y] = C_RED
+            # Cabin roof & tinted rear windshield
+            if 5 <= y <= 13 and dx <= (11.5 + (y - 5) * 0.85):
+                if y == 5 or dx > (10.3 + (y - 5) * 0.85):
+                    cpx[x, y] = C_OUT
+                elif y == 6:
+                    cpx[x, y] = C_RED_HI
+                elif 7 <= y <= 11 and dx <= (9.0 + (y - 7) * 0.6):
+                    cpx[x, y] = C_GL_HI if (y == 8 and x < 26) else C_GLASS
+                else:
+                    cpx[x, y] = C_RED
+            # Wide rear racing spoiler
+            if 11 <= y <= 13 and dx <= 21.5 and dx >= 14.5:
+                cpx[x, y] = C_RED_HI if y == 11 else C_RED_DK
+    car.save(OUT_DIR / "copper_car.png")
+
+    # 3. copper_sun.png (32x32): OutRun retro synthwave slatted golden-orange setting sun
+    sun = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+    spx = sun.load()
+    SUN_RAMP = [
+        (255, 250, 184, 255),
+        (255, 224, 96, 255),
+        (255, 168, 52, 255),
+        (244, 96, 56, 255),
+        (206, 42, 82, 255),
+    ]
+    for y in range(32):
+        for x in range(32):
+            dx = x - 15.5
+            dy = y - 15.5
+            if dx * dx + dy * dy <= 14.5 * 14.5:
+                # Classic retro sunset horizontal cut lines on lower half
+                if y >= 19 and (y % 4 == 0):
+                    continue
+                idx = min(4, int((y / 32.0) * 5.0))
+                spx[x, y] = SUN_RAMP[idx]
+    sun.save(OUT_DIR / "copper_sun.png")
+
+    # 4. copper_water.png (384x64): Shimmering sunset ocean & reflected sun-pillar texture
+    water = Image.new("RGBA", (384, 64), (0, 0, 0, 255))
+    wpx = water.load()
+    W_DEEP = (10, 26, 68, 255)
+    W_MID = (18, 52, 108, 255)
+    W_LIGHT = (34, 96, 154, 255)
+    W_FOAM = (86, 162, 206, 255)
+    W_MTN = (32, 14, 54, 255)
+    W_SUN1 = (255, 228, 126, 255)
+    W_SUN2 = (248, 152, 72, 255)
+    W_SUN3 = (196, 76, 84, 255)
+
+    for y in range(64):
+        wave_band = (y % 8) < 3
+        for x in range(384):
+            dx = abs(x - 191.5)
+            # Upside-down reflected mountain silhouettes near top of water strip
+            mtn_h = 10.0 + 12.0 * abs(math.sin(x * 0.022 + 0.5)) + 6.0 * math.sin(x * 0.055)
+            # Reflected golden sun-pillar shimmering down the center
+            sun_w = 24.0 + (y * 0.35) + 6.0 * math.sin(y * 0.45)
+            if dx < sun_w * 0.38 and ((y % 4) != 3):
+                wpx[x, y] = W_SUN1 if y < 34 else W_SUN2
+            elif dx < sun_w * 0.72 and ((y % 4) < 2):
+                wpx[x, y] = W_SUN2 if y < 40 else W_SUN3
+            elif dx < sun_w and ((y % 6) < 2):
+                wpx[x, y] = W_SUN3
+            elif y < mtn_h and dx > sun_w * 0.65:
+                wpx[x, y] = W_MTN if (y % 4 != 0) else W_DEEP
+            else:
+                # Shimmering horizontal ocean wave bands
+                if wave_band and ((x + y * 5) % 24) < 10:
+                    wpx[x, y] = W_FOAM if y < 18 else W_LIGHT
+                elif (y % 4) < 2:
+                    wpx[x, y] = W_MID
+                else:
+                    wpx[x, y] = W_DEEP
+    water.save(OUT_DIR / "copper_water.png")
+
+    # 5. copper_tunnel.png (384x32): Sci-fi neon hyperspace corridor ribs & energy grid
+    tun = Image.new("RGBA", (384, 32), (0, 0, 0, 255))
+    tpx = tun.load()
+    T_BG1 = (12, 8, 32, 255)
+    T_BG2 = (24, 16, 56, 255)
+    T_RING = (46, 214, 255, 255)
+    T_RING_HI = (220, 250, 255, 255)
+    T_RAIL = (244, 68, 178, 255)
+    T_GLOW = (128, 36, 148, 255)
+
+    for y in range(32):
+        ring_line = (y == 0 or y == 1 or y == 16)
+        for x in range(384):
+            dx = abs(x - 191.5)
+            rail = ((x % 32) < 3)
+            if ring_line:
+                tpx[x, y] = T_RING_HI if (y == 0 and dx < 120) else T_RING
+            elif rail:
+                tpx[x, y] = T_RAIL if ((y % 16) < 8) else T_GLOW
+            elif (y % 16) < 8:
+                tpx[x, y] = T_BG2
+            else:
+                tpx[x, y] = T_BG1
+    tun.save(OUT_DIR / "copper_tunnel.png")
+
+    # 6. ship_3d.png (32x16): Arcade Space Harrier / After Burner rear-view delta starfighter
+    ship = Image.new("RGBA", (32, 16), (0, 0, 0, 0))
+    shpx = ship.load()
+    S_OUT = (18, 20, 36, 255)
+    S_BODY = (168, 186, 218, 255)
+    S_HI = (238, 246, 255, 255)
+    S_WING = (64, 114, 198, 255)
+    S_TIP = (232, 52, 74, 255)
+    S_ENG = (74, 236, 255, 255)
+    S_ENG2 = (255, 244, 168, 255)
+
+    for y in range(16):
+        for x in range(32):
+            dx = abs(x - 15.5)
+            # Swept delta wings + central fuselage + vertical stabilizer fin
+            in_fin = (y <= 6 and dx <= 1.8)
+            in_hull = (4 <= y <= 13 and dx <= (4.0 + (y - 4) * 1.4))
+            if not (in_fin or in_hull):
+                continue
+            if y == 13 or (in_hull and dx > (2.8 + (y - 4) * 1.4)):
+                shpx[x, y] = S_OUT
+            elif in_fin:
+                shpx[x, y] = S_TIP if y <= 2 else S_HI
+            elif 9 <= y <= 12 and 2.0 <= dx <= 5.5:
+                # Glowing twin cyan/white ion afterburners
+                shpx[x, y] = S_ENG2 if (10 <= y <= 11 and 3.0 <= dx <= 4.5) else S_ENG
+            elif dx > 11.0:
+                shpx[x, y] = S_TIP
+            elif dx > 6.5:
+                shpx[x, y] = S_WING
+            elif y <= 7:
+                shpx[x, y] = S_HI
+            else:
+                shpx[x, y] = S_BODY
+    ship.save(OUT_DIR / "ship_3d.png")
+
+
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     gen_highcolor_vista()
@@ -624,6 +838,7 @@ def main():
     gen_crystal_auto4()
     gen_boss_rig_assets()
     gen_scaler3d_assets()
+    gen_copper_and_ship_assets()
     print(f"Generated Phase 4 showcase assets in {OUT_DIR}")
 
 

@@ -14,6 +14,7 @@
 
 #include <ng_sprite.h>
 #include <ng_hardware.h>
+#include <ng_interrupt.h>
 
 /* ============================================================
  * SCB1: Tile Column Writing
@@ -31,6 +32,7 @@ void NGSpriteShrinkSet(u16 first_sprite, u8 count, u16 shrink) {
     if (count == 0)
         return;
 
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB2_BASE + first_sprite, 1);
 
@@ -49,6 +51,7 @@ void NGSpriteShrinkSet(u16 first_sprite, u8 count, u16 shrink) {
             h = 15;
         u16 scb2 = (u16)(((u16)h << 8) | v_shrink);
         NG_VRAM_WRITE_FAST(scb2);
+        NGInterruptRestore(sr);
         return;
     }
 
@@ -70,6 +73,7 @@ void NGSpriteShrinkSet(u16 first_sprite, u8 count, u16 shrink) {
         u16 scb2 = (u16)(((u16)h << 8) | v_shrink);
         NG_VRAM_WRITE_FAST(scb2);
     }
+    NGInterruptRestore(sr);
 }
 
 /* ============================================================
@@ -77,28 +81,34 @@ void NGSpriteShrinkSet(u16 first_sprite, u8 count, u16 shrink) {
  * ============================================================ */
 
 void NGSpriteYSet(u16 sprite_idx, s16 screen_y, u8 height) {
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB3_BASE + sprite_idx, 1);
     NG_VRAM_WRITE_FAST(NGSpriteSCB3(screen_y, height));
+    NGInterruptRestore(sr);
 }
 
 void NGSpriteYSetChain(u16 first_sprite, u8 count, s16 screen_y, u8 height) {
     if (count == 0)
         return;
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB3_BASE + first_sprite, 1);
     NG_VRAM_WRITE_FAST(NGSpriteSCB3(screen_y, height));
     if (count > 1) {
         NG_VRAM_FILL_FAST(NGSpriteSCB3Sticky(), count - 1);
     }
+    NGInterruptRestore(sr);
 }
 
 void NGSpriteYSetUniform(u16 first_sprite, u8 count, s16 screen_y, u8 height) {
     if (count == 0)
         return;
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB3_BASE + first_sprite, 1);
     NG_VRAM_FILL_FAST(NGSpriteSCB3(screen_y, height), count);
+    NGInterruptRestore(sr);
 }
 
 /* ============================================================
@@ -106,14 +116,17 @@ void NGSpriteYSetUniform(u16 first_sprite, u8 count, s16 screen_y, u8 height) {
  * ============================================================ */
 
 void NGSpriteXSet(u16 sprite_idx, s16 screen_x) {
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB4_BASE + sprite_idx, 1);
     NG_VRAM_WRITE_FAST(NGSpriteSCB4(screen_x));
+    NGInterruptRestore(sr);
 }
 
 void NGSpriteXSetSpaced(u16 first_sprite, u8 count, s16 base_x, s16 spacing) {
     if (count == 0)
         return;
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB4_BASE + first_sprite, 1);
     s16 x = base_x;
@@ -121,6 +134,7 @@ void NGSpriteXSetSpaced(u16 first_sprite, u8 count, s16 base_x, s16 spacing) {
         NG_VRAM_WRITE_FAST(NGSpriteSCB4(x));
         x += spacing;
     }
+    NGInterruptRestore(sr);
 }
 
 /* NGSpriteXBegin / NGSpriteXWriteNext are static inline in ng_sprite.h so the
