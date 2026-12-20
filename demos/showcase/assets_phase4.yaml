@@ -75,12 +75,13 @@ visual_assets:
     source: assets/ship_3d.png
 
   # Tilemap Demo: Normal-mapped cyberpunk rooftop + indoor hallway tileset & animated characters
+  # 44 palette slots = 22 x 16px cycling horizontal columns x 2 vertical bands (roof/ceiling + hallway/floor)
   - name: tiles_cyber
     source: assets/tiles_cyber_diffuse.png
     normal_map: assets/tiles_cyber_normal.png
     mode: normal_lit
     specular: 0
-    palette_slots: 6
+    palette_slots: 44
 
   - name: tilemap_hero
     source: assets/tilemap_hero_diffuse.png

@@ -193,6 +193,16 @@ NGColor NGPalGetBackdrop(void);
 void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]);
 
 /**
+ * Reserve or retrieve a direct 16-color VBlank staging slot for @p palette.
+ * Lets callers (e.g. NGDynLight / NGTilemap) write computed colors straight
+ * into the VBlank staging buffer without an intermediate stack copy.
+ *
+ * @param palette Palette index (0-255)
+ * @return Pointer to 16-color staging buffer, or NULL if the queue is full
+ */
+NGColor *NGPalQueueAlloc(u8 palette);
+
+/**
  * Queue a single color write for the next VBlank commit.
  * Reads the palette's current colors (from queue or Palette RAM) on first edit
  * so partial updates preserve sibling colors.

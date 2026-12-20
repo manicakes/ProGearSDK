@@ -32,12 +32,14 @@ static fixed g_cam_x = 0;
 static u8 g_zone_base_pal = 0;
 static u8 g_zone_count = 0;
 static u8 g_zone_width = 0;
+static u8 g_zone_split_row = 0;
 static int g_dynlight_calls = 0;
 static int g_ambient_calls = 0;
+static int g_blend_calls = 0;
 static int g_pal_queue_calls = 0;
-static s16 g_dynlight_x[16];
-static s16 g_dynlight_y[16];
-static u8 g_dynlight_pal[16];
+static u8 g_pal_queue_ids[64];
+static s16 g_dynlight_x[32];
+static s16 g_dynlight_y[32];
 
 NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     (void)config;
@@ -63,6 +65,10 @@ void NGGraphicSetZonePalettes(NGGraphic *g, u8 base_pal, u8 zone_count, u8 zone_
     g_zone_base_pal = base_pal;
     g_zone_count = zone_count;
     g_zone_width = zone_width_tiles;
+}
+void NGGraphicSetZoneSplitRow(NGGraphic *g, u8 split_row) {
+    (void)g;
+    g_zone_split_row = split_row;
 }
 void NGGraphicSetVisible(NGGraphic *g, u8 visible) {
     (void)g;
@@ -92,16 +98,34 @@ void NGGraphicDirtyTile(NGGraphic *g, u16 tile_x, u16 tile_y) {
     g_last_dirty_x = tile_x;
     g_last_dirty_y = tile_y;
 }
-void NGDynLightApplyToPalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
-                              s16 obj_x, s16 obj_y, u8 palette) {
-    (void)world;
+void NGDynLightPrepMaterial(const NGDynLightMaterial *mat, NGDynLightPrepped *out) {
     (void)mat;
-    if (g_dynlight_calls < 16) {
+    if (out) {
+        out->bucket_count = 1;
+        out->specular = 0;
+    }
+}
+void NGDynLightComputePrepped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
+                              s16 obj_x, s16 obj_y, NGColor out_pal[NG_PAL_SIZE]) {
+    (void)world;
+    (void)prep;
+    for (int i = 0; i < NG_PAL_SIZE; i++) {
+        out_pal[i] = (NGColor)(0x1000u + (u16)i);
+    }
+    if (g_dynlight_calls < 32) {
         g_dynlight_x[g_dynlight_calls] = obj_x;
         g_dynlight_y[g_dynlight_calls] = obj_y;
-        g_dynlight_pal[g_dynlight_calls] = palette;
     }
     g_dynlight_calls++;
+}
+void NGDynLightBlendPal50(NGColor out_pal[NG_PAL_SIZE], const NGColor pal_a[NG_PAL_SIZE],
+                          const NGColor pal_b[NG_PAL_SIZE]) {
+    (void)pal_a;
+    (void)pal_b;
+    for (int i = 0; i < NG_PAL_SIZE; i++) {
+        out_pal[i] = 0x2000u;
+    }
+    g_blend_calls++;
 }
 void NGDynLightComputeAmbient(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
                               NGColor out_pal[NG_PAL_SIZE]) {
@@ -112,9 +136,20 @@ void NGDynLightComputeAmbient(const NGDynLightWorld *world, const NGDynLightMate
     }
     g_ambient_calls++;
 }
+static NGColor g_pal_alloc_buf[64][NG_PAL_SIZE];
+NGColor *NGPalQueueAlloc(u8 palette) {
+    int idx = g_pal_queue_calls;
+    if (idx < 64) {
+        g_pal_queue_ids[idx] = palette;
+    }
+    g_pal_queue_calls++;
+    return g_pal_alloc_buf[idx & 63];
+}
 void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
-    (void)palette;
     (void)colors;
+    if (g_pal_queue_calls < 64) {
+        g_pal_queue_ids[g_pal_queue_calls] = palette;
+    }
     g_pal_queue_calls++;
 }
 fixed NGCameraGetRenderX(void) {
@@ -319,16 +354,19 @@ static void test_terrain_collision_and_slopes(void) {
     lworld.lights[0].radius = 0;
     g_cam_x = FIX(500); /* first_col = 31 -> first_zone = 10 -> slot = 2, world_x = 10*48 + 24 = 504 */
     g_dynlight_calls = 0;
+    g_ambient_calls = 0;
+    g_pal_queue_calls = 0;
     NGTilemapApplyDynLight(tm, &lworld, &lmat, 144);
+    ASSERT_EQ(g_ambient_calls, 1, "ambient palette cached once on initial lighting pass");
     ASSERT_EQ(g_dynlight_calls, 8, "all 8 spatial zones evaluated for directional light");
-    ASSERT_EQ(g_dynlight_pal[0], 42, "first scrolled zone maps to slot (10 % 8) = pal 42");
+    ASSERT_EQ(g_pal_queue_ids[0], 42, "first scrolled zone maps to slot (10 % 8) = pal 42");
     ASSERT_EQ(g_dynlight_x[0], 504, "first scrolled zone world center X == 504");
     ASSERT_EQ(g_dynlight_y[0], 144, "zone Y uses caller ref_y");
-    ASSERT_EQ(g_dynlight_pal[6], 40, "wrapped zone gz=16 maps to slot 0 = pal 40");
+    ASSERT_EQ(g_pal_queue_ids[6], 40, "wrapped zone gz=16 maps to slot 0 = pal 40");
     ASSERT_EQ(g_dynlight_x[6], 16 * 48 + 24, "wrapped zone gz=16 world center X == 792");
-    ASSERT_EQ(g_dynlight_pal[7], 41, "zone gz=17 maps to slot 1 = pal 41");
+    ASSERT_EQ(g_pal_queue_ids[7], 41, "zone gz=17 maps to slot 1 = pal 41");
 
-    /* Localized point light: only nearby zones run Blinn-Phong; distant zones share 1x ambient */
+    /* Localized point light: only nearby zones run Blinn-Phong; distant zones reuse cached ambient */
     lworld.lights[0].x = 504;
     lworld.lights[0].y = 144;
     lworld.lights[0].radius = 60;
@@ -337,16 +375,35 @@ static void test_terrain_collision_and_slopes(void) {
     g_pal_queue_calls = 0;
     NGTilemapApplyDynLight(tm, &lworld, &lmat, 144);
     ASSERT_EQ(g_dynlight_calls, 2, "point light radius=60 only shades 2 overlapping zones");
-    ASSERT_EQ(g_ambient_calls, 1, "unlit zones compute ambient palette exactly once");
-    ASSERT_EQ(g_pal_queue_calls, 6, "remaining 6 unlit zones reuse cached ambient palette");
+    ASSERT_EQ(g_ambient_calls, 0, "constant ambient reuses cached palette without recomputing");
+    ASSERT_EQ(g_pal_queue_calls, 8, "2 lit + 6 transitioning-to-ambient zones queued");
+
+    /* Second frame at same position: already-ambient zones skip redundant NGPalQueueSet */
+    g_pal_queue_calls = 0;
+    NGTilemapApplyDynLight(tm, &lworld, &lmat, 144);
+    ASSERT_EQ(g_pal_queue_calls, 2, "steady-state skips redundant ambient queue writes");
+
+    /* 16px per-column smooth mode + 2-band vertical split */
+    NGTilemapSetZonePalettes(tm, 60, 22, 1);
+    NGTilemapSetZoneSplit(tm, 6);
+    ASSERT_EQ(g_zone_split_row, 6, "zone split row forwarded to graphic");
     g_cam_x = 0;
+    lworld.lights[0].x = 128;
+    lworld.lights[0].y = 152;
+    lworld.lights[0].radius = 64; /* eff_rad=56: hits lower band (dy=0), misses upper band (dy=76) */
+    g_dynlight_calls = 0;
+    g_blend_calls = 0;
+    NGTilemapApplyDynLight2D(tm, &lworld, &lmat, 76, 152);
+    ASSERT_EQ(g_dynlight_calls > 0 && g_dynlight_calls <= 5, 1,
+              "16px 2D mode evaluates only nearby even 32px key columns in lower band");
+    ASSERT_EQ(g_blend_calls > 0, 1, "intermediate odd 16px columns synthesized via RGB5 midpoint");
 
     u8 pal_mask[32] = {0};
     _NGTilemapCollectPalettes(pal_mask);
-    for (int z = 0; z < 8; z++) {
-        u8 p = (u8)(40 + z);
+    for (int z = 0; z < 44; z++) {
+        u8 p = (u8)(60 + z);
         ASSERT_EQ((pal_mask[p >> 3] & (1u << (p & 7))) != 0, 1,
-                  "zone palette collected for lighting mask");
+                  "all 44 2D zone palettes collected for lighting mask");
     }
 
     /* 9) Generational handle safety: destroy & recreate reuses slot with new generation */

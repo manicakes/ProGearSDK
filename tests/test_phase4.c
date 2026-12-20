@@ -35,11 +35,18 @@ void NGTimerDisable(void) {
 }
 static u8 stub_queued_pal_id = 0;
 static NGColor stub_queued_pal[NG_PAL_SIZE];
+NGColor *NGPalQueueAlloc(u8 palette) {
+    stub_queued_pal_id = palette;
+    return stub_queued_pal;
+}
 void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
     stub_queued_pal_id = palette;
     for (int i = 0; i < NG_PAL_SIZE; i++) {
         stub_queued_pal[i] = colors[i];
     }
+}
+void NGPalSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
+    NGPalQueueSet(palette, colors);
 }
 
 typedef struct {
@@ -207,6 +214,38 @@ static void test_dynlight_normal_shading(void) {
     ASSERT_EQ(stub_queued_pal_id, 55, "NGDynLightApplyFlipped queues explicit target palette");
     ASSERT_EQ(NGColorGetRed(stub_queued_pal[1]) > NGColorGetRed(stub_queued_pal[2]) + 10, 1,
               "H-flipped sprite lights stored +X front facet from a left-side light");
+
+    /* Pre-quantized batch evaluation matches NGDynLightComputePalette bit-for-bit */
+    NGDynLightPrepped prep;
+    NGDynLightPrepMaterial(&mat, &prep);
+    NGColor direct_pal[NG_PAL_SIZE], prep_pal[NG_PAL_SIZE];
+    NGDynLightComputePalette(&world, &mat, 100, 100, direct_pal);
+    NGDynLightComputePrepped(&world, &prep, 100, 100, prep_pal);
+    for (u8 i = 0; i < NG_PAL_SIZE; i++) {
+        ASSERT_EQ(prep_pal[i], direct_pal[i], "NGDynLightComputePrepped matches direct palette");
+    }
+
+    /* Diffuse-only prepped flipped evaluation matches direct flipped palette bit-for-bit */
+    NGDynLightMaterial diff_mat = mat;
+    diff_mat.specular = 0;
+    NGDynLightPrepped diff_prep;
+    NGDynLightPrepMaterial(&diff_mat, &diff_prep);
+    NGColor diff_ref[NG_PAL_SIZE], diff_prep_pal[NG_PAL_SIZE];
+    NGDynLightComputePaletteFlipped(&world, &diff_mat, 100, 100, 1, 0, diff_ref);
+    NGDynLightComputePreppedFlipped(&world, &diff_prep, 100, 100, 1, 0, diff_prep_pal);
+    for (u8 i = 0; i < NG_PAL_SIZE; i++) {
+        ASSERT_EQ(diff_prep_pal[i], diff_ref[i],
+                  "NGDynLightComputePreppedFlipped diffuse matches direct");
+    }
+
+    /* Exact 5-bit NeoGeo RGB5 50/50 palette blend (identity, odd/even carry, max white) */
+    NGColor pa[NG_PAL_SIZE] = {0x8000u, NG_RGB(10, 11, 31), NG_RGB(0, 31, 15)};
+    NGColor pb[NG_PAL_SIZE] = {0x8000u, NG_RGB(12, 13, 31), NG_RGB(31, 0, 16)};
+    NGColor pm[NG_PAL_SIZE];
+    NGDynLightBlendPal50(pm, pa, pb);
+    ASSERT_EQ(pm[0], 0x8000u, "Blend preserves transparent slot 0");
+    ASSERT_EQ(pm[1], NG_RGB(11, 12, 31), "Blend handles exact 5-bit odd/even carry and saturation");
+    ASSERT_EQ(pm[2], NG_RGB(15, 15, 15), "Blend averages extremes without channel bleed");
 }
 
 static void test_rig_fk_ik_and_verlet(void) {

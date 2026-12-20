@@ -39,7 +39,7 @@
 #define NG_TILE_SIZE         16                /**< Tile size in pixels */
 #define NG_TILEMAP_MAX_COLS  42                /**< Covers down to 50% zoom; unused cols hidden */
 #define NG_TILEMAP_MAX_ROWS  32                /**< Vertical cycling buffer (SCB3 height=33 wrap) */
-#define NG_TILEMAP_MAX_ZONES 16                /**< Maximum cycling horizontal lighting zones */
+#define NG_TILEMAP_MAX_ZONES 24                /**< Maximum cycling horizontal lighting zones */
 /** @} */
 
 /** @name Handle Type */
@@ -163,9 +163,23 @@ void NGTilemapSetZonePalettes(NGTilemapHandle tilemap, u8 base_pal, u8 zone_coun
                               u8 zone_width_tiles);
 
 /**
+ * Enable two-band vertical dynamic lighting on a zoned tilemap.
+ * Tile rows `< split_row` use `[base_pal .. base_pal + zone_count - 1]` and
+ * rows `>= split_row` use `[base_pal + zone_count .. base_pal + 2*zone_count - 1]`.
+ * Requires `base_pal + 2 * zone_count <= 256`. Pass `split_row = 0` to disable.
+ *
+ * @param tilemap   Tilemap handle
+ * @param split_row Tile row index where the lower lighting band begins (0 = single band)
+ */
+void NGTilemapSetZoneSplit(NGTilemapHandle tilemap, u8 split_row);
+
+/**
  * Evaluate an NGDynLightWorld across every visible horizontal lighting zone of
- * a tilemap (configured via NGTilemapSetZonePalettes), queuing all zone palettes
- * atomically for VBlank commit.
+ * a tilemap (configured via NGTilemapSetZonePalettes), queuing changed zone
+ * palettes atomically for VBlank commit. When `zone_width_tiles == 1`, key
+ * columns are evaluated every 32px (locked to world parity) and intermediate
+ * 16px columns are synthesized via exact 5-bit RGB5 midpoint blending for
+ * smooth per-tile horizontal falloff at 60 FPS.
  *
  * @param tilemap Tilemap handle
  * @param world   Active dynamic lighting world (in world pixel coordinates)
@@ -174,6 +188,21 @@ void NGTilemapSetZonePalettes(NGTilemapHandle tilemap, u8 base_pal, u8 zone_coun
  */
 void NGTilemapApplyDynLight(NGTilemapHandle tilemap, const NGDynLightWorld *world,
                             const NGDynLightMaterial *mat, s16 ref_y);
+
+/**
+ * Evaluate 2D dynamic lighting across both vertical bands configured by
+ * NGTilemapSetZonePalettes() + NGTilemapSetZoneSplit(), sampling the upper
+ * band at `upper_y` and the lower band at `lower_y` so indoor ceilings, walls,
+ * and floors exhibit realistic vertical as well as horizontal light falloff.
+ *
+ * @param tilemap Tilemap handle
+ * @param world   Active dynamic lighting world (in world pixel coordinates)
+ * @param mat     Normal-mapped material descriptor for the tilemap's tileset
+ * @param upper_y Reference world Y (pixels) for rows `< split_row`
+ * @param lower_y Reference world Y (pixels) for rows `>= split_row`
+ */
+void NGTilemapApplyDynLight2D(NGTilemapHandle tilemap, const NGDynLightWorld *world,
+                              const NGDynLightMaterial *mat, s16 upper_y, s16 lower_y);
 /** @} */
 
 /** @} */ /* end of tilemap group */

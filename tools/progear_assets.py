@@ -1282,9 +1282,9 @@ def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_regi
         raise ProgearAssetsError(f"normal_lit asset '{name}' missing 'normal_map' field")
     specular = max(0, min(31, int(asset_def.get('specular', 16))))
     palette_slots = int(asset_def.get('palette_slots', 1))
-    if palette_slots < 1 or palette_slots > 16:
+    if palette_slots < 1 or palette_slots > 64:
         raise ProgearAssetsError(
-            f"normal_lit asset '{name}': palette_slots must be 1..16 (got {palette_slots})"
+            f"normal_lit asset '{name}': palette_slots must be 1..64 (got {palette_slots})"
         )
 
     diff_img, source_path = load_and_validate_image(source, yaml_dir)

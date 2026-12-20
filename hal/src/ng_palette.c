@@ -135,21 +135,28 @@ void NGPalRestore(u8 palette, const NGColor buffer[NG_PAL_SIZE]) {
     pal_copy32(NGPalGetPtr(palette), buffer);
 }
 
-void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
+NGColor *NGPalQueueAlloc(u8 palette) {
     u8 slot = pal_queue_slot[palette];
     if (slot) {
-        pal_copy32(pal_queue[slot - 1].colors, colors);
-        return;
+        return pal_queue[slot - 1].colors;
     }
     if (pal_queue_count >= NG_PAL_QUEUE_MAX) {
-        /* Queue full: fall back to immediate write so no update is dropped */
-        NGPalSet(palette, colors);
-        return;
+        return 0;
     }
     u8 idx = pal_queue_count++;
     pal_queue[idx].palette = palette;
-    pal_copy32(pal_queue[idx].colors, colors);
     pal_queue_slot[palette] = (u8)(idx + 1);
+    return pal_queue[idx].colors;
+}
+
+void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
+    NGColor *dst = NGPalQueueAlloc(palette);
+    if (dst) {
+        pal_copy32(dst, colors);
+    } else {
+        /* Queue full: fall back to immediate write so no update is dropped */
+        NGPalSet(palette, colors);
+    }
 }
 
 void NGPalQueueColor(u8 palette, u8 index, NGColor color) {

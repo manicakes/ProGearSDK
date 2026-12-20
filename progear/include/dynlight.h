@@ -160,6 +160,63 @@ void NGDynLightComputeAmbient(const NGDynLightWorld *world, const NGDynLightMate
                               NGColor out_pal[NG_PAL_SIZE]);
 
 /**
+ * Pre-quantized material bucket cache for fast multi-zone / multi-column batch
+ * evaluation of one NGDynLightMaterial within a frame.
+ */
+typedef struct {
+    u16 nx_i, ny_i, nz_i; /**< Pre-quantized normal LUT indices (0..32) */
+    u8 r2, g2, b2, _pad;  /**< Pre-doubled masked albedo ((c & 31) << 1) */
+} NGDynLightPrepBucket;
+
+typedef struct {
+    u8 bucket_count;
+    u8 specular;
+    u16 _pad;
+    NGDynLightPrepBucket buckets[NG_DYNLIGHT_BUCKETS];
+} NGDynLightPrepped;
+
+/**
+ * Pre-quantize a material's surface normals once before evaluating many spatial
+ * zones or columns in a batch (eliminates redundant per-column normal decoding).
+ */
+void NGDynLightPrepMaterial(const NGDynLightMaterial *mat, NGDynLightPrepped *out);
+
+/**
+ * Evaluate Blinn-Phong shading at (obj_x, obj_y) using a pre-quantized material
+ * prepared by NGDynLightPrepMaterial(). Bit-exact to NGDynLightComputePalette().
+ */
+void NGDynLightComputePrepped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
+                              s16 obj_x, s16 obj_y, NGColor out_pal[NG_PAL_SIZE]);
+
+/**
+ * Evaluate Blinn-Phong shading with H/V flip awareness using a pre-quantized
+ * material prepared by NGDynLightPrepMaterial(). Bit-exact to
+ * NGDynLightComputePaletteFlipped().
+ */
+void NGDynLightComputePreppedFlipped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
+                                     s16 obj_x, s16 obj_y, u8 flip_h, u8 flip_v,
+                                     NGColor out_pal[NG_PAL_SIZE]);
+
+/**
+ * Evaluate lighting for a pre-quantized material with H/V flip awareness and
+ * queue directly into an explicit hardware palette slot (zero stack copy).
+ */
+void NGDynLightApplyPreppedFlipped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
+                                   s16 obj_x, s16 obj_y, u8 palette, u8 flip_h, u8 flip_v);
+
+/**
+ * Fast exact 5-bit NeoGeo RGB5 50/50 blend of two 16-color palettes.
+ * Used to synthesize smooth intermediate 16px column lighting palettes between
+ * adjacent 3D-evaluated key columns at ~2 scanlines per palette on 68000.
+ *
+ * @param out_pal Output 16-color palette (entry 0 set to 0x8000 reference)
+ * @param pal_a   First source palette
+ * @param pal_b   Second source palette
+ */
+void NGDynLightBlendPal50(NGColor out_pal[NG_PAL_SIZE], const NGColor pal_a[NG_PAL_SIZE],
+                          const NGColor pal_b[NG_PAL_SIZE]);
+
+/**
  * Evaluate lighting for a normal-mapped material and queue its palette for
  * atomic VBlank commit via NGPalQueueSet().
  *

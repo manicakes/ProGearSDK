@@ -229,6 +229,17 @@ void NGGraphicSetSourceTilemap(NGGraphic *g, u32 base_tile, const u16 *tilemap, 
 void NGGraphicSetZonePalettes(NGGraphic *g, u8 base_pal, u8 zone_count, u8 zone_width_tiles);
 
 /**
+ * Split tilemap horizontal lighting zones into two vertical bands at split_row.
+ * Rows `< split_row` use `[base_pal .. base_pal + zone_count - 1]` and rows
+ * `>= split_row` use `[base_pal + zone_count .. base_pal + 2*zone_count - 1]`.
+ * Pass `split_row = 0` for a single full-height vertical band (default).
+ *
+ * @param g         Tilemap graphic
+ * @param split_row Tile row index separating upper and lower lighting bands (0 = disabled)
+ */
+void NGGraphicSetZoneSplitRow(NGGraphic *g, u8 split_row);
+
+/**
  * Set viewport offset into source.
  * For scrolling large tilemaps - only the region starting at (x, y) is rendered.
  *

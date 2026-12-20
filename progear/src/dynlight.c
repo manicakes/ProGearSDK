@@ -225,6 +225,140 @@ void NGDynLightSetEnabled(NGDynLightWorld *world, u8 index, u8 enabled) {
     world->lights[index].active = enabled ? 1 : 0;
 }
 
+typedef struct {
+    u16 dx_off; /* +0  (0..32) * 33 into DL_SMUL33 */
+    u16 dy_off; /* +2  (0..32) * 33 into DL_SMUL33 */
+    u16 dz_off; /* +4  (0..32) * 33 into DL_SMUL33 */
+    u16 lr_off; /* +6  (0..31) * 32 into DL_MUL_DIFF */
+    u16 lg_off; /* +8  (0..31) * 32 into DL_MUL_DIFF */
+    u16 lb_off; /* +10 (0..31) * 32 into DL_MUL_DIFF */
+} PreparedDiffuseLight;
+
+static inline u8 prepare_lights_diffuse(const NGDynLightWorld *world, s16 obj_x, s16 obj_y,
+                                        u8 flip_h, u8 flip_v,
+                                        PreparedDiffuseLight out[NG_DYNLIGHT_MAX]) {
+    u8 count = 0;
+
+    for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
+        const NGDynLight *l = &world->lights[i];
+        if (!l->active) {
+            continue;
+        }
+
+        s16 vx, vy;
+        u16 eff_rad = 0;
+        if (l->radius > 0) {
+            vx = (s16)(l->x - obj_x);
+            vy = (s16)(l->y - obj_y);
+            eff_rad = (u16)(l->radius - (l->radius >> 3));
+            s16 ax = (vx < 0) ? (s16)-vx : vx;
+            s16 ay = (vy < 0) ? (s16)-vy : vy;
+            if ((u16)ax >= eff_rad || (u16)ay >= eff_rad) {
+                continue;
+            }
+        } else {
+            vx = l->x;
+            vy = l->y;
+        }
+
+        if (flip_h) {
+            vx = (s16)(-vx);
+        }
+        if (flip_v) {
+            vy = (s16)(-vy);
+        }
+        s16 vz = l->z;
+
+        if (l->radius == 0 || l->radius > 512u) {
+            if (vx > 512)
+                vx = 512;
+            else if (vx < -512)
+                vx = -512;
+            if (vy > 512)
+                vy = 512;
+            else if (vy < -512)
+                vy = -512;
+        }
+        if (vz > 512)
+            vz = 512;
+        else if (vz < -512)
+            vz = -512;
+
+        u32 dist_sq = (u32)NGMuls16(vx, vx) + (u32)NGMuls16(vy, vy) + (u32)NGMuls16(vz, vz);
+
+        u16 dist;
+        u16 atten = 256;
+        if (l->radius > 0) {
+            if (dist_sq >= NGMulu16(eff_rad, eff_rad)) {
+                continue;
+            }
+            dist = fast_isqrt(dist_sq);
+            if (dist < 1) {
+                dist = 1;
+            }
+            if (dist >= l->radius) {
+                continue;
+            }
+            u16 rem = (u16)(l->radius - dist);
+            u16 q, r;
+            NG_DIVU16((u32)rem << 8, l->radius, q, r);
+            (void)r;
+            atten = (u16)(NGMulu16(q, q) >> 8);
+            if (atten < 8) {
+                continue;
+            }
+        } else {
+            dist = fast_isqrt(dist_sq);
+            if (dist < 1) {
+                dist = 1;
+            }
+        }
+
+        u16 inv_d, rem_d;
+        NG_DIVU16(127u << 8, dist, inv_d, rem_d);
+        (void)rem_d;
+
+        s16 dx = (s16)(NGMuls16(vx, (s16)inv_d) >> 8);
+        s16 dy = (s16)(NGMuls16(vy, (s16)inv_d) >> 8);
+        s16 dz = (s16)(NGMuls16(vz, (s16)inv_d) >> 8);
+        if (dx > 127)
+            dx = 127;
+        else if (dx < -127)
+            dx = -127;
+        if (dy > 127)
+            dy = 127;
+        else if (dy < -127)
+            dy = -127;
+        if (dz > 127)
+            dz = 127;
+        else if (dz < -127)
+            dz = -127;
+
+        PreparedDiffuseLight *pl = &out[count++];
+        u16 dxi = DL_NORM33[(u8)(s8)dx];
+        u16 dyi = DL_NORM33[(u8)(s8)dy];
+        u16 dzi = DL_NORM33[(u8)(s8)dz];
+        pl->dx_off = (u16)((dxi << 5) + dxi);
+        pl->dy_off = (u16)((dyi << 5) + dyi);
+        pl->dz_off = (u16)((dzi << 5) + dzi);
+
+        u8 lr5 = (u8)(NGMulu16(l->r, atten) >> 8);
+        u8 lg5 = (u8)(NGMulu16(l->g, atten) >> 8);
+        u8 lb5 = (u8)(NGMulu16(l->b, atten) >> 8);
+        if (lr5 > 31)
+            lr5 = 31;
+        if (lg5 > 31)
+            lg5 = 31;
+        if (lb5 > 31)
+            lb5 = 31;
+        pl->lr_off = (u16)((u16)lr5 << 5);
+        pl->lg_off = (u16)((u16)lg5 << 5);
+        pl->lb_off = (u16)((u16)lb5 << 5);
+    }
+
+    return count;
+}
+
 static u8 prepare_lights(const NGDynLightWorld *world, s16 obj_x, s16 obj_y, u8 flip_h, u8 flip_v,
                          u8 spec_str, PreparedLight out[NG_DYNLIGHT_MAX]) {
     u8 count = 0;
@@ -272,6 +406,12 @@ static u8 prepare_lights(const NGDynLightWorld *world, s16 obj_x, s16 obj_y, u8 
             vz = -512;
 
         u32 dist_sq = (u32)NGMuls16(vx, vx) + (u32)NGMuls16(vy, vy) + (u32)NGMuls16(vz, vz);
+        if (l->radius > 0) {
+            u16 eff_rad = (u16)(l->radius - (l->radius >> 3));
+            if (dist_sq >= NGMulu16(eff_rad, eff_rad)) {
+                continue;
+            }
+        }
         u16 dist = fast_isqrt(dist_sq);
         if (dist < 1) {
             dist = 1;
@@ -991,9 +1131,14 @@ void NGDynLightApplyFlipped(const NGDynLightWorld *world, const NGDynLightMateri
     if (!world || !mat) {
         return;
     }
-    NGColor pal[NG_PAL_SIZE];
-    NGDynLightComputePaletteFlipped(world, mat, obj_x, obj_y, flip_h, flip_v, pal);
-    NGPalQueueSet(palette, pal);
+    NGColor *qdst = NGPalQueueAlloc(palette);
+    if (qdst) {
+        NGDynLightComputePaletteFlipped(world, mat, obj_x, obj_y, flip_h, flip_v, qdst);
+    } else {
+        NGColor pal[NG_PAL_SIZE];
+        NGDynLightComputePaletteFlipped(world, mat, obj_x, obj_y, flip_h, flip_v, pal);
+        NGPalSet(palette, pal);
+    }
 }
 
 void NGDynLightApplyToPalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
@@ -1007,4 +1152,495 @@ void NGDynLightApply(const NGDynLightWorld *world, const NGDynLightMaterial *mat
         return;
     }
     NGDynLightApplyFlipped(world, mat, obj_x, obj_y, mat->palette, 0, 0);
+}
+
+/* ============================================================
+ * Pre-quantized Batch Evaluation & Fast RGB5 Palette Blending
+ * ============================================================ */
+
+void NGDynLightPrepMaterial(const NGDynLightMaterial *mat, NGDynLightPrepped *out) {
+    if (!mat || !out) {
+        return;
+    }
+    u8 n = mat->bucket_count;
+    if (n > NG_DYNLIGHT_BUCKETS) {
+        n = NG_DYNLIGHT_BUCKETS;
+    }
+    out->bucket_count = n;
+    out->specular = mat->specular;
+    out->_pad = 0;
+
+    for (u8 i = 0; i < n; i++) {
+        const NGDynLightBucket *bk = &mat->buckets[i];
+        NGDynLightPrepBucket *pb = &out->buckets[i];
+        pb->nx_i = norm33_fast(bk->nx);
+        pb->ny_i = norm33_fast(bk->ny);
+        pb->nz_i = norm33_fast(bk->nz);
+        pb->r2 = (u8)((bk->r & 31u) << 1);
+        pb->g2 = (u8)((bk->g & 31u) << 1);
+        pb->b2 = (u8)((bk->b & 31u) << 1);
+        pb->_pad = 0;
+    }
+}
+
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+typedef struct {
+    PreparedDiffuseLight l; /* +0..+11 */
+    u16 amb_r;              /* +12 */
+    u16 amb_g64;            /* +14 */
+    u16 amb_b128;           /* +16 */
+    u16 amb_r6;             /* +18 */
+    u16 amb_g6;             /* +20 */
+    u16 amb_b6;             /* +22 */
+} Light1PreppedCtx;
+
+/* Ultra-fast 1-light diffuse-only prepped kernel: sequential u16 normal reads
+ * and pre-doubled RGB5 albedo eliminate all moveq clears and index shifts. */
+static inline void run_1light_prepped_diffuse_m68k(const NGDynLightPrepped *prep,
+                                                   const PreparedDiffuseLight *lp, u16 amb_r,
+                                                   u16 amb_g, u16 amb_b, u8 n,
+                                                   NGColor out_pal[NG_PAL_SIZE]) {
+    const s8 *smul = &DL_SMUL33[0][0];
+    const u8 *mdiff = &DL_MUL_DIFF[0][0];
+    const u16 *prgb = DL_PACK_RGB;
+
+    Light1PreppedCtx ctx;
+    ctx.l = *lp;
+    ctx.amb_r = amb_r;
+    ctx.amb_g64 = (u16)(amb_g + 64u);
+    ctx.amb_b128 = (u16)(amb_b + 128u);
+    ctx.amb_r6 = (u16)(amb_r << 6);
+    ctx.amb_g6 = (u16)((amb_g + 64u) << 6);
+    ctx.amb_b6 = (u16)((amb_b + 128u) << 6);
+
+    const NGDynLightPrepBucket *pb = prep->buckets;
+    NGColor *dst = &out_pal[1];
+    const Light1PreppedCtx *cptr = &ctx;
+    u16 cnt = (u16)(n - 1u);
+    u16 tmp, acc, cidx, col;
+
+    __asm__ volatile("1:\n\t"
+                     "move.w (%[pb])+, %[tmp]\n\t"
+                     "add.w (%[ctx]), %[tmp]\n\t"
+                     "move.b (%[smul], %[tmp].w), %[acc]\n\t"
+                     "ext.w %[acc]\n\t"
+                     "move.w (%[pb])+, %[tmp]\n\t"
+                     "add.w 2(%[ctx]), %[tmp]\n\t"
+                     "move.b (%[smul], %[tmp].w), %[tmp]\n\t"
+                     "ext.w %[tmp]\n\t"
+                     "add.w %[tmp], %[acc]\n\t"
+                     "move.w (%[pb])+, %[tmp]\n\t"
+                     "add.w 4(%[ctx]), %[tmp]\n\t"
+                     "move.b (%[smul], %[tmp].w), %[tmp]\n\t"
+                     "ext.w %[tmp]\n\t"
+                     "add.w %[tmp], %[acc]\n\t"
+                     "ble 2f\n\t"
+                     "cmp.w #127, %[acc]\n\t"
+                     "ble 3f\n\t"
+                     "moveq #127, %[acc]\n\t"
+                     "3:\n\t"
+                     "lsr.w #2, %[acc]\n\t"
+                     "move.w 6(%[ctx]), %[tmp]\n\t"
+                     "add.w %[acc], %[tmp]\n\t"
+                     "moveq #0, %[cidx]\n\t"
+                     "move.b (%[mdiff], %[tmp].w), %[cidx]\n\t"
+                     "add.w 12(%[ctx]), %[cidx]\n\t"
+                     "lsl.w #6, %[cidx]\n\t"
+                     "or.b (%[pb])+, %[cidx]\n\t"
+                     "move.w (%[prgb], %[cidx].w), %[col]\n\t"
+                     "move.w 8(%[ctx]), %[tmp]\n\t"
+                     "add.w %[acc], %[tmp]\n\t"
+                     "moveq #0, %[cidx]\n\t"
+                     "move.b (%[mdiff], %[tmp].w), %[cidx]\n\t"
+                     "add.w 14(%[ctx]), %[cidx]\n\t"
+                     "lsl.w #6, %[cidx]\n\t"
+                     "or.b (%[pb])+, %[cidx]\n\t"
+                     "or.w (%[prgb], %[cidx].w), %[col]\n\t"
+                     "move.w 10(%[ctx]), %[tmp]\n\t"
+                     "add.w %[acc], %[tmp]\n\t"
+                     "moveq #0, %[cidx]\n\t"
+                     "move.b (%[mdiff], %[tmp].w), %[cidx]\n\t"
+                     "add.w 16(%[ctx]), %[cidx]\n\t"
+                     "lsl.w #6, %[cidx]\n\t"
+                     "or.b (%[pb])+, %[cidx]\n\t"
+                     "or.w (%[prgb], %[cidx].w), %[col]\n\t"
+                     "move.w %[col], (%[dst])+\n\t"
+                     "addq.l #1, %[pb]\n\t"
+                     "dbra %[cnt], 1b\n\t"
+                     "bra 4f\n\t"
+                     "2:\n\t"
+                     "move.w 18(%[ctx]), %[cidx]\n\t"
+                     "or.b (%[pb])+, %[cidx]\n\t"
+                     "move.w (%[prgb], %[cidx].w), %[col]\n\t"
+                     "move.w 20(%[ctx]), %[cidx]\n\t"
+                     "or.b (%[pb])+, %[cidx]\n\t"
+                     "or.w (%[prgb], %[cidx].w), %[col]\n\t"
+                     "move.w 22(%[ctx]), %[cidx]\n\t"
+                     "or.b (%[pb])+, %[cidx]\n\t"
+                     "or.w (%[prgb], %[cidx].w), %[col]\n\t"
+                     "move.w %[col], (%[dst])+\n\t"
+                     "addq.l #1, %[pb]\n\t"
+                     "dbra %[cnt], 1b\n\t"
+                     "4:\n\t"
+                     : [pb] "+a"(pb), [dst] "+a"(dst), [cnt] "+d"(cnt), [tmp] "=&d"(tmp),
+                       [acc] "=&d"(acc), [cidx] "=&d"(cidx), [col] "=&d"(col)
+                     : [smul] "a"(smul), [mdiff] "a"(mdiff), [prgb] "a"(prgb), [ctx] "a"(cptr)
+                     : "memory", "cc");
+}
+
+static __attribute__((noinline)) void
+compute_nlight_prepped_diffuse_m68k(const NGDynLightPrepped *prep, const PreparedDiffuseLight *pl,
+                                    u8 light_count, u16 amb_r, u16 amb_g, u16 amb_b, u8 n,
+                                    NGColor out_pal[NG_PAL_SIZE]) {
+    u8 diff_buf[NG_DYNLIGHT_BUCKETS * 3];
+
+    /* Seed diff_buf with ambient */
+    {
+        u8 *dp = diff_buf;
+        u16 cnt = (u16)(n - 1u);
+        __asm__ volatile("1:\n\t"
+                         "move.b %[ar], (%[dp])+\n\t"
+                         "move.b %[ag], (%[dp])+\n\t"
+                         "move.b %[ab], (%[dp])+\n\t"
+                         "dbra %[cnt], 1b\n\t"
+                         : [dp] "+a"(dp), [cnt] "+d"(cnt)
+                         : [ar] "d"(amb_r), [ag] "d"(amb_g), [ab] "d"(amb_b)
+                         : "memory", "cc");
+    }
+
+    /* Accumulate each active light directly from pre-quantized normals */
+    const s8 *smul = &DL_SMUL33[0][0];
+    const u8 *mdiff = &DL_MUL_DIFF[0][0];
+    for (u8 l = 0; l < light_count; l++) {
+        const NGDynLightPrepBucket *pb = prep->buckets;
+        u8 *dp = diff_buf;
+        const PreparedDiffuseLight *ep = &pl[l];
+        u16 cnt = (u16)(n - 1u);
+        u16 idx, acc;
+        __asm__ volatile(
+            "1:\n\t"
+            "move.w (%[pb])+, %[idx]\n\t"
+            "add.w (%[ep]), %[idx]\n\t"
+            "move.b (%[smul], %[idx].w), %[acc]\n\t"
+            "ext.w %[acc]\n\t"
+            "move.w (%[pb])+, %[idx]\n\t"
+            "add.w 2(%[ep]), %[idx]\n\t"
+            "move.b (%[smul], %[idx].w), %[idx]\n\t"
+            "ext.w %[idx]\n\t"
+            "add.w %[idx], %[acc]\n\t"
+            "move.w (%[pb])+, %[idx]\n\t"
+            "add.w 4(%[ep]), %[idx]\n\t"
+            "move.b (%[smul], %[idx].w), %[idx]\n\t"
+            "ext.w %[idx]\n\t"
+            "add.w %[idx], %[acc]\n\t"
+            "ble 2f\n\t"
+            "cmp.w #127, %[acc]\n\t"
+            "ble 3f\n\t"
+            "moveq #127, %[acc]\n\t"
+            "3:\n\t"
+            "lsr.w #2, %[acc]\n\t"
+            "move.w 6(%[ep]), %[idx]\n\t"
+            "add.w %[acc], %[idx]\n\t"
+            "move.b (%[mdiff], %[idx].w), %[idx]\n\t"
+            "add.b %[idx], (%[dp])+\n\t"
+            "move.w 8(%[ep]), %[idx]\n\t"
+            "add.w %[acc], %[idx]\n\t"
+            "move.b (%[mdiff], %[idx].w), %[idx]\n\t"
+            "add.b %[idx], (%[dp])+\n\t"
+            "move.w 10(%[ep]), %[idx]\n\t"
+            "add.w %[acc], %[idx]\n\t"
+            "move.b (%[mdiff], %[idx].w), %[idx]\n\t"
+            "add.b %[idx], (%[dp])+\n\t"
+            "addq.l #4, %[pb]\n\t"
+            "dbra %[cnt], 1b\n\t"
+            "bra 4f\n\t"
+            "2:\n\t"
+            "addq.l #3, %[dp]\n\t"
+            "addq.l #4, %[pb]\n\t"
+            "dbra %[cnt], 1b\n\t"
+            "4:\n\t"
+            : [pb] "+a"(pb), [dp] "+a"(dp), [cnt] "+d"(cnt), [idx] "=&d"(idx), [acc] "=&d"(acc)
+            : [smul] "a"(smul), [mdiff] "a"(mdiff), [ep] "a"(ep)
+            : "memory", "cc");
+    }
+
+    /* Pack accumulated diffuse into NeoGeo RGB5 */
+    {
+        const u8 *pbr = &prep->buckets[0].r2;
+        const u8 *dp = diff_buf;
+        NGColor *dst = &out_pal[1];
+        const u16 *prgb = DL_PACK_RGB;
+        u16 cnt = (u16)(n - 1u);
+        u16 idx, col;
+        __asm__ volatile("1:\n\t"
+                         "moveq #0, %[idx]\n\t"
+                         "move.b (%[dp])+, %[idx]\n\t"
+                         "cmp.w #63, %[idx]\n\t"
+                         "ble 2f\n\t"
+                         "moveq #63, %[idx]\n\t"
+                         "2:\n\t"
+                         "lsl.w #6, %[idx]\n\t"
+                         "or.b (%[pbr])+, %[idx]\n\t"
+                         "move.w (%[prgb], %[idx].w), %[col]\n\t"
+                         "moveq #0, %[idx]\n\t"
+                         "move.b (%[dp])+, %[idx]\n\t"
+                         "cmp.w #63, %[idx]\n\t"
+                         "ble 3f\n\t"
+                         "moveq #63, %[idx]\n\t"
+                         "3:\n\t"
+                         "add.w #64, %[idx]\n\t"
+                         "lsl.w #6, %[idx]\n\t"
+                         "or.b (%[pbr])+, %[idx]\n\t"
+                         "or.w (%[prgb], %[idx].w), %[col]\n\t"
+                         "moveq #0, %[idx]\n\t"
+                         "move.b (%[dp])+, %[idx]\n\t"
+                         "cmp.w #63, %[idx]\n\t"
+                         "ble 4f\n\t"
+                         "moveq #63, %[idx]\n\t"
+                         "4:\n\t"
+                         "add.w #128, %[idx]\n\t"
+                         "lsl.w #6, %[idx]\n\t"
+                         "or.b (%[pbr])+, %[idx]\n\t"
+                         "or.w (%[prgb], %[idx].w), %[col]\n\t"
+                         "move.w %[col], (%[dst])+\n\t"
+                         "addq.l #7, %[pbr]\n\t"
+                         "dbra %[cnt], 1b\n\t"
+                         : [pbr] "+a"(pbr), [dp] "+a"(dp), [dst] "+a"(dst), [cnt] "+d"(cnt),
+                           [idx] "=&d"(idx), [col] "=&d"(col)
+                         : [prgb] "a"(prgb)
+                         : "memory", "cc");
+    }
+}
+#endif
+
+static void compute_prepped_ambient(const NGDynLightPrepped *prep, u16 amb_r, u16 amb_g, u16 amb_b,
+                                    u8 n, NGColor out_pal[NG_PAL_SIZE]) {
+    const u16 *pr = &DL_PACK_RGB[amb_r << 5];
+    const u16 *pg = &DL_PACK_RGB[2048u + (amb_g << 5)];
+    const u16 *pb_lut = &DL_PACK_RGB[4096u + (amb_b << 5)];
+    const NGDynLightPrepBucket *pb = prep->buckets;
+    NGColor *dst = &out_pal[1];
+    for (u8 i = n; i > 0; i--, pb++) {
+        *dst++ = (NGColor)(pr[pb->r2 >> 1] | pg[pb->g2 >> 1] | pb_lut[pb->b2 >> 1]);
+    }
+}
+
+void NGDynLightComputePreppedFlipped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
+                                     s16 obj_x, s16 obj_y, u8 flip_h, u8 flip_v,
+                                     NGColor out_pal[NG_PAL_SIZE]) {
+    if (!world || !prep || !out_pal) {
+        return;
+    }
+
+    u8 n = prep->bucket_count;
+    if (n > NG_DYNLIGHT_BUCKETS) {
+        n = NG_DYNLIGHT_BUCKETS;
+    }
+
+    u16 amb_r = (u16)((world->amb_r > 31) ? 31 : world->amb_r);
+    u16 amb_g = (u16)((world->amb_g > 31) ? 31 : world->amb_g);
+    u16 amb_b = (u16)((world->amb_b > 31) ? 31 : world->amb_b);
+    u8 spec_str = prep->specular;
+
+    out_pal[0] = 0x8000u;
+
+    if (spec_str == 0) {
+        PreparedDiffuseLight pl[NG_DYNLIGHT_MAX];
+        u8 light_count = prepare_lights_diffuse(world, obj_x, obj_y, flip_h, flip_v, pl);
+        if (light_count == 0) {
+            compute_prepped_ambient(prep, amb_r, amb_g, amb_b, n, out_pal);
+        } else if (n > 0) {
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+            if (light_count == 1) {
+                run_1light_prepped_diffuse_m68k(prep, &pl[0], amb_r, amb_g, amb_b, n, out_pal);
+            } else {
+                compute_nlight_prepped_diffuse_m68k(prep, pl, light_count, amb_r, amb_g, amb_b, n,
+                                                    out_pal);
+            }
+#else
+            const s8 *smul = &DL_SMUL33[0][0];
+            const u8 *mdiff = &DL_MUL_DIFF[0][0];
+            const NGDynLightPrepBucket *pb = prep->buckets;
+            NGColor *dst = &out_pal[1];
+            for (u8 i = n; i > 0; i--, pb++) {
+                u16 diff_r = amb_r;
+                u16 diff_g = amb_g;
+                u16 diff_b = amb_b;
+                const PreparedDiffuseLight *lp = pl;
+                for (u8 l = light_count; l > 0; l--, lp++) {
+                    s16 ndotl =
+                        (s16)((s16)smul[lp->dx_off + pb->nx_i] + (s16)smul[lp->dy_off + pb->ny_i] +
+                              (s16)smul[lp->dz_off + pb->nz_i]);
+                    if (ndotl > 0) {
+                        if (ndotl > 127)
+                            ndotl = 127;
+                        u16 f5 = (u16)(ndotl >> 2);
+                        diff_r = (u16)(diff_r + mdiff[lp->lr_off + f5]);
+                        diff_g = (u16)(diff_g + mdiff[lp->lg_off + f5]);
+                        diff_b = (u16)(diff_b + mdiff[lp->lb_off + f5]);
+                    }
+                }
+                if (diff_r > 63)
+                    diff_r = 63;
+                if (diff_g > 63)
+                    diff_g = 63;
+                if (diff_b > 63)
+                    diff_b = 63;
+                *dst++ = (NGColor)(DL_PACK_RGB[(diff_r << 5) | (pb->r2 >> 1)] |
+                                   DL_PACK_RGB[2048u + ((diff_g << 5) | (pb->g2 >> 1))] |
+                                   DL_PACK_RGB[4096u + ((diff_b << 5) | (pb->b2 >> 1))]);
+            }
+#endif
+        }
+    } else {
+        PreparedLight pl[NG_DYNLIGHT_MAX];
+        u8 light_count = prepare_lights(world, obj_x, obj_y, flip_h, flip_v, spec_str, pl);
+        if (light_count == 0) {
+            compute_prepped_ambient(prep, amb_r, amb_g, amb_b, n, out_pal);
+        } else {
+            const NGDynLightPrepBucket *pb = prep->buckets;
+            NGColor *dst = &out_pal[1];
+            for (u8 i = n; i > 0; i--, pb++) {
+                u16 nx_i = pb->nx_i;
+                u16 ny_i = pb->ny_i;
+                u16 nz_i = pb->nz_i;
+
+                u16 diff_r = amb_r;
+                u16 diff_g = amb_g;
+                u16 diff_b = amb_b;
+                u16 spec_r = 0;
+                u16 spec_g = 0;
+                u16 spec_b = 0;
+
+                const PreparedLight *lp = pl;
+                for (u8 l = light_count; l > 0; l--, lp++) {
+                    s16 ndotl = dot3_fast(lp->dx_row, lp->dy_row, lp->dz_row, nx_i, ny_i, nz_i);
+                    if (ndotl > 0) {
+                        if (ndotl > 127)
+                            ndotl = 127;
+                        u16 f5 = (u16)(ndotl >> 2);
+                        diff_r = (u16)(diff_r + lp->lr_row[f5]);
+                        diff_g = (u16)(diff_g + lp->lg_row[f5]);
+                        diff_b = (u16)(diff_b + lp->lb_row[f5]);
+
+                        s16 ndoth = dot3_fast(lp->hx_row, lp->hy_row, lp->hz_row, nx_i, ny_i, nz_i);
+                        if (ndoth >= 100) {
+                            s16 idx = (s16)(ndoth - 73);
+                            if (idx > 55)
+                                idx = 55;
+                            u16 sp5 = SPEC_CURVE5[idx];
+                            spec_r = (u16)(spec_r + lp->sr_row[sp5]);
+                            spec_g = (u16)(spec_g + lp->sg_row[sp5]);
+                            spec_b = (u16)(spec_b + lp->sb_row[sp5]);
+                        }
+                    }
+                }
+
+                if (diff_r > 63)
+                    diff_r = 63;
+                if (diff_g > 63)
+                    diff_g = 63;
+                if (diff_b > 63)
+                    diff_b = 63;
+
+                u8 br = (u8)(pb->r2 >> 1);
+                u8 bg = (u8)(pb->g2 >> 1);
+                u8 bb = (u8)(pb->b2 >> 1);
+                if ((spec_r | spec_g | spec_b) == 0) {
+                    *dst++ = (NGColor)(DL_PACK_RGB[(diff_r << 5) | br] |
+                                       DL_PACK_RGB[2048u + ((diff_g << 5) | bg)] |
+                                       DL_PACK_RGB[4096u + ((diff_b << 5) | bb)]);
+                } else {
+                    if (spec_r > 31)
+                        spec_r = 31;
+                    if (spec_g > 31)
+                        spec_g = 31;
+                    if (spec_b > 31)
+                        spec_b = 31;
+                    s16 out_r = (s16)(DL_MUL_ALBEDO[diff_r][br] + spec_r);
+                    s16 out_g = (s16)(DL_MUL_ALBEDO[diff_g][bg] + spec_g);
+                    s16 out_b = (s16)(DL_MUL_ALBEDO[diff_b][bb] + spec_b);
+                    *dst++ = (NGColor)(PACK_R64[out_r] | PACK_G64[out_g] | PACK_B64[out_b]);
+                }
+            }
+        }
+    }
+
+    for (u8 i = (u8)(n + 1u); i < NG_PAL_SIZE; i++) {
+        out_pal[i] = NG_COLOR_BLACK;
+    }
+}
+
+void NGDynLightComputePrepped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
+                              s16 obj_x, s16 obj_y, NGColor out_pal[NG_PAL_SIZE]) {
+    NGDynLightComputePreppedFlipped(world, prep, obj_x, obj_y, 0, 0, out_pal);
+}
+
+void NGDynLightApplyPreppedFlipped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
+                                   s16 obj_x, s16 obj_y, u8 palette, u8 flip_h, u8 flip_v) {
+    if (!world || !prep) {
+        return;
+    }
+    NGColor *qdst = NGPalQueueAlloc(palette);
+    if (qdst) {
+        NGDynLightComputePreppedFlipped(world, prep, obj_x, obj_y, flip_h, flip_v, qdst);
+    } else {
+        NGColor pal[NG_PAL_SIZE];
+        NGDynLightComputePreppedFlipped(world, prep, obj_x, obj_y, flip_h, flip_v, pal);
+        NGPalSet(palette, pal);
+    }
+}
+
+void NGDynLightBlendPal50(NGColor out_pal[NG_PAL_SIZE], const NGColor pal_a[NG_PAL_SIZE],
+                          const NGColor pal_b[NG_PAL_SIZE]) {
+    if (!out_pal || !pal_a || !pal_b) {
+        return;
+    }
+
+    out_pal[0] = 0x8000u;
+
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    /* Ultra-fast identity-preserving 68000 SWAR NeoGeo RGB5 50/50 blend (~1.6 scanlines):
+     * averages the top 4 bits of R, G, B in parallel with zero inter-channel carry and
+     * preserves shared LSB bits (R0,G0,B0 in bits 14..12) so blend(X, X) == X identically. */
+    const NGColor *pa = &pal_a[1];
+    const NGColor *pb = &pal_b[1];
+    NGColor *dst = &out_pal[1];
+    u16 cnt = NG_DYNLIGHT_BUCKETS - 1u;
+    u16 m777 = 0x0777u;
+    u16 m111 = 0x0111u;
+    u16 m7000 = 0x7000u;
+    u16 da, db, shared, tmp;
+
+    __asm__ volatile("1:\n\t"
+                     "move.w (%[pa])+, %[da]\n\t"
+                     "move.w (%[pb])+, %[db]\n\t"
+                     "move.w %[da], %[shared]\n\t"
+                     "and.w %[db], %[shared]\n\t"
+                     "move.w %[shared], %[tmp]\n\t"
+                     "and.w %[m111], %[tmp]\n\t"
+                     "and.w %[m7000], %[shared]\n\t"
+                     "lsr.w #1, %[da]\n\t"
+                     "and.w %[m777], %[da]\n\t"
+                     "lsr.w #1, %[db]\n\t"
+                     "and.w %[m777], %[db]\n\t"
+                     "add.w %[db], %[da]\n\t"
+                     "add.w %[tmp], %[da]\n\t"
+                     "or.w %[shared], %[da]\n\t"
+                     "move.w %[da], (%[dst])+\n\t"
+                     "dbra %[cnt], 1b\n\t"
+                     : [pa] "+a"(pa), [pb] "+a"(pb), [dst] "+a"(dst), [cnt] "+d"(cnt),
+                       [da] "=&d"(da), [db] "=&d"(db), [shared] "=&d"(shared), [tmp] "=&d"(tmp)
+                     : [m777] "d"(m777), [m111] "d"(m111), [m7000] "d"(m7000)
+                     : "memory", "cc");
+#else
+    for (u8 i = 1; i < NG_PAL_SIZE; i++) {
+        NGColor a = pal_a[i];
+        NGColor b = pal_b[i];
+        u8 r = (u8)((NGColorGetRed(a) + NGColorGetRed(b)) >> 1);
+        u8 g = (u8)((NGColorGetGreen(a) + NGColorGetGreen(b)) >> 1);
+        u8 bl = (u8)((NGColorGetBlue(a) + NGColorGetBlue(b)) >> 1);
+        out_pal[i] = NG_RGB(r, g, bl);
+    }
+#endif
 }

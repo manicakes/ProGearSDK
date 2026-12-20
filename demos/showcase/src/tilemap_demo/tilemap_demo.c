@@ -72,10 +72,15 @@
 #define MUZZLE_FLASH_FRAMES 6  /* intense muzzle point light pulse duration */
 #define IMPACT_FLASH_FRAMES 7  /* bright wall/enemy hit flash light duration */
 
-/* Spatial tilemap dynamic lighting: 6 zones x 4 tiles (64px) = 384px > 320px screen */
-#define LIGHT_ZONE_WIDTH_TILES 4
-#define LIGHT_HALLWAY_REF_Y    148
-#define BULLET_LIGHT_RADIUS    92
+/* 2D smooth tilemap dynamic lighting:
+ * 22 cycling 16px (1-tile) columns x 2 vertical bands (rows 0..4 rooftop cap
+ * at y=60, rows 5..13 ceiling girder + hallway interior + floor at y=152). */
+#define LIGHT_ZONE_COLS        22
+#define LIGHT_ZONE_WIDTH_TILES 1
+#define LIGHT_ZONE_SPLIT_ROW   5
+#define LIGHT_UPPER_REF_Y      60
+#define LIGHT_LOWER_REF_Y      152
+#define BULLET_LIGHT_RADIUS    78
 #define BULLET_LIGHT_Z         26
 
 /* Spawn on opening outdoor rooftop facing right toward the indoor hallway entrance */
@@ -156,6 +161,8 @@ typedef struct TilemapDemoState {
     u8 boot_frames;
     NGColor hero_amb[NG_PAL_SIZE];
     NGColor walker_amb[NG_PAL_SIZE];
+    NGDynLightPrepped hero_prep;
+    NGDynLightPrepped walker_prep;
     Bullet bullets[MAX_BULLETS];
     Walker walkers[MAX_WALKERS];
     HitSpark sparks[MAX_SPARKS];
@@ -353,12 +360,15 @@ static void walker_take_hit(Walker *w, s8 dir) {
 static void resolve_hits(void) {
     for (u8 i = 0; i < MAX_WALKERS; i++) {
         Walker *w = &state->walkers[i];
-        if (!w->alive)
+        if (!w->alive || w->dying)
             continue;
 
         for (u8 j = 0; j < MAX_BULLETS; j++) {
             Bullet *b = &state->bullets[j];
             if (!b->alive)
+                continue;
+            fixed bdx = b->x - w->x;
+            if (bdx < FIX(-32) || bdx > FIX(32))
                 continue;
             if (NGCombatStrike(b->actor, w->actor, 0) == NG_STRIKE_HIT) {
                 walker_take_hit(w, b->dir);
@@ -367,6 +377,10 @@ static void resolve_hits(void) {
             }
         }
         if (w->dying)
+            continue;
+
+        fixed pdx = state->player_x - w->x;
+        if (pdx < FIX(-40) || pdx > FIX(40))
             continue;
 
         /* Stomp, only while falling */
@@ -423,7 +437,14 @@ static u8 obj_in_light_range(const NGDynLightWorld *world, s16 ox, s16 oy) {
         s16 dy = (s16)(l->y - oy);
         if (dy < 0)
             dy = (s16)-dy;
-        if ((u16)dx < eff_rad && (u16)dy < eff_rad)
+        if ((u16)dx >= eff_rad || (u16)dy >= eff_rad)
+            continue;
+        s16 vz = (l->z < 0) ? (s16)-l->z : l->z;
+        if ((u16)vz >= eff_rad)
+            continue;
+        u32 d2 =
+            NGMulu16((u16)dx, (u16)dx) + NGMulu16((u16)dy, (u16)dy) + NGMulu16((u16)vz, (u16)vz);
+        if (d2 < NGMulu16(eff_rad, eff_rad))
             return 1;
     }
     return 0;
@@ -450,8 +471,8 @@ static void update_dynamic_lighting(void) {
             lg = 22;
         if (lb > 10)
             lb = 10;
-        NGDynLightSetPoint(&lworld, slot++, state->impact_x, state->impact_y, 24, lr, lg, lb,
-                           (u16)(76 + f * 6));
+        NGDynLightSetPoint(&lworld, slot++, state->impact_x, state->impact_y, 26, lr, lg, lb,
+                           (u16)(58 + f * 3));
         state->impact_flash--;
     }
 
@@ -493,16 +514,16 @@ static void update_dynamic_lighting(void) {
     state->prev_cam_zone = cam_zone;
     state->lights_dirty = 0;
 
-    /* 1. Light all 6 cycling 64px hallway/rooftop zones (unlit zones share 1x ambient) */
-    NGTilemapApplyDynLight(state->tilemap, &lworld, &NGDynLightMat_tiles_cyber,
-                           LIGHT_HALLWAY_REF_Y);
+    /* 1. Light all 22 x 16px cycling columns across upper (roof/ceiling) & lower (hallway) bands */
+    NGTilemapApplyDynLight2D(state->tilemap, &lworld, &NGDynLightMat_tiles_cyber, LIGHT_UPPER_REF_Y,
+                             LIGHT_LOWER_REF_Y);
 
     /* 2. Light hero with H-flip normal awareness only when within a light radius */
     s16 px = FIX_INT(state->player_x);
     s16 py = FIX_INT(state->player_y);
     if (has_lights && obj_in_light_range(&lworld, px, py)) {
-        NGDynLightApplyFlipped(&lworld, &NGDynLightMat_tilemap_hero, px, py, NGPAL_TILEMAP_HERO,
-                               state->facing < 0, 0);
+        NGDynLightApplyPreppedFlipped(&lworld, &state->hero_prep, px, py, NGPAL_TILEMAP_HERO,
+                                      state->facing < 0, 0);
         state->hero_lit = 1;
     } else if (state->hero_lit || force_refresh) {
         NGPalQueueSet(NGPAL_TILEMAP_HERO, state->hero_amb);
@@ -518,8 +539,8 @@ static void update_dynamic_lighting(void) {
         s16 wy = (s16)(FIX_INT(w->y) - 16);
         u8 on_screen = (wx >= (s16)(cam_x_px - 32) && wx <= (s16)(cam_x_px + 352));
         if (has_lights && on_screen && obj_in_light_range(&lworld, wx, wy)) {
-            NGDynLightApplyFlipped(&lworld, &NGDynLightMat_tilemap_walker, wx, wy, w->pal,
-                                   w->dir < 0, 0);
+            NGDynLightApplyPreppedFlipped(&lworld, &state->walker_prep, wx, wy, w->pal, w->dir < 0,
+                                          0);
             w->lit = 1;
         } else if (w->lit || force_refresh) {
             NGPalQueueSet(w->pal, state->walker_amb);
@@ -569,10 +590,11 @@ void TilemapDemoInit(void) {
     tint_night_cloud_palette(NGPAL_CLOUD_FAR, NGPal_cloud_far, 4, 6, 12);
     tint_night_cloud_palette(NGPAL_CLOUD_MID, NGPal_cloud_mid, 3, 4, 9);
 
-    /* Create normal-mapped rooftop + indoor hallway tilemap with 6 x 64px lighting zones */
+    /* Create normal-mapped rooftop + indoor hallway tilemap with 22 x 16px 2-band smooth zones */
     state->tilemap = NGTilemapCreate(&NGTilemapAsset_tilemap_cyber_level);
-    NGTilemapSetZonePalettes(state->tilemap, NGPAL_TILES_CYBER, NGPAL_TILES_CYBER_SLOTS,
+    NGTilemapSetZonePalettes(state->tilemap, NGPAL_TILES_CYBER, LIGHT_ZONE_COLS,
                              LIGHT_ZONE_WIDTH_TILES);
+    NGTilemapSetZoneSplit(state->tilemap, LIGHT_ZONE_SPLIT_ROW);
     NGTilemapAddToScene(state->tilemap, 0, 0, 0);
     NGTilemapGetDimensions(state->tilemap, &state->level_width, &state->level_height);
 
@@ -601,6 +623,8 @@ void TilemapDemoInit(void) {
         NGDynLightWorldInit(&amb_world, 5, 6, 10);
         NGDynLightComputeAmbient(&amb_world, &NGDynLightMat_tilemap_hero, state->hero_amb);
         NGDynLightComputeAmbient(&amb_world, &NGDynLightMat_tilemap_walker, state->walker_amb);
+        NGDynLightPrepMaterial(&NGDynLightMat_tilemap_hero, &state->hero_prep);
+        NGDynLightPrepMaterial(&NGDynLightMat_tilemap_walker, &state->walker_prep);
     }
     for (u8 i = 0; i < MAX_SPARKS; i++) {
         state->sparks[i].life = 0;
