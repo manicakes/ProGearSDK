@@ -50,6 +50,7 @@ YAML format:
 """
 
 import argparse
+import math
 import os
 import sys
 import re
@@ -770,11 +771,12 @@ def tile_to_crom(tile):
     return bytes(c1_data), bytes(c2_data)
 
 
-def pack_scb1_entry(tile_idx, h_flip=0, v_flip=0, auto_anim=0):
-    """Pack a 20-bit C-ROM tile index and SCB1 low-byte attributes into a u32.
+def pack_scb1_entry(tile_idx, h_flip=0, v_flip=0, auto_anim=0, palette=0):
+    """Pack a 20-bit C-ROM tile index and SCB1 attributes into a u32.
 
     Format:
       bits 31..16: tile_idx[15:0] (SCB1 word 0)
+      bits 15.. 8: optional per-tile palette index (0 = use graphic's palette)
       bits  7.. 4: tile_idx[19:16]
       bits  3.. 2: auto_anim (0=none, 1=4-frame, 2=8-frame)
       bit       1: v_flip
@@ -786,7 +788,7 @@ def pack_scb1_entry(tile_idx, h_flip=0, v_flip=0, auto_anim=0):
         | ((v_flip & 1) << 1)
         | (h_flip & 1)
     )
-    return ((tile_idx & 0xFFFF) << 16) | attr_lo
+    return ((tile_idx & 0xFFFF) << 16) | ((palette & 0xFF) << 8) | attr_lo
 
 
 class TilePool:
@@ -937,6 +939,474 @@ def process_palette_def(pal_name, pal_def, yaml_dir):
         )
 
 
+# 4x4 Bayer ordered dithering matrix normalized to [-1.0, +1.0] for RGB5 high-color quantization
+BAYER_4X4 = (
+    (-0.9375,  0.0625, -0.6875,  0.3125),
+    ( 0.5625, -0.4375,  0.8125, -0.1875),
+    (-0.5625,  0.4375, -0.8125,  0.1875),
+    ( 0.9375, -0.0625,  0.6875, -0.3125),
+)
+
+
+def _rgb5_dist(c1, c2):
+    """Perceptually weighted squared distance between two RGB5 tuples."""
+    dr = c1[0] - c2[0]
+    dg = c1[1] - c2[1]
+    db = c1[2] - c2[2]
+    return 2 * dr * dr + 4 * dg * dg + 3 * db * db
+
+
+def _fit_rgb5_palette(color_counts, max_colors=15):
+    """Fit up to max_colors NeoGeo RGB5 colors to a weighted {rgb5: count} histogram."""
+    if not color_counts:
+        return [(-1, -1, -1)] + [(0, 0, 0)] * 15
+    if len(color_counts) <= max_colors:
+        cols = sorted(color_counts.keys(), key=lambda c: -color_counts[c])
+        return [(-1, -1, -1)] + cols + [(0, 0, 0)] * (15 - len(cols))
+
+    # Build a compact RGB8 strip weighted by pixel counts and run Pillow MEDIANCUT
+    samples = []
+    total = sum(color_counts.values())
+    scale = 1.0 if total <= 4096 else (4096.0 / total)
+    for (r5, g5, b5), cnt in color_counts.items():
+        n = max(1, int(cnt * scale + 0.5))
+        r8 = (r5 << 3) | (r5 >> 2)
+        g8 = (g5 << 3) | (g5 >> 2)
+        b8 = (b5 << 3) | (b5 >> 2)
+        samples.extend([(r8, g8, b8)] * n)
+
+    strip = Image.new('RGB', (len(samples), 1))
+    strip.putdata(samples)
+    q = strip.quantize(colors=max_colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    raw_pal = q.getpalette() or []
+    seen = set()
+    cols = []
+    for i in range(max_colors):
+        if i * 3 + 2 < len(raw_pal):
+            c5 = (raw_pal[i * 3] >> 3, raw_pal[i * 3 + 1] >> 3, raw_pal[i * 3 + 2] >> 3)
+            if c5 not in seen:
+                seen.add(c5)
+                cols.append(c5)
+    while len(cols) < 15:
+        cols.append((0, 0, 0))
+    return [(-1, -1, -1)] + cols[:15]
+
+
+def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry):
+    """Compile a 24-bit image into a multi-palette per-tile high-color visual asset.
+
+    Splits the image into 16x16 tiles, clusters tiles across up to max_palettes
+    15-color NeoGeo palettes (minimizing perceptual RGB5 error), applies optional
+    4x4 Bayer ordered dithering, and packs each tile's winning palette index into
+    bits 15..8 of its 32-bit SCB1 tilemap entry (NG_PAL_PER_TILE).
+    """
+    name = asset_def['name']
+    source = asset_def['source']
+    max_palettes = int(asset_def.get('max_palettes', 8))
+    if max_palettes < 1 or max_palettes > 64:
+        raise ProgearAssetsError(
+            f"High-color asset '{name}': max_palettes must be 1..64 (got {max_palettes})"
+        )
+    use_dither = bool(asset_def.get('dither', True))
+
+    img, source_path = load_and_validate_image(source, yaml_dir)
+    frame_size = asset_def.get('frame_size')
+    if frame_size:
+        frame_width, frame_height = int(frame_size[0]), int(frame_size[1])
+    else:
+        frame_width, frame_height = img.size
+    if frame_width % 16 != 0 or frame_height % 16 != 0:
+        raise ProgearAssetsError(
+            f"High-color asset '{name}': dimensions {frame_width}x{frame_height} must be multiples of 16"
+        )
+
+    frames, frame_count = extract_frames(img, frame_width, frame_height, source_path)
+    tiles_x = frame_width // 16
+    tiles_y = frame_height // 16
+    tiles_per_frame = tiles_x * tiles_y
+
+    # Extract per-tile RGBA grids and RGB5 color histograms
+    tile_pixels = []  # list of 16x16 RGBA tuples
+    tile_hists = []   # list of {rgb5: count}
+    tile_means = []   # list of (mean_r, mean_g, mean_b) for farthest-point init
+    nonempty_indices = []
+
+    for frame in frames:
+        px_data = list(
+            frame.get_flattened_data()
+            if hasattr(frame, "get_flattened_data")
+            else frame.getdata()
+        )
+        for ty in range(tiles_y):
+            for tx in range(tiles_x):
+                grid = []
+                hist = {}
+                sr = sg = sb = cnt = 0
+                for py in range(16):
+                    row_off = (ty * 16 + py) * frame_width + tx * 16
+                    row = []
+                    for px in range(16):
+                        r, g, b, a = px_data[row_off + px]
+                        row.append((r, g, b, a))
+                        if a >= 128:
+                            c5 = (r >> 3, g >> 3, b >> 3)
+                            hist[c5] = hist.get(c5, 0) + 1
+                            sr += c5[0]
+                            sg += c5[1]
+                            sb += c5[2]
+                            cnt += 1
+                    grid.append(row)
+                idx = len(tile_pixels)
+                tile_pixels.append(grid)
+                tile_hists.append(hist)
+                if cnt > 0:
+                    tile_means.append((sr / cnt, sg / cnt, sb / cnt))
+                    nonempty_indices.append(idx)
+                else:
+                    tile_means.append((0.0, 0.0, 0.0))
+
+    k = min(max_palettes, max(1, len(nonempty_indices)))
+
+    # Deterministic farthest-point seed selection on tile mean colors
+    if nonempty_indices:
+        seed_indices = [nonempty_indices[0]]
+        while len(seed_indices) < k:
+            best_idx = nonempty_indices[0]
+            best_dist = -1.0
+            for ti in nonempty_indices:
+                if ti in seed_indices:
+                    continue
+                m = tile_means[ti]
+                dmin = min(_rgb5_dist(m, tile_means[si]) for si in seed_indices)
+                if dmin > best_dist:
+                    best_dist = dmin
+                    best_idx = ti
+            seed_indices.append(best_idx)
+        palettes = [_fit_rgb5_palette(tile_hists[si]) for si in seed_indices]
+    else:
+        palettes = [[(-1, -1, -1)] + [(0, 0, 0)] * 15]
+
+    assignments = [0] * len(tile_pixels)
+
+    def tile_error(hist, pal):
+        active = pal[1:]
+        err = 0
+        for c5, cnt in hist.items():
+            best = 1 << 30
+            for pc in active:
+                d = _rgb5_dist(c5, pc)
+                if d < best:
+                    best = d
+                    if d == 0:
+                        break
+            err += best * cnt
+        return err
+
+    # Iterative tile-palette k-means refinement
+    for _ in range(6):
+        changed = False
+        for ti in nonempty_indices:
+            hist = tile_hists[ti]
+            best_p = 0
+            best_e = 1 << 60
+            for pi, pal in enumerate(palettes):
+                e = tile_error(hist, pal)
+                if e < best_e:
+                    best_e = e
+                    best_p = pi
+            if assignments[ti] != best_p:
+                assignments[ti] = best_p
+                changed = True
+
+        # Refit each cluster's 15-color palette from its assigned tiles
+        for pi in range(k):
+            merged = {}
+            for ti in nonempty_indices:
+                if assignments[ti] == pi:
+                    for c5, cnt in tile_hists[ti].items():
+                        merged[c5] = merged.get(c5, 0) + cnt
+            if merged:
+                palettes[pi] = _fit_rgb5_palette(merged)
+
+        if not changed:
+            break
+
+    # Register all K palettes in the sprite palette bank (16..255)
+    pal_hw_indices = []
+    for pi, pal in enumerate(palettes):
+        pname = f"{name}_p{pi}"
+        idx = palette_registry['_next_index']
+        if idx >= 256:
+            raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes during high-color compile")
+        palette_registry[pname] = {'index': idx, 'colors': pal}
+        palette_registry['_next_index'] = idx + 1
+        pal_hw_indices.append(idx)
+
+    # Quantize every tile against its assigned palette with optional 4x4 Bayer dithering
+    start_next_tile = tile_pool.next_tile
+    base_tile = start_next_tile
+    tilemap = []
+    allow_dedup = asset_def.get('dedup', True)
+
+    for ti, grid in enumerate(tile_pixels):
+        pi = assignments[ti]
+        pal = palettes[pi]
+        hw_pal = pal_hw_indices[pi]
+        active = pal[1:]
+        cache = {}
+        indexed_tile = []
+        for py in range(16):
+            row_out = []
+            b_row = BAYER_4X4[py & 3]
+            for px in range(16):
+                r, g, b, a = grid[py][px]
+                if a < 128:
+                    row_out.append(0)
+                    continue
+                if use_dither:
+                    d_off = b_row[px & 3] * 1.15
+                    r5 = max(0, min(31, int(r / 8.2258 + d_off + 0.5)))
+                    g5 = max(0, min(31, int(g / 8.2258 + d_off + 0.5)))
+                    b5 = max(0, min(31, int(b / 8.2258 + d_off + 0.5)))
+                else:
+                    r5, g5, b5 = r >> 3, g >> 3, b >> 3
+                key = (r5, g5, b5)
+                best_i = cache.get(key)
+                if best_i is None:
+                    best_d = 1 << 30
+                    best_i = 1
+                    for ci, pc in enumerate(active, start=1):
+                        d = _rgb5_dist(key, pc)
+                        if d < best_d:
+                            best_d = d
+                            best_i = ci
+                            if d == 0:
+                                break
+                    cache[key] = best_i
+                row_out.append(best_i)
+            indexed_tile.append(row_out)
+
+        tile_idx, h_flip, v_flip = tile_pool.add_tile(indexed_tile, dedup=allow_dedup)
+        tilemap.append(pack_scb1_entry(tile_idx, h_flip, v_flip, 0, palette=hw_pal))
+
+    unique_tiles_added = tile_pool.next_tile - start_next_tile
+    asset_info = {
+        'name': name,
+        'base_tile': base_tile,
+        'width_pixels': frame_width,
+        'height_pixels': frame_height,
+        'width_tiles': tiles_x,
+        'height_tiles': tiles_y,
+        'tiles_per_frame': tiles_per_frame,
+        'frame_count': frame_count,
+        'animations': [],
+        'palette_name': None,  # Per-tile palette embedded in SCB1 bits 15..8
+        'palette_idx': 0,
+        'tilemap': tilemap,
+        'boxes': [],
+        'frame_boxes': [],
+        'box_kinds': 0,
+        'highcolor_palettes': len(pal_hw_indices),
+    }
+    return palettes[0], asset_info, unique_tiles_added
+
+
+def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry):
+    """Compile a diffuse PNG + tangent-space normal-map PNG into a 15-bucket
+    palette-space normal-mapped asset (mode: normal_lit) for NGDynLight.
+    """
+    name = asset_def['name']
+    source = asset_def['source']
+    normal_src = asset_def.get('normal_map')
+    if not normal_src:
+        raise ProgearAssetsError(f"normal_lit asset '{name}' missing 'normal_map' field")
+    specular = max(0, min(31, int(asset_def.get('specular', 16))))
+
+    diff_img, source_path = load_and_validate_image(source, yaml_dir)
+    norm_img, _ = load_and_validate_image(normal_src, yaml_dir)
+    if diff_img.size != norm_img.size:
+        raise ProgearAssetsError(
+            f"normal_lit asset '{name}': diffuse {diff_img.size} != normal_map {norm_img.size}"
+        )
+
+    w, h = diff_img.size
+    if w % 16 != 0 or h % 16 != 0:
+        raise ProgearAssetsError(f"normal_lit asset '{name}': size {w}x{h} must be multiple of 16")
+
+    diff_px = list(
+        diff_img.get_flattened_data()
+        if hasattr(diff_img, "get_flattened_data")
+        else diff_img.getdata()
+    )
+    norm_px = list(
+        norm_img.get_flattened_data()
+        if hasattr(norm_img, "get_flattened_data")
+        else norm_img.getdata()
+    )
+
+    # Build deduplicated 6D histogram: (r5, g5, b5, nxq, nyq, nzq) -> count
+    # Quantize normal components to 5-bit (-15..+15) for fast clustering histogram
+    hist6 = {}
+    for (r, g, b, a), (nr, ng, nb, _) in zip(diff_px, norm_px):
+        if a < 128:
+            continue
+        r5, g5, b5 = r >> 3, g >> 3, b >> 3
+        nx = (nr - 128.0) / 127.0
+        ny = (ng - 128.0) / 127.0
+        nz = (nb - 128.0) / 127.0
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if nlen > 1e-4:
+            nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+        else:
+            nx, ny, nz = 0.0, 0.0, 1.0
+        key = (r5, g5, b5, int(round(nx * 15)), int(round(ny * 15)), int(round(nz * 15)))
+        hist6[key] = hist6.get(key, 0) + 1
+
+    # Weight normals heavily so bevel directions always get distinct palette buckets
+    def dist6(p, c):
+        dr = p[0] - c[0]
+        dg = p[1] - c[1]
+        db = p[2] - c[2]
+        dnx = p[3] - c[3]
+        dny = p[4] - c[4]
+        dnz = p[5] - c[5]
+        return (dr * dr + dg * dg + db * db) + 3.0 * (dnx * dnx + dny * dny + dnz * dnz)
+
+    keys = sorted(hist6.keys(), key=lambda x: -hist6[x])
+    k = min(15, max(1, len(keys)))
+
+    # Farthest-point initialization in 6D albedo+normal space
+    centroids = [tuple(float(v) for v in keys[0])] if keys else [(16.0, 16.0, 16.0, 0.0, 0.0, 15.0)]
+    while len(centroids) < k:
+        best_pt = keys[0]
+        best_d = -1.0
+        for pt in keys:
+            dmin = min(dist6(pt, c) for c in centroids)
+            if dmin > best_d:
+                best_d = dmin
+                best_pt = pt
+        centroids.append(tuple(float(v) for v in best_pt))
+
+    # 8 iterations of weighted 6D k-means
+    for _ in range(8):
+        sums = [[0.0] * 7 for _ in range(k)]  # 6 dims + weight
+        for pt, cnt in hist6.items():
+            bi = 0
+            bd = 1e30
+            for ci, c in enumerate(centroids):
+                d = dist6(pt, c)
+                if d < bd:
+                    bd = d
+                    bi = ci
+            s = sums[bi]
+            for dim in range(6):
+                s[dim] += pt[dim] * cnt
+            s[6] += cnt
+        for ci in range(k):
+            w_tot = sums[ci][6]
+            if w_tot > 0:
+                centroids[ci] = tuple(sums[ci][dim] / w_tot for dim in range(6))
+
+    # Finalize 15 (r5, g5, b5, nx127, ny127, nz127) buckets and default unlit albedo palette
+    buckets = []
+    palette = [(-1, -1, -1)]
+    for c in centroids:
+        r5 = max(0, min(31, int(round(c[0]))))
+        g5 = max(0, min(31, int(round(c[1]))))
+        b5 = max(0, min(31, int(round(c[2]))))
+        nx, ny, nz = c[3], c[4], c[5]
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if nlen > 1e-4:
+            nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+        else:
+            nx, ny, nz = 0.0, 0.0, 1.0
+        nx_i = max(-127, min(127, int(round(nx * 127.0))))
+        ny_i = max(-127, min(127, int(round(ny * 127.0))))
+        nz_i = max(-127, min(127, int(round(nz * 127.0))))
+        buckets.append((r5, g5, b5, nx_i, ny_i, nz_i))
+        palette.append((r5, g5, b5))
+    while len(palette) < 16:
+        palette.append((0, 0, 0))
+
+    # Register material's dedicated hardware sprite palette
+    if name not in palette_registry:
+        pal_idx = palette_registry['_next_index']
+        if pal_idx >= 256:
+            raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes")
+        palette_registry[name] = {'index': pal_idx, 'colors': palette}
+        palette_registry['_next_index'] = pal_idx + 1
+    else:
+        pal_idx = palette_registry[name]['index']
+
+    # Map every pixel to its closest 6D bucket (indices 1..k)
+    key_to_bucket = {}
+    for pt in hist6.keys():
+        bi = 0
+        bd = 1e30
+        for ci, c in enumerate(centroids):
+            d = dist6(pt, c)
+            if d < bd:
+                bd = d
+                bi = ci
+        key_to_bucket[pt] = bi + 1
+
+    indexed = [0] * (w * h)
+    for i, ((r, g, b, a), (nr, ng, nb, _)) in enumerate(zip(diff_px, norm_px)):
+        if a < 128:
+            continue
+        nx = (nr - 128.0) / 127.0
+        ny = (ng - 128.0) / 127.0
+        nz = (nb - 128.0) / 127.0
+        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if nlen > 1e-4:
+            nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+        else:
+            nx, ny, nz = 0.0, 0.0, 1.0
+        key = (r >> 3, g >> 3, b >> 3, int(round(nx * 15)), int(round(ny * 15)), int(round(nz * 15)))
+        indexed[i] = key_to_bucket[key]
+
+    tiles_x = w // 16
+    tiles_y = h // 16
+    start_next_tile = tile_pool.next_tile
+    base_tile = start_next_tile
+    tilemap = []
+    allow_dedup = asset_def.get('dedup', True)
+
+    for ty in range(tiles_y):
+        for tx in range(tiles_x):
+            tile = [
+                [indexed[(ty * 16 + py) * w + (tx * 16 + px)] for px in range(16)]
+                for py in range(16)
+            ]
+            tile_idx, h_flip, v_flip = tile_pool.add_tile(tile, dedup=allow_dedup)
+            tilemap.append(pack_scb1_entry(tile_idx, h_flip, v_flip, 0))
+
+    unique_tiles_added = tile_pool.next_tile - start_next_tile
+    asset_info = {
+        'name': name,
+        'base_tile': base_tile,
+        'width_pixels': w,
+        'height_pixels': h,
+        'width_tiles': tiles_x,
+        'height_tiles': tiles_y,
+        'tiles_per_frame': tiles_x * tiles_y,
+        'frame_count': 1,
+        'animations': [],
+        'palette_name': name,
+        'palette_idx': pal_idx,
+        'tilemap': tilemap,
+        'boxes': [],
+        'frame_boxes': [],
+        'box_kinds': 0,
+        'normal_lit': {
+            'palette_name': name,
+            'specular': specular,
+            'buckets': buckets,
+        },
+    }
+    return palette, asset_info, unique_tiles_added
+
+
 def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_tileset=False):
     """
     Process a visual asset definition into the global TilePool.
@@ -947,6 +1417,12 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
     name = asset_def.get('name')
     if not name:
         raise ProgearAssetsError("Visual asset missing 'name' field")
+
+    mode = asset_def.get('mode', 'standard')
+    if mode == 'highcolor':
+        return process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry)
+    if mode == 'normal_lit':
+        return process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry)
 
     source = asset_def.get('source')
     if not source:
@@ -1777,6 +2253,9 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         h_lines.append("#include <ui.h>")
     if lighting_presets:
         h_lines.append("#include <lighting.h>")
+    has_normal_lit = any(a.get('normal_lit') for a in assets_info)
+    if has_normal_lit:
+        h_lines.append("#include <dynlight.h>")
     h_lines.append("")
 
     c_lines = [
@@ -1902,8 +2381,12 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         c_lines.append(f"    .width_tiles = {asset['width_tiles']},")
         c_lines.append(f"    .height_tiles = {asset['height_tiles']},")
         c_lines.append(f"    .tilemap = _{name}_tilemap,")
-        c_lines.append(f"    .palette = NGPAL_{palette_name.upper()},")
-        c_lines.append(f"    .palette_data = NGPal_{palette_name},")
+        if palette_name is not None:
+            c_lines.append(f"    .palette = NGPAL_{palette_name.upper()},")
+            c_lines.append(f"    .palette_data = NGPal_{palette_name},")
+        else:
+            c_lines.append("    .palette = NG_PAL_PER_TILE,")
+            c_lines.append("    .palette_data = 0,")
         if asset['animations']:
             c_lines.append(f"    .anims = _{name}_anims,")
             c_lines.append(f"    .anim_count = {len(asset['animations'])},")
@@ -1922,6 +2405,22 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append("    .kinds = 0,")
         c_lines.append("};")
         c_lines.append("")
+
+        # Optional normal-mapped dynamic lighting material descriptor
+        nlit = asset.get('normal_lit')
+        if nlit:
+            h_lines.append(f"extern const NGDynLightMaterial NGDynLightMat_{name};")
+            c_lines.append(f"const NGDynLightMaterial NGDynLightMat_{name} = {{")
+            c_lines.append(f"    .palette = NGPAL_{nlit['palette_name'].upper()},")
+            c_lines.append(f"    .bucket_count = {len(nlit['buckets'])},")
+            c_lines.append(f"    .specular = {nlit['specular']},")
+            c_lines.append("    ._pad = 0,")
+            c_lines.append("    .buckets = {")
+            for (br, bg, bb, bnx, bny, bnz) in nlit['buckets']:
+                c_lines.append(f"        {{ {br}, {bg}, {bb}, {bnx}, {bny}, {bnz} }},")
+            c_lines.append("    },")
+            c_lines.append("};")
+            c_lines.append("")
     h_lines.append("")
 
     # === NGPalInitAssets (strong definition in .c overrides weak default in engine.c) ===
@@ -2270,6 +2769,8 @@ def main():
     )
     parser.add_argument('yaml_file', help='Input YAML file')
     parser.add_argument('--sdk-assets', help='SDK assets YAML file (processed before user assets)')
+    parser.add_argument('--extra-assets', action='append', default=[],
+                        help='Additional asset YAML file(s) merged after the main yaml_file')
     parser.add_argument('-o', '--output', default='.', help='Output directory')
     parser.add_argument('--c1', default='sprites-c1.bin', help='C1 ROM output filename')
     parser.add_argument('--c2', default='sprites-c2.bin', help='C2 ROM output filename')
@@ -2303,11 +2804,26 @@ def main():
         elif args.verbose:
             print(f"SDK assets file not found: {args.sdk_assets}, skipping")
 
-    # Merge configs (SDK first, then user)
+    # Merge configs (SDK first, then user, then any --extra-assets)
     if sdk_config:
         config = merge_configs(sdk_config, user_config)
     else:
         config = user_config
+
+    for extra_yaml in args.extra_assets:
+        extra_path = Path(extra_yaml)
+        if extra_path.exists():
+            try:
+                extra_cfg, _ = load_yaml_config(extra_yaml)
+                config = merge_configs(config, extra_cfg)
+                if args.verbose:
+                    print(f"Loaded extra assets from {extra_yaml}")
+            except ProgearAssetsError as e:
+                print(f"Error loading extra assets '{extra_yaml}': {e}", file=sys.stderr)
+                sys.exit(1)
+        else:
+            print(f"Error: Extra assets file not found: {extra_yaml}", file=sys.stderr)
+            sys.exit(1)
 
     if not config:
         print("Error: No assets to process", file=sys.stderr)

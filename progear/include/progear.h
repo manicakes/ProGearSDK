@@ -68,6 +68,7 @@
 
 /* Lighting effects */
 #include <lighting.h>
+#include <dynlight.h>
 
 /* UI and animation */
 #include <spring.h>

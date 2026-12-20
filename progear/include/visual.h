@@ -140,8 +140,12 @@ typedef struct {
 #define NG_TILE_MASK       0x0FFF /**< Tile index mask (bits 0-11, indices 0-4094) */
 #define NG_TILE_EMPTY      0x0FFF /**< Empty/transparent tilemap cell sentinel */
 
+/** Sentinel asset palette meaning each SCB1 tilemap entry embeds its own palette (bits 15..8) */
+#define NG_PAL_PER_TILE 0
+
 /* Pre-packed 32-bit SCB1 entry layout (used by NGVisualAsset::tilemap):
  *   bits 31..16: tile index low 16 bits (SCB1 word 0)
+ *   bits 15.. 8: optional per-tile palette index (when asset->palette == NG_PAL_PER_TILE)
  *   bits  7.. 4: tile index high 4 bits (bits 19..16)
  *   bits  3.. 2: hardware auto-animation (0x04 = 4-frame, 0x08 = 8-frame)
  *   bit       1: hardware V-flip (0x02)

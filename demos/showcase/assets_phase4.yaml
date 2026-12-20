@@ -1,0 +1,30 @@
+# Phase 4 Showcase Assets (merged via --extra-assets without modifying assets.yaml)
+# Generated artwork created by tools/gen_phase4_assets.py
+
+visual_assets:
+  # 320x224 painterly twilight vista compiled across 12 NeoGeo palettes (~180 simultaneous colors)
+  - name: highcolor_vista
+    source: assets/highcolor_vista.png
+    mode: highcolor
+    max_palettes: 12
+    dither: true
+
+  # 96x96 3D sculpted shield relief with tangent-space normal map (60 FPS NGDynLight)
+  - name: emblem_lit
+    source: assets/emblem_diffuse.png
+    normal_map: assets/emblem_normal.png
+    mode: normal_lit
+    specular: 22
+
+  # 64x64 metallic geodesic sphere with analytical 3D normals (60 FPS NGDynLight)
+  - name: orb_lit
+    source: assets/orb_diffuse.png
+    normal_map: assets/orb_normal.png
+    mode: normal_lit
+    specular: 28
+
+  # 32x32 4-frame hardware auto-animated plasma crystal (0 CPU, 0 VRAM writes/frame)
+  - name: crystal_auto4
+    source: assets/crystal_auto4.png
+    frame_size: [32, 32]
+    auto_anim: 4

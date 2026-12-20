@@ -15,8 +15,9 @@
 
 #include <ng_copper.h>
 #include <ng_sprite.h>
+#include <dynlight.h>
 
-/* Stubs for HAL timer calls referenced by ng_copper.c */
+/* Stubs for HAL timer & palette queue calls referenced by ng_copper.c / dynlight.c */
 static u8 stub_timer_enabled = 0;
 u8 NGTimerIsEnabled(void) {
     return stub_timer_enabled;
@@ -27,6 +28,14 @@ void NGTimerEnableMode(u8 mode_flags) {
 }
 void NGTimerDisable(void) {
     stub_timer_enabled = 0;
+}
+static u8 stub_queued_pal_id = 0;
+static NGColor stub_queued_pal[NG_PAL_SIZE];
+void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
+    stub_queued_pal_id = palette;
+    for (int i = 0; i < NG_PAL_SIZE; i++) {
+        stub_queued_pal[i] = colors[i];
+    }
 }
 
 static int g_failures = 0;
@@ -112,8 +121,53 @@ static void test_copper_abi_and_builder(void) {
     ASSERT_EQ(stub_timer_enabled, 1, "Commit enables timer");
 }
 
+static void test_dynlight_normal_shading(void) {
+    NGDynLightWorld world;
+    NGDynLightWorldInit(&world, 4, 4, 4);
+
+    /* Material with 3 orthogonal facets: right (+X), left (-X), front (+Z) */
+    NGDynLightMaterial mat = {
+        .palette = 24,
+        .bucket_count = 3,
+        .specular = 24,
+        ._pad = 0,
+        .buckets =
+            {
+                {28, 28, 28, 127, 0, 0},  /* index 1: faces right (+X) */
+                {28, 28, 28, -127, 0, 0}, /* index 2: faces left (-X) */
+                {28, 28, 28, 0, 0, 127},  /* index 3: faces viewer (+Z) */
+            },
+    };
+
+    /* Place bright warm light strictly to the RIGHT of the object */
+    NGDynLightSetPoint(&world, 0, 180, 100, 32, 31, 24, 10, 200);
+    NGDynLightApply(&world, &mat, 100, 100);
+
+    ASSERT_EQ(stub_queued_pal_id, 24, "NGDynLightApply queues target palette");
+    ASSERT_EQ(stub_queued_pal[0], 0x8000, "Palette slot 0 stays 0x8000 reference");
+
+    u8 right_r = NGColorGetRed(stub_queued_pal[1]);
+    u8 left_r = NGColorGetRed(stub_queued_pal[2]);
+    u8 right_b = NGColorGetBlue(stub_queued_pal[1]);
+    ASSERT_EQ(right_r > left_r + 10, 1, "Right-facing facet lit much brighter than left facet");
+    ASSERT_EQ(right_r > right_b, 1, "Warm light tints red channel higher than blue");
+
+    /* Move light beyond radius: all facets must fall back to ambient only */
+    NGDynLightSetPoint(&world, 0, 500, 100, 32, 31, 31, 31, 100);
+    NGColor amb_pal[NG_PAL_SIZE];
+    NGDynLightComputePalette(&world, &mat, 100, 100, amb_pal);
+    ASSERT_EQ(amb_pal[1], amb_pal[2], "Out-of-radius light leaves opposite facets equal (ambient)");
+
+    /* Direct front-on light should trigger Blinn-Phong specular boost on +Z facet */
+    NGDynLightSetPoint(&world, 0, 100, 100, 48, 31, 31, 31, 200);
+    NGColor spec_pal[NG_PAL_SIZE];
+    NGDynLightComputePalette(&world, &mat, 100, 100, spec_pal);
+    ASSERT_EQ(NGColorGetRed(spec_pal[3]) >= 28, 1, "Front-facing facet catches bright specular");
+}
+
 int main(void) {
     test_copper_abi_and_builder();
+    test_dynlight_normal_shading();
 
     if (g_failures > 0) {
         fprintf(stderr, "test_phase4: %d failure(s)\n", g_failures);

@@ -488,14 +488,16 @@ static void get_tile_row_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 
     if (g->frame_scb1) {
         u32 entry = g->frame_scb1[idx];
         u16 tile_lo = NG_SCB1_TILE_LO(entry);
-        u16 attr_lo = NG_SCB1_ATTR_LO(entry);
-        if (tile_lo == 0 && (attr_lo & 0xF0) == 0) {
+        u16 attr_word = (u16)entry;
+        if (tile_lo == 0 && (attr_word & 0x00F0u) == 0) {
             *out_tile = 0;
             *out_attr = 0;
             return;
         }
+        u16 pal_bits = (g->palette == NG_PAL_PER_TILE) ? (u16)(attr_word & 0xFF00u)
+                                                       : (u16)((u16)g->palette << 8);
         *out_tile = tile_lo;
-        *out_attr = (u16)(((u16)g->palette << 8) | (attr_lo ^ flip_xor));
+        *out_attr = (u16)(pal_bits | ((attr_word & 0x00FFu) ^ flip_xor));
         return;
     }
 

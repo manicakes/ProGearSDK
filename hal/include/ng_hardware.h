@@ -382,6 +382,22 @@ static inline s32 NGMuls16(s16 a, s16 b) {
 #endif
 
 /**
+ * Fast 16-bit unsigned multiply using hardware MULU.W (16x16 -> 32-bit).
+ * Avoids GCC promoting u16 * u16 to signed 32-bit libgcc __mulsi3 on m68000.
+ */
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+static inline u32 NGMulu16(u16 a, u16 b) {
+    u32 res;
+    __asm__("mulu.w %2, %0" : "=d"(res) : "0"(a), "d"(b) : "cc");
+    return res;
+}
+#else
+static inline u32 NGMulu16(u16 a, u16 b) {
+    return (u32)a * (u32)b;
+}
+#endif
+
+/**
  * Fast 16-bit unsigned multiply using hardware MULU.
  * The 68000 MULU takes 38-70 cycles but is faster than
  * software multiplication for larger values.

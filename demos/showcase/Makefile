@@ -23,6 +23,7 @@ NEO_ROM = python3 $(TOOLS_PATH)/neo_rom.py
 SONG_YAML = assets/downtown.yaml
 GEN_SONG = $(GEN_DIR)/song.bin
 ASSETS_YAML = assets.yaml
+PHASE4_ASSETS_YAML = assets_phase4.yaml
 SDK_ASSETS = $(SDK_PATH)/assets/assets.yaml
 
 # NeoSD .neo file metadata (override as needed)
@@ -45,7 +46,8 @@ GAME_SOURCES = src/main.c \
                src/mvs_demo/mvs_demo.c \
                src/raster_demo/raster_demo.c \
                src/brawler/brawler.c \
-               src/copper_demo/copper_demo.c
+               src/copper_demo/copper_demo.c \
+               src/dynlight_demo/dynlight_demo.c
 
 # Object files
 GAME_OBJECTS = $(BUILD_DIR)/main.o \
@@ -59,6 +61,7 @@ GAME_OBJECTS = $(BUILD_DIR)/main.o \
                $(BUILD_DIR)/raster_demo.o \
                $(BUILD_DIR)/brawler.o \
                $(BUILD_DIR)/copper_demo.o \
+               $(BUILD_DIR)/dynlight_demo.o \
                $(BUILD_DIR)/progear_assets.o
 
 # === ROM Output Files ===
@@ -98,10 +101,10 @@ $(GEN_DIR): | $(BUILD_DIR)
 # Asset pipeline - process sprites from YAML
 assets: $(GEN_ASSETS_H)
 
-$(GEN_ASSETS_H): $(wildcard $(ASSETS_YAML)) $(wildcard assets/*) $(SDK_ASSETS) $(TOOLS_PATH)/progear_assets.py | $(GEN_DIR)
+$(GEN_ASSETS_H): $(wildcard $(ASSETS_YAML)) $(wildcard $(PHASE4_ASSETS_YAML)) $(wildcard assets/*) $(SDK_ASSETS) $(TOOLS_PATH)/progear_assets.py | $(GEN_DIR)
 	@if [ -f $(ASSETS_YAML) ]; then \
 		echo "Processing assets..."; \
-		$(PROGEAR_ASSETS) --sdk-assets $(SDK_ASSETS) $(ASSETS_YAML) -o $(GEN_DIR) --c1 sprites-c1.bin --c2 sprites-c2.bin --v1 audio-v1.bin --m1-tables audio-tables.bin -v; \
+		$(PROGEAR_ASSETS) --sdk-assets $(SDK_ASSETS) --extra-assets $(PHASE4_ASSETS_YAML) $(ASSETS_YAML) -o $(GEN_DIR) --c1 sprites-c1.bin --c2 sprites-c2.bin --v1 audio-v1.bin --m1-tables audio-tables.bin -v; \
 	else \
 		echo "No $(ASSETS_YAML) found, creating empty progear_assets.h"; \
 		echo "// progear_assets.h - No assets defined" > $(GEN_ASSETS_H); \
@@ -150,6 +153,9 @@ $(BUILD_DIR)/brawler.o: src/brawler/brawler.c $(GEN_ASSETS_H) | $(BUILD_DIR)
 
 $(BUILD_DIR)/copper_demo.o: src/copper_demo/copper_demo.c $(GEN_ASSETS_H) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -Isrc/copper_demo -c $< -o $@
+
+$(BUILD_DIR)/dynlight_demo.o: src/dynlight_demo/dynlight_demo.c $(GEN_ASSETS_H) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -Isrc/dynlight_demo -c $< -o $@
 
 # === Link ELF ===
 $(ELF_FILE): $(GAME_OBJECTS) $(SDK_LIBS) $(SDK_CRT0)

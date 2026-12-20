@@ -1,0 +1,145 @@
+/*
+ * This file is part of ProGearSDK.
+ * Copyright (c) 2024-2025 ProGearSDK contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+/**
+ * @file dynlight.h
+ * @brief 60 FPS palette-space 3D normal-mapped dynamic lighting.
+ *
+ * Assets compiled with `mode: normal_lit` (diffuse PNG + normal-map PNG) in
+ * progear_assets.py cluster pixels in 6D (albedo + surface normal) space into
+ * up to 15 palette buckets. At runtime, NGDynLight evaluates Blinn-Phong
+ * diffuse + specular shading for up to 4 dynamic 3D point/directional lights
+ * across those 15 buckets (~2 scanlines per lit material on 68000) and commits
+ * the lit palette atomically via NGPalQueueSet() during VBlank.
+ *
+ * Result: real-time dynamic torches, fireballs, muzzle flashes, and rim
+ * lighting sweeping across pixel-art bevels and spheres at 60 FPS with zero
+ * extra sprites.
+ */
+
+#ifndef NG_DYNLIGHT_H
+#define NG_DYNLIGHT_H
+
+#include <ng_types.h>
+#include <ng_color.h>
+#include <ng_palette.h>
+
+/**
+ * @defgroup dynlight Dynamic Normal-Mapped Lighting
+ * @ingroup sdk
+ * @brief Palette-space 3D Blinn-Phong relighting for normal-mapped assets.
+ * @{
+ */
+
+/** Maximum simultaneous dynamic lights per world */
+#define NG_DYNLIGHT_MAX 4
+
+/** Maximum active normal-mapped palette buckets per material (indices 1..15) */
+#define NG_DYNLIGHT_BUCKETS 15
+
+/**
+ * Single normal-mapped palette bucket generated offline by progear_assets.py.
+ */
+typedef struct {
+    u8 r, g, b;    /**< Base surface albedo in NeoGeo RGB5 (0..31) */
+    s8 nx, ny, nz; /**< Unit surface normal in screen space (-127..+127; +Z toward viewer) */
+} NGDynLightBucket;
+
+/**
+ * Normal-mapped material descriptor emitted by progear_assets.py (`mode: normal_lit`).
+ */
+typedef struct {
+    u8 palette;                                    /**< Target hardware palette index (16..255) */
+    u8 bucket_count;                               /**< Active buckets (1..15) */
+    u8 specular;                                   /**< Blinn-Phong specular strength (0..31) */
+    u8 _pad;                                       /**< Alignment padding */
+    NGDynLightBucket buckets[NG_DYNLIGHT_BUCKETS]; /**< Buckets for palette indices 1..15 */
+} NGDynLightMaterial;
+
+/**
+ * Dynamic 3D light source (point light when radius > 0, directional when radius == 0).
+ */
+typedef struct {
+    s16 x, y, z; /**< Position in pixels (or direction vector when radius == 0) */
+    u8 r, g, b;  /**< Light tint/intensity in RGB5 (0..31) */
+    u8 active;   /**< 1 = enabled, 0 = disabled */
+    u16 radius;  /**< Falloff radius in pixels (0 = infinite directional light) */
+} NGDynLight;
+
+/**
+ * Lighting rig containing ambient light and up to NG_DYNLIGHT_MAX dynamic lights.
+ */
+typedef struct {
+    u8 amb_r, amb_g, amb_b;             /**< Ambient light color in RGB5 (0..31) */
+    u8 _pad;                            /**< Alignment padding */
+    NGDynLight lights[NG_DYNLIGHT_MAX]; /**< Dynamic light slots */
+} NGDynLightWorld;
+
+/**
+ * Initialize a dynamic lighting world with ambient light and all lights disabled.
+ *
+ * @param world Target world struct
+ * @param amb_r Ambient red (0..31)
+ * @param amb_g Ambient green (0..31)
+ * @param amb_b Ambient blue (0..31)
+ */
+void NGDynLightWorldInit(NGDynLightWorld *world, u8 amb_r, u8 amb_g, u8 amb_b);
+
+/**
+ * Set ambient illumination color (0..31 per channel).
+ */
+void NGDynLightSetAmbient(NGDynLightWorld *world, u8 r, u8 g, u8 b);
+
+/**
+ * Configure a dynamic 3D point light in slot index (0..NG_DYNLIGHT_MAX-1).
+ *
+ * @param world  Lighting world
+ * @param index  Light slot (0..NG_DYNLIGHT_MAX-1)
+ * @param x      Light X position in pixels
+ * @param y      Light Y position in pixels
+ * @param z      Light elevation above sprite plane in pixels (e.g. 40..96)
+ * @param r      Light red intensity (0..31)
+ * @param g      Light green intensity (0..31)
+ * @param b      Light blue intensity (0..31)
+ * @param radius Falloff radius in pixels (0 = infinite directional light)
+ */
+void NGDynLightSetPoint(NGDynLightWorld *world, u8 index, s16 x, s16 y, s16 z, u8 r, u8 g, u8 b,
+                        u16 radius);
+
+/**
+ * Enable or disable a light slot without losing its parameters.
+ */
+void NGDynLightSetEnabled(NGDynLightWorld *world, u8 index, u8 enabled);
+
+/**
+ * Evaluate Blinn-Phong normal-mapped shading for a material at world/screen
+ * center (obj_x, obj_y), writing the resulting 16 NeoGeo colors into out_pal.
+ * Pure integer math — host-testable and hardware-independent.
+ *
+ * @param world   Active lighting rig
+ * @param mat     Normal-mapped material descriptor
+ * @param obj_x   Lit object center X in pixels
+ * @param obj_y   Lit object center Y in pixels
+ * @param out_pal Output 16-color NeoGeo palette (entry 0 set to 0x8000 reference)
+ */
+void NGDynLightComputePalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                              s16 obj_x, s16 obj_y, NGColor out_pal[NG_PAL_SIZE]);
+
+/**
+ * Evaluate lighting for a normal-mapped material and queue its palette for
+ * atomic VBlank commit via NGPalQueueSet().
+ *
+ * @param world Active lighting rig
+ * @param mat   Normal-mapped material descriptor
+ * @param obj_x Lit object center X in pixels
+ * @param obj_y Lit object center Y in pixels
+ */
+void NGDynLightApply(const NGDynLightWorld *world, const NGDynLightMaterial *mat, s16 obj_x,
+                     s16 obj_y);
+
+/** @} */ /* end of dynlight group */
+
+#endif /* NG_DYNLIGHT_H */

@@ -108,10 +108,65 @@ class TestProgearAssets(unittest.TestCase):
         self.assertEqual(pool.next_tile % 8, 0)
 
     def test_pack_scb1_20bit(self):
-        """pack_scb1_entry packs 20-bit tile indices and flip/auto-anim flags."""
-        e = progear_assets.pack_scb1_entry(0xA1234, h_flip=1, v_flip=1, auto_anim=2)
+        """pack_scb1_entry packs 20-bit tile indices, per-tile palette, and flip/auto-anim flags."""
+        e = progear_assets.pack_scb1_entry(0xA1234, h_flip=1, v_flip=1, auto_anim=2, palette=42)
         self.assertEqual((e >> 16) & 0xFFFF, 0x1234)
+        self.assertEqual((e >> 8) & 0xFF, 42)
         self.assertEqual(e & 0xFF, (0xA << 4) | (2 << 2) | 0x02 | 0x01)
+
+    def test_highcolor_and_normal_lit_compilers(self):
+        """High-color multi-palette clustering and 6D normal_lit compilation emit valid assets."""
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # Create a 32x16 2-tile highcolor image with 2 completely different hue zones
+            hc_img = Image.new("RGBA", (32, 16))
+            for y in range(16):
+                for x in range(16):
+                    hc_img.putpixel((x, y), (200 + x * 3, 20 + y * 5, 10, 255))
+                    hc_img.putpixel((16 + x, y), (10, 120 + y * 8, 200 + x * 3, 255))
+            hc_path = os.path.join(tmpdir, "hc.png")
+            hc_img.save(hc_path)
+
+            # Create a 16x16 normal-lit image with 2 opposing normal halves
+            diff_img = Image.new("RGBA", (16, 16), (200, 180, 100, 255))
+            norm_img = Image.new("RGBA", (16, 16))
+            for y in range(16):
+                for x in range(16):
+                    norm_img.putpixel((x, y), (255, 128, 128, 255) if x >= 8 else (0, 128, 128, 255))
+            diff_path = os.path.join(tmpdir, "diff.png")
+            norm_path = os.path.join(tmpdir, "norm.png")
+            diff_img.save(diff_path)
+            norm_img.save(norm_path)
+
+            pool = progear_assets.TilePool(tile_start=512)
+            pal_reg = {"_next_fix_index": 1, "_next_index": 16}
+
+            _, hc_info, _ = progear_assets.process_visual_asset(
+                {"name": "hc", "source": "hc.png", "mode": "highcolor", "max_palettes": 2},
+                tmpdir, pool, pal_reg
+            )
+            self.assertIsNone(hc_info["palette_name"])
+            self.assertEqual(hc_info["palette_idx"], 0)
+            self.assertEqual(hc_info["highcolor_palettes"], 2)
+            # Two tiles must pick distinct embedded palettes in bits 15..8
+            p0 = (hc_info["tilemap"][0] >> 8) & 0xFF
+            p1 = (hc_info["tilemap"][1] >> 8) & 0xFF
+            self.assertGreaterEqual(p0, 16)
+            self.assertGreaterEqual(p1, 16)
+            self.assertNotEqual(p0, p1)
+
+            _, nl_info, _ = progear_assets.process_visual_asset(
+                {"name": "nl", "source": "diff.png", "normal_map": "norm.png",
+                 "mode": "normal_lit", "specular": 20},
+                tmpdir, pool, pal_reg
+            )
+            self.assertIn("normal_lit", nl_info)
+            buckets = nl_info["normal_lit"]["buckets"]
+            self.assertEqual(len(buckets), 2)
+            nxs = sorted(b[3] for b in buckets)
+            self.assertLess(nxs[0], -100)
+            self.assertGreater(nxs[1], 100)
 
     def test_parse_tmx_flip_bits_and_empty(self):
         """parse_tmx_file decodes Tiled H/V flip bits and preserves NG_TILE_EMPTY."""
