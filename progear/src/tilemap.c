@@ -21,6 +21,9 @@ typedef struct {
     u8 in_scene;
     u8 active;
     u8 gen;
+    u8 zone_base_pal;
+    u8 zone_count;
+    u8 zone_width_tiles;
 
     NGGraphic *graphic;
 } Tilemap;
@@ -72,6 +75,9 @@ void _NGTilemapSystemInit(void) {
         tilemaps[i].graphic = NULL;
         tilemaps[i].ram_tiles = NULL;
         tilemaps[i].ram_collision = NULL;
+        tilemaps[i].zone_base_pal = 0;
+        tilemaps[i].zone_count = 0;
+        tilemaps[i].zone_width_tiles = 0;
         if (tilemaps[i].gen == 0) {
             tilemaps[i].gen = 1;
         }
@@ -158,6 +164,9 @@ NGTilemapHandle NGTilemapCreate(const NGTilemapAsset *asset) {
     tm->visible = 1;
     tm->in_scene = 0;
     tm->active = 1;
+    tm->zone_base_pal = 0;
+    tm->zone_count = 0;
+    tm->zone_width_tiles = 0;
     if (tm->gen == 0) {
         tm->gen = 1;
     }
@@ -207,6 +216,9 @@ void NGTilemapDestroy(NGTilemapHandle handle) {
     tm->in_scene = 0;
     tm->ram_tiles = NULL;
     tm->ram_collision = NULL;
+    tm->zone_base_pal = 0;
+    tm->zone_count = 0;
+    tm->zone_width_tiles = 0;
     tm->active = 0;
     tm->gen = NGHandleNextGen(tm->gen);
 }
@@ -560,6 +572,59 @@ void NGTilemapSetCollision(NGTilemapHandle handle, u16 tile_x, u16 tile_y, u8 co
     tm->ram_collision[idx] = collision;
 }
 
+void NGTilemapSetZonePalettes(NGTilemapHandle handle, u8 base_pal, u8 zone_count,
+                              u8 zone_width_tiles) {
+    Tilemap *tm = resolve_tilemap(handle);
+    if (!tm)
+        return;
+
+    if (zone_count == 0 || zone_width_tiles == 0 || zone_count > NG_TILEMAP_MAX_ZONES ||
+        (u16)base_pal + (u16)zone_count > 256u) {
+        tm->zone_base_pal = 0;
+        tm->zone_count = 0;
+        tm->zone_width_tiles = 0;
+    } else {
+        tm->zone_base_pal = base_pal;
+        tm->zone_count = zone_count;
+        tm->zone_width_tiles = zone_width_tiles;
+    }
+
+    if (tm->graphic) {
+        NGGraphicSetZonePalettes(tm->graphic, tm->zone_base_pal, tm->zone_count,
+                                 tm->zone_width_tiles);
+    }
+}
+
+void NGTilemapApplyDynLight(NGTilemapHandle handle, const NGDynLightWorld *world,
+                            const NGDynLightMaterial *mat, s16 ref_y) {
+    Tilemap *tm = resolve_tilemap(handle);
+    if (!tm || !world || !mat || tm->zone_count == 0 || tm->zone_width_tiles == 0)
+        return;
+
+    s16 tm_wx = FIX_INT(tm->world_x);
+    s16 view_left = FIX_INT(NGCameraGetRenderX() - tm->world_x);
+    s16 first_col = px_to_tile(view_left);
+
+    s16 w = (s16)tm->zone_width_tiles;
+    s16 first_zone = (first_col >= 0) ? (s16)(first_col / w) : (s16) - (((-first_col) + w - 1) / w);
+
+    s16 zone_px = (s16)(w * NG_TILE_SIZE);
+    s16 half_zone_px = (s16)(zone_px >> 1);
+    s16 rem = (s16)(first_zone % (s16)tm->zone_count);
+    if (rem < 0)
+        rem = (s16)(rem + (s16)tm->zone_count);
+    u8 slot = (u8)rem;
+
+    s16 zone_wx = (s16)(tm_wx + first_zone * zone_px + half_zone_px);
+    for (u8 i = 0; i < tm->zone_count; i++) {
+        NGDynLightApplyToPalette(world, mat, zone_wx, ref_y, (u8)(tm->zone_base_pal + slot));
+        zone_wx = (s16)(zone_wx + zone_px);
+        slot++;
+        if (slot == tm->zone_count)
+            slot = 0;
+    }
+}
+
 void _NGTilemapSyncGraphics(void) {
     for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
         Tilemap *tm = &tilemaps[i];
@@ -576,6 +641,12 @@ void _NGTilemapCollectPalettes(u8 *palette_mask) {
             continue;
 
         _NGPaletteMaskSet(palette_mask, tm->asset->default_palette);
+
+        if (tm->zone_count > 0) {
+            for (u8 z = 0; z < tm->zone_count; z++) {
+                _NGPaletteMaskSet(palette_mask, (u8)(tm->zone_base_pal + z));
+            }
+        }
 
         if (tm->asset->tile_to_palette) {
             u16 pal_count =

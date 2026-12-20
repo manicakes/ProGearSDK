@@ -118,7 +118,7 @@ void NGDynLightSetEnabled(NGDynLightWorld *world, u8 index, u8 enabled) {
     world->lights[index].active = enabled ? 1 : 0;
 }
 
-static u8 prepare_lights(const NGDynLightWorld *world, s16 obj_x, s16 obj_y,
+static u8 prepare_lights(const NGDynLightWorld *world, s16 obj_x, s16 obj_y, u8 flip_h, u8 flip_v,
                          PreparedLight out[NG_DYNLIGHT_MAX]) {
     u8 count = 0;
 
@@ -130,6 +130,12 @@ static u8 prepare_lights(const NGDynLightWorld *world, s16 obj_x, s16 obj_y,
 
         s16 vx = (l->radius > 0) ? (s16)(l->x - obj_x) : l->x;
         s16 vy = (l->radius > 0) ? (s16)(l->y - obj_y) : l->y;
+        if (flip_h) {
+            vx = (s16)(-vx);
+        }
+        if (flip_v) {
+            vy = (s16)(-vy);
+        }
         s16 vz = l->z;
 
         /* Clamp components to avoid overflow in vx*vx + vy*vy + vz*vz */
@@ -220,8 +226,9 @@ static u8 prepare_lights(const NGDynLightWorld *world, s16 obj_x, s16 obj_y,
     return count;
 }
 
-void NGDynLightComputePalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
-                              s16 obj_x, s16 obj_y, NGColor out_pal[NG_PAL_SIZE]) {
+void NGDynLightComputePaletteFlipped(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                                     s16 obj_x, s16 obj_y, u8 flip_h, u8 flip_v,
+                                     NGColor out_pal[NG_PAL_SIZE]) {
     if (!world || !mat || !out_pal) {
         return;
     }
@@ -229,7 +236,7 @@ void NGDynLightComputePalette(const NGDynLightWorld *world, const NGDynLightMate
     out_pal[0] = 0x8000u; /* NeoGeo reference / transparent slot */
 
     PreparedLight pl[NG_DYNLIGHT_MAX];
-    u8 light_count = prepare_lights(world, obj_x, obj_y, pl);
+    u8 light_count = prepare_lights(world, obj_x, obj_y, flip_h, flip_v, pl);
 
     u8 n = mat->bucket_count;
     if (n > NG_DYNLIGHT_BUCKETS) {
@@ -304,12 +311,30 @@ void NGDynLightComputePalette(const NGDynLightWorld *world, const NGDynLightMate
     }
 }
 
-void NGDynLightApply(const NGDynLightWorld *world, const NGDynLightMaterial *mat, s16 obj_x,
-                     s16 obj_y) {
+void NGDynLightComputePalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                              s16 obj_x, s16 obj_y, NGColor out_pal[NG_PAL_SIZE]) {
+    NGDynLightComputePaletteFlipped(world, mat, obj_x, obj_y, 0, 0, out_pal);
+}
+
+void NGDynLightApplyFlipped(const NGDynLightWorld *world, const NGDynLightMaterial *mat, s16 obj_x,
+                            s16 obj_y, u8 palette, u8 flip_h, u8 flip_v) {
     if (!world || !mat) {
         return;
     }
     NGColor pal[NG_PAL_SIZE];
-    NGDynLightComputePalette(world, mat, obj_x, obj_y, pal);
-    NGPalQueueSet(mat->palette, pal);
+    NGDynLightComputePaletteFlipped(world, mat, obj_x, obj_y, flip_h, flip_v, pal);
+    NGPalQueueSet(palette, pal);
+}
+
+void NGDynLightApplyToPalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                              s16 obj_x, s16 obj_y, u8 palette) {
+    NGDynLightApplyFlipped(world, mat, obj_x, obj_y, palette, 0, 0);
+}
+
+void NGDynLightApply(const NGDynLightWorld *world, const NGDynLightMaterial *mat, s16 obj_x,
+                     s16 obj_y) {
+    if (!mat) {
+        return;
+    }
+    NGDynLightApplyFlipped(world, mat, obj_x, obj_y, mat->palette, 0, 0);
 }

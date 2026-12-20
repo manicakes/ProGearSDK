@@ -198,6 +198,15 @@ static void test_dynlight_normal_shading(void) {
     NGColor spec_pal[NG_PAL_SIZE];
     NGDynLightComputePalette(&world, &mat, 100, 100, spec_pal);
     ASSERT_EQ(NGColorGetRed(spec_pal[3]) >= 28, 1, "Front-facing facet catches bright specular");
+
+    /* H-flip awareness + custom target palette (for instanced actors / zones):
+     * Place light strictly to the LEFT of an H-flipped sprite so its stored +X
+     * front face (now facing left on screen) catches the light. */
+    NGDynLightSetPoint(&world, 0, 20, 100, 32, 31, 24, 10, 200);
+    NGDynLightApplyFlipped(&world, &mat, 100, 100, 55, 1, 0);
+    ASSERT_EQ(stub_queued_pal_id, 55, "NGDynLightApplyFlipped queues explicit target palette");
+    ASSERT_EQ(NGColorGetRed(stub_queued_pal[1]) > NGColorGetRed(stub_queued_pal[2]) + 10, 1,
+              "H-flipped sprite lights stored +X front facet from a left-side light");
 }
 
 static void test_rig_fk_ik_and_verlet(void) {

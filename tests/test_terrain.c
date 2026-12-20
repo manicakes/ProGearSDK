@@ -28,6 +28,14 @@ static int g_dirty_tile_calls = 0;
 static u16 g_last_dirty_x = 0;
 static u16 g_last_dirty_y = 0;
 static int g_dummy_graphic = 1;
+static fixed g_cam_x = 0;
+static u8 g_zone_base_pal = 0;
+static u8 g_zone_count = 0;
+static u8 g_zone_width = 0;
+static int g_dynlight_calls = 0;
+static s16 g_dynlight_x[16];
+static s16 g_dynlight_y[16];
+static u8 g_dynlight_pal[16];
 
 NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     (void)config;
@@ -47,6 +55,12 @@ void NGGraphicSetSourceTilemap(NGGraphic *g, u32 base_tile, const u16 *tile_data
     (void)tile_to_palette;
     (void)tile_to_palette_count;
     (void)default_palette;
+}
+void NGGraphicSetZonePalettes(NGGraphic *g, u8 base_pal, u8 zone_count, u8 zone_width_tiles) {
+    (void)g;
+    g_zone_base_pal = base_pal;
+    g_zone_count = zone_count;
+    g_zone_width = zone_width_tiles;
 }
 void NGGraphicSetVisible(NGGraphic *g, u8 visible) {
     (void)g;
@@ -76,8 +90,19 @@ void NGGraphicDirtyTile(NGGraphic *g, u16 tile_x, u16 tile_y) {
     g_last_dirty_x = tile_x;
     g_last_dirty_y = tile_y;
 }
+void NGDynLightApplyToPalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                              s16 obj_x, s16 obj_y, u8 palette) {
+    (void)world;
+    (void)mat;
+    if (g_dynlight_calls < 16) {
+        g_dynlight_x[g_dynlight_calls] = obj_x;
+        g_dynlight_y[g_dynlight_calls] = obj_y;
+        g_dynlight_pal[g_dynlight_calls] = palette;
+    }
+    g_dynlight_calls++;
+}
 fixed NGCameraGetRenderX(void) {
-    return 0;
+    return g_cam_x;
 }
 fixed NGCameraGetRenderY(void) {
     return 0;
@@ -85,11 +110,8 @@ fixed NGCameraGetRenderY(void) {
 u16 NGCameraGetScale(void) {
     return 256;
 }
-void _NGPaletteMaskSet(u8 *mask, u8 pal) {
-    (void)mask;
-    (void)pal;
-}
 void _NGTilemapSystemInit(void);
+void _NGTilemapCollectPalettes(u8 *palette_mask);
 
 static int g_failures = 0;
 
@@ -267,7 +289,36 @@ static void test_terrain_collision_and_slopes(void) {
     ASSERT_EQ(FIX_INT(bpos.y + FIX(8)), 95, "physics body landed on tilemap floor");
     ASSERT_EQ(bvel.y < 0, 1, "physics body bounced upward with restitution");
 
-    /* 8) Generational handle safety: destroy & recreate reuses slot with new generation */
+    /* 8) Spatial lighting zones: verify palette assignment, scrolled zone centers, and collection */
+    NGTilemapAddToScene(tm, 0, 0, 0);
+    NGTilemapSetZonePalettes(tm, 40, 8, 3); /* 8 zones x 3 tiles (48px) = 384px cycle */
+    ASSERT_EQ(g_zone_base_pal, 40, "zone base palette forwarded to graphic");
+    ASSERT_EQ(g_zone_count, 8, "zone count forwarded to graphic");
+    ASSERT_EQ(g_zone_width, 3, "zone width forwarded to graphic");
+
+    NGDynLightWorld lworld = {0};
+    NGDynLightMaterial lmat = {0};
+    g_cam_x = FIX(500); /* first_col = 31 -> first_zone = 10 -> slot = 2, world_x = 10*48 + 24 = 504 */
+    g_dynlight_calls = 0;
+    NGTilemapApplyDynLight(tm, &lworld, &lmat, 144);
+    ASSERT_EQ(g_dynlight_calls, 8, "all 8 spatial zones evaluated");
+    ASSERT_EQ(g_dynlight_pal[0], 42, "first scrolled zone maps to slot (10 % 8) = pal 42");
+    ASSERT_EQ(g_dynlight_x[0], 504, "first scrolled zone world center X == 504");
+    ASSERT_EQ(g_dynlight_y[0], 144, "zone Y uses caller ref_y");
+    ASSERT_EQ(g_dynlight_pal[6], 40, "wrapped zone gz=16 maps to slot 0 = pal 40");
+    ASSERT_EQ(g_dynlight_x[6], 16 * 48 + 24, "wrapped zone gz=16 world center X == 792");
+    ASSERT_EQ(g_dynlight_pal[7], 41, "zone gz=17 maps to slot 1 = pal 41");
+    g_cam_x = 0;
+
+    u8 pal_mask[32] = {0};
+    _NGTilemapCollectPalettes(pal_mask);
+    for (int z = 0; z < 8; z++) {
+        u8 p = (u8)(40 + z);
+        ASSERT_EQ((pal_mask[p >> 3] & (1u << (p & 7))) != 0, 1,
+                  "zone palette collected for lighting mask");
+    }
+
+    /* 9) Generational handle safety: destroy & recreate reuses slot with new generation */
     NGTilemapHandle stale = tm;
     NGTilemapDestroy(tm);
     ASSERT_EQ(NGTilemapGetTileAt(stale, 3, 4), 0x0FFF, "destroyed handle rejected");

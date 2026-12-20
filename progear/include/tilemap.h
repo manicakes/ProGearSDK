@@ -22,6 +22,7 @@
 #include <ng_math.h>
 #include <ng_arena.h>
 #include <collision.h>
+#include <dynlight.h>
 
 /**
  * @defgroup tilemap Tilemap System
@@ -33,11 +34,12 @@
 /** @name Constants */
 /** @{ */
 
-#define NG_TILEMAP_MAX      4                 /**< Maximum active tilemaps per scene */
-#define NG_TILEMAP_INVALID  NG_INVALID_HANDLE /**< Invalid tilemap handle */
-#define NG_TILE_SIZE        16                /**< Tile size in pixels */
-#define NG_TILEMAP_MAX_COLS 42                /**< Covers down to 50% zoom; unused cols hidden */
-#define NG_TILEMAP_MAX_ROWS 32                /**< Vertical cycling buffer (SCB3 height=33 wrap) */
+#define NG_TILEMAP_MAX       4                 /**< Maximum active tilemaps per scene */
+#define NG_TILEMAP_INVALID   NG_INVALID_HANDLE /**< Invalid tilemap handle */
+#define NG_TILE_SIZE         16                /**< Tile size in pixels */
+#define NG_TILEMAP_MAX_COLS  42                /**< Covers down to 50% zoom; unused cols hidden */
+#define NG_TILEMAP_MAX_ROWS  32                /**< Vertical cycling buffer (SCB3 height=33 wrap) */
+#define NG_TILEMAP_MAX_ZONES 16                /**< Maximum cycling horizontal lighting zones */
 /** @} */
 
 /** @name Handle Type */
@@ -139,6 +141,39 @@ void NGTilemapSetTile(NGTilemapHandle tilemap, u16 tile_x, u16 tile_y, u16 tile_
  * Set collision flags at grid position (requires NGTilemapEnableMutable).
  */
 void NGTilemapSetCollision(NGTilemapHandle tilemap, u16 tile_x, u16 tile_y, u8 collision);
+/** @} */
+
+/** @name Spatial Dynamic Lighting Zones */
+/** @{ */
+
+/**
+ * Assign a cycling pool of hardware palettes to horizontal tilemap columns for
+ * spatially localized 60 FPS NGDynLight illumination with zero extra C-ROM tiles.
+ *
+ * Choose `zone_count * zone_width_tiles >= 22` (e.g. 8 zones x 3 tiles = 384px,
+ * or 6 zones x 4 tiles = 384px) so no two on-screen bands share a palette at
+ * 100% zoom. Pass `zone_count = 0` to disable zone palettes.
+ *
+ * @param tilemap          Tilemap handle
+ * @param base_pal         First hardware palette index (16..255)
+ * @param zone_count       Number of consecutive cycling palettes (0..NG_TILEMAP_MAX_ZONES)
+ * @param zone_width_tiles Width of each horizontal lighting band in 16px tiles
+ */
+void NGTilemapSetZonePalettes(NGTilemapHandle tilemap, u8 base_pal, u8 zone_count,
+                              u8 zone_width_tiles);
+
+/**
+ * Evaluate an NGDynLightWorld across every visible horizontal lighting zone of
+ * a tilemap (configured via NGTilemapSetZonePalettes), queuing all zone palettes
+ * atomically for VBlank commit.
+ *
+ * @param tilemap Tilemap handle
+ * @param world   Active dynamic lighting world (in world pixel coordinates)
+ * @param mat     Normal-mapped material descriptor for the tilemap's tileset
+ * @param ref_y   Reference world Y (pixels) at which to sample light falloff
+ */
+void NGTilemapApplyDynLight(NGTilemapHandle tilemap, const NGDynLightWorld *world,
+                            const NGDynLightMaterial *mat, s16 ref_y);
 /** @} */
 
 /** @} */ /* end of tilemap group */

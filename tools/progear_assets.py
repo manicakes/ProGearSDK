@@ -1211,9 +1211,69 @@ def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_regis
     return palettes[0], asset_info, unique_tiles_added
 
 
-def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry):
+def parse_visual_animations(name, asset_def, frame_count):
+    """Parse animations dictionary for a visual asset (standard or normal_lit)."""
+    animations = asset_def.get('animations', {})
+    anim_defs = []
+
+    for anim_name, anim_spec in animations.items():
+        durations = None
+        if isinstance(anim_spec, dict):
+            if 'frame' in anim_spec:
+                frame_list = [anim_spec['frame']]
+            elif 'frames' in anim_spec:
+                frame_list = parse_frame_spec(anim_spec['frames'])
+            else:
+                raise ProgearAssetsError(
+                    f"Visual asset '{name}' animation '{anim_name}': missing 'frame' or 'frames'"
+                )
+            if anim_spec.get('ping_pong', False) and len(frame_list) > 2:
+                frame_list = frame_list + list(reversed(frame_list[1:-1]))
+            speed = anim_spec.get('speed', 4)
+            loop = anim_spec.get('loop', True)
+            if 'durations' in anim_spec:
+                durations = [int(d) for d in anim_spec['durations']]
+                if len(durations) != len(frame_list):
+                    raise ProgearAssetsError(
+                        f"Visual asset '{name}' animation '{anim_name}': "
+                        f"durations length ({len(durations)}) must match frames ({len(frame_list)})"
+                    )
+        else:
+            frame_list = [anim_spec]
+            speed = 4
+            loop = True
+
+        # Validate frame indices
+        for f in frame_list:
+            if f < 0 or f >= frame_count:
+                raise ProgearAssetsError(
+                    f"Visual asset '{name}' animation '{anim_name}': "
+                    f"frame {f} out of range (0-{frame_count-1})"
+                )
+
+        is_contiguous = (frame_list == list(range(frame_list[0], frame_list[0] + len(frame_list))))
+        anim_defs.append({
+            'name': anim_name,
+            'first_frame': frame_list[0],
+            'frame_count': len(frame_list),
+            'speed': speed,
+            'loop': 1 if loop else 0,
+            'frames': None if is_contiguous else frame_list,
+            'durations': durations,
+        })
+
+    return anim_defs
+
+
+def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry,
+                                    is_tileset=False):
     """Compile a diffuse PNG + tangent-space normal-map PNG into a 15-bucket
     palette-space normal-mapped asset (mode: normal_lit) for NGDynLight.
+
+    Supports single images, multi-frame sprite sheets (`frame_size`, `animations`,
+    `boxes`), sequential TMX tilesets (`is_tileset=True`), and consecutive hardware
+    palette block reservation (`palette_slots: N`) for instanced actors or spatial
+    tilemap lighting zones.
     """
     name = asset_def['name']
     source = asset_def['source']
@@ -1221,46 +1281,75 @@ def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_regi
     if not normal_src:
         raise ProgearAssetsError(f"normal_lit asset '{name}' missing 'normal_map' field")
     specular = max(0, min(31, int(asset_def.get('specular', 16))))
+    palette_slots = int(asset_def.get('palette_slots', 1))
+    if palette_slots < 1 or palette_slots > 16:
+        raise ProgearAssetsError(
+            f"normal_lit asset '{name}': palette_slots must be 1..16 (got {palette_slots})"
+        )
 
     diff_img, source_path = load_and_validate_image(source, yaml_dir)
-    norm_img, _ = load_and_validate_image(normal_src, yaml_dir)
+    norm_img, norm_path = load_and_validate_image(normal_src, yaml_dir)
     if diff_img.size != norm_img.size:
         raise ProgearAssetsError(
             f"normal_lit asset '{name}': diffuse {diff_img.size} != normal_map {norm_img.size}"
         )
 
-    w, h = diff_img.size
-    if w % 16 != 0 or h % 16 != 0:
-        raise ProgearAssetsError(f"normal_lit asset '{name}': size {w}x{h} must be multiple of 16")
+    img_w, img_h = diff_img.size
+    frame_size = asset_def.get('frame_size')
+    if frame_size:
+        if len(frame_size) != 2:
+            raise ProgearAssetsError(f"normal_lit asset '{name}': frame_size must be [width, height]")
+        frame_width, frame_height = frame_size
+        if frame_width % 16 != 0 or frame_height % 16 != 0:
+            raise ProgearAssetsError(
+                f"normal_lit asset '{name}': frame_size {frame_width}x{frame_height} must be multiple of 16"
+            )
+    else:
+        frame_width, frame_height = img_w, img_h
+        if frame_width % 16 != 0 or frame_height % 16 != 0:
+            raise ProgearAssetsError(
+                f"normal_lit asset '{name}': size {frame_width}x{frame_height} must be multiple of 16"
+            )
 
-    diff_px = list(
-        diff_img.get_flattened_data()
-        if hasattr(diff_img, "get_flattened_data")
-        else diff_img.getdata()
-    )
-    norm_px = list(
-        norm_img.get_flattened_data()
-        if hasattr(norm_img, "get_flattened_data")
-        else norm_img.getdata()
+    diff_frames, frame_count = extract_frames(diff_img, frame_width, frame_height, source_path)
+    norm_frames, norm_frame_count = extract_frames(norm_img, frame_width, frame_height, norm_path)
+    if norm_frame_count != frame_count:
+        raise ProgearAssetsError(
+            f"normal_lit asset '{name}': diffuse frames ({frame_count}) != normal_map frames ({norm_frame_count})"
+        )
+
+    anim_defs = parse_visual_animations(name, asset_def, frame_count)
+    box_list, frame_box_list, box_kinds = build_boxes(
+        name, asset_def.get('boxes'), diff_frames, frame_count, frame_width, frame_height
     )
 
-    # Build deduplicated 6D histogram: (r5, g5, b5, nxq, nyq, nzq) -> count
-    # Quantize normal components to 5-bit (-15..+15) for fast clustering histogram
+    def _frame_pixels(im):
+        return list(
+            im.get_flattened_data()
+            if hasattr(im, "get_flattened_data")
+            else im.getdata()
+        )
+
+    diff_frame_px = [_frame_pixels(f) for f in diff_frames]
+    norm_frame_px = [_frame_pixels(f) for f in norm_frames]
+
+    # Build unified deduplicated 6D histogram across ALL frames: (r5, g5, b5, nxq, nyq, nzq) -> count
     hist6 = {}
-    for (r, g, b, a), (nr, ng, nb, _) in zip(diff_px, norm_px):
-        if a < 128:
-            continue
-        r5, g5, b5 = r >> 3, g >> 3, b >> 3
-        nx = (nr - 128.0) / 127.0
-        ny = (ng - 128.0) / 127.0
-        nz = (nb - 128.0) / 127.0
-        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
-        if nlen > 1e-4:
-            nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
-        else:
-            nx, ny, nz = 0.0, 0.0, 1.0
-        key = (r5, g5, b5, int(round(nx * 15)), int(round(ny * 15)), int(round(nz * 15)))
-        hist6[key] = hist6.get(key, 0) + 1
+    for dpx, npx in zip(diff_frame_px, norm_frame_px):
+        for (r, g, b, a), (nr, ng, nb, _) in zip(dpx, npx):
+            if a < 128:
+                continue
+            r5, g5, b5 = r >> 3, g >> 3, b >> 3
+            nx = (nr - 128.0) / 127.0
+            ny = (ng - 128.0) / 127.0
+            nz = (nb - 128.0) / 127.0
+            nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nlen > 1e-4:
+                nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+            else:
+                nx, ny, nz = 0.0, 0.0, 1.0
+            key = (r5, g5, b5, int(round(nx * 15)), int(round(ny * 15)), int(round(nz * 15)))
+            hist6[key] = hist6.get(key, 0) + 1
 
     # Weight normals heavily so bevel directions always get distinct palette buckets
     def dist6(p, c):
@@ -1328,13 +1417,15 @@ def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_regi
     while len(palette) < 16:
         palette.append((0, 0, 0))
 
-    # Register material's dedicated hardware sprite palette
+    # Register material's dedicated hardware sprite palette (and optional consecutive slot block)
     if name not in palette_registry:
         pal_idx = palette_registry['_next_index']
-        if pal_idx >= 256:
+        if pal_idx + palette_slots > 256:
             raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes")
         palette_registry[name] = {'index': pal_idx, 'colors': palette}
-        palette_registry['_next_index'] = pal_idx + 1
+        for slot_i in range(1, palette_slots):
+            palette_registry[f"{name}_s{slot_i}"] = {'index': pal_idx + slot_i, 'colors': palette}
+        palette_registry['_next_index'] = pal_idx + palette_slots
     else:
         pal_idx = palette_registry[name]['index']
 
@@ -1350,56 +1441,60 @@ def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_regi
                 bi = ci
         key_to_bucket[pt] = bi + 1
 
-    indexed = [0] * (w * h)
-    for i, ((r, g, b, a), (nr, ng, nb, _)) in enumerate(zip(diff_px, norm_px)):
-        if a < 128:
-            continue
-        nx = (nr - 128.0) / 127.0
-        ny = (ng - 128.0) / 127.0
-        nz = (nb - 128.0) / 127.0
-        nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
-        if nlen > 1e-4:
-            nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
-        else:
-            nx, ny, nz = 0.0, 0.0, 1.0
-        key = (r >> 3, g >> 3, b >> 3, int(round(nx * 15)), int(round(ny * 15)), int(round(nz * 15)))
-        indexed[i] = key_to_bucket[key]
-
-    tiles_x = w // 16
-    tiles_y = h // 16
+    tiles_x = frame_width // 16
+    tiles_y = frame_height // 16
+    tiles_per_frame = tiles_x * tiles_y
     start_next_tile = tile_pool.next_tile
     base_tile = start_next_tile
     tilemap = []
-    allow_dedup = asset_def.get('dedup', True)
+    # Tilesets referenced by TMX maps must preserve sequential row-major C-ROM layout.
+    allow_dedup = (not is_tileset) and asset_def.get('dedup', True)
 
-    for ty in range(tiles_y):
-        for tx in range(tiles_x):
-            tile = [
-                [indexed[(ty * 16 + py) * w + (tx * 16 + px)] for px in range(16)]
-                for py in range(16)
-            ]
-            tile_idx, h_flip, v_flip = tile_pool.add_tile(tile, dedup=allow_dedup)
-            tilemap.append(pack_scb1_entry(tile_idx, h_flip, v_flip, 0))
+    for dpx, npx in zip(diff_frame_px, norm_frame_px):
+        indexed = [0] * (frame_width * frame_height)
+        for i, ((r, g, b, a), (nr, ng, nb, _)) in enumerate(zip(dpx, npx)):
+            if a < 128:
+                continue
+            nx = (nr - 128.0) / 127.0
+            ny = (ng - 128.0) / 127.0
+            nz = (nb - 128.0) / 127.0
+            nlen = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if nlen > 1e-4:
+                nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+            else:
+                nx, ny, nz = 0.0, 0.0, 1.0
+            key = (r >> 3, g >> 3, b >> 3, int(round(nx * 15)), int(round(ny * 15)), int(round(nz * 15)))
+            indexed[i] = key_to_bucket[key]
+
+        for ty in range(tiles_y):
+            for tx in range(tiles_x):
+                tile = [
+                    [indexed[(ty * 16 + py) * frame_width + (tx * 16 + px)] for px in range(16)]
+                    for py in range(16)
+                ]
+                tile_idx, h_flip, v_flip = tile_pool.add_tile(tile, dedup=allow_dedup)
+                tilemap.append(pack_scb1_entry(tile_idx, h_flip, v_flip, 0))
 
     unique_tiles_added = tile_pool.next_tile - start_next_tile
     asset_info = {
         'name': name,
         'base_tile': base_tile,
-        'width_pixels': w,
-        'height_pixels': h,
+        'width_pixels': frame_width,
+        'height_pixels': frame_height,
         'width_tiles': tiles_x,
         'height_tiles': tiles_y,
-        'tiles_per_frame': tiles_x * tiles_y,
-        'frame_count': 1,
-        'animations': [],
+        'tiles_per_frame': tiles_per_frame,
+        'frame_count': frame_count,
+        'animations': anim_defs,
         'palette_name': name,
         'palette_idx': pal_idx,
         'tilemap': tilemap,
-        'boxes': [],
-        'frame_boxes': [],
-        'box_kinds': 0,
+        'boxes': box_list,
+        'frame_boxes': frame_box_list,
+        'box_kinds': box_kinds,
         'normal_lit': {
             'palette_name': name,
+            'palette_slots': palette_slots,
             'specular': specular,
             'buckets': buckets,
         },
@@ -1422,7 +1517,9 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
     if mode == 'highcolor':
         return process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry)
     if mode == 'normal_lit':
-        return process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry)
+        return process_normal_lit_visual_asset(
+            asset_def, yaml_dir, tile_pool, palette_registry, is_tileset=is_tileset
+        )
 
     source = asset_def.get('source')
     if not source:
@@ -1471,54 +1568,7 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
         )
 
     # Process animations (supports contiguous ranges, arbitrary lists, ping_pong, durations)
-    animations = asset_def.get('animations', {})
-    anim_defs = []
-
-    for anim_name, anim_spec in animations.items():
-        durations = None
-        if isinstance(anim_spec, dict):
-            if 'frame' in anim_spec:
-                frame_list = [anim_spec['frame']]
-            elif 'frames' in anim_spec:
-                frame_list = parse_frame_spec(anim_spec['frames'])
-            else:
-                raise ProgearAssetsError(
-                    f"Visual asset '{name}' animation '{anim_name}': missing 'frame' or 'frames'"
-                )
-            if anim_spec.get('ping_pong', False) and len(frame_list) > 2:
-                frame_list = frame_list + list(reversed(frame_list[1:-1]))
-            speed = anim_spec.get('speed', 4)
-            loop = anim_spec.get('loop', True)
-            if 'durations' in anim_spec:
-                durations = [int(d) for d in anim_spec['durations']]
-                if len(durations) != len(frame_list):
-                    raise ProgearAssetsError(
-                        f"Visual asset '{name}' animation '{anim_name}': "
-                        f"durations length ({len(durations)}) must match frames ({len(frame_list)})"
-                    )
-        else:
-            frame_list = [anim_spec]
-            speed = 4
-            loop = True
-
-        # Validate frame indices
-        for f in frame_list:
-            if f < 0 or f >= frame_count:
-                raise ProgearAssetsError(
-                    f"Visual asset '{name}' animation '{anim_name}': "
-                    f"frame {f} out of range (0-{frame_count-1})"
-                )
-
-        is_contiguous = (frame_list == list(range(frame_list[0], frame_list[0] + len(frame_list))))
-        anim_defs.append({
-            'name': anim_name,
-            'first_frame': frame_list[0],
-            'frame_count': len(frame_list),
-            'speed': speed,
-            'loop': 1 if loop else 0,
-            'frames': None if is_contiguous else frame_list,
-            'durations': durations,
-        })
+    anim_defs = parse_visual_animations(name, asset_def, frame_count)
 
     # Collision boxes (optional)
     box_list, frame_box_list, box_kinds = build_boxes(
@@ -2409,6 +2459,10 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         # Optional normal-mapped dynamic lighting material descriptor
         nlit = asset.get('normal_lit')
         if nlit:
+            if nlit.get('palette_slots', 1) > 1:
+                h_lines.append(
+                    f"#define NGPAL_{name_upper}_SLOTS {nlit['palette_slots']}"
+                )
             h_lines.append(f"extern const NGDynLightMaterial NGDynLightMat_{name};")
             c_lines.append(f"const NGDynLightMaterial NGDynLightMat_{name} = {{")
             c_lines.append(f"    .palette = NGPAL_{nlit['palette_name'].upper()},")
@@ -2676,10 +2730,12 @@ def load_yaml_config(yaml_path):
         if 'source' in pal_def and not os.path.isabs(pal_def['source']):
             pal_def['source'] = str((yaml_dir / pal_def['source']).resolve())
 
-    # Resolve visual asset sources
+    # Resolve visual asset sources (and optional normal maps)
     for asset in config.get('visual_assets', []):
         if 'source' in asset and not os.path.isabs(asset['source']):
             asset['source'] = str((yaml_dir / asset['source']).resolve())
+        if 'normal_map' in asset and not os.path.isabs(asset['normal_map']):
+            asset['normal_map'] = str((yaml_dir / asset['normal_map']).resolve())
 
     # Resolve sound effect sources
     for sfx in config.get('sound_effects', []):

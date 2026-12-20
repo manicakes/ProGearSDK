@@ -105,6 +105,9 @@ struct NGGraphic {
     const u8 *tile_to_palette;
     u16 tile_to_palette_count;
     u8 palette;
+    u8 zone_base_pal;    /* Spatial horizontal palette zone base (0 = disabled) */
+    u8 zone_count;       /* Number of cycling palette zones */
+    u8 zone_width_tiles; /* Width of each zone in 16px tiles */
     u16 anim_frame;
     u16 tiles_per_frame;
     s16 src_offset_x; /* Viewport offset into source */
@@ -401,11 +404,28 @@ static void get_tile_column_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u
 }
 
 /**
+ * Compute hardware palette index for a horizontal tilemap lighting zone, or 0
+ * if zone palettes are disabled on this graphic.
+ */
+static u8 tilemap_zone_pal(const NGGraphic *g, s16 src_col) {
+    if (g->zone_count == 0 || g->zone_width_tiles == 0) {
+        return 0;
+    }
+    s16 w = (s16)g->zone_width_tiles;
+    s16 gz = (src_col >= 0) ? (s16)(src_col / w) : (s16) - (((-src_col) + w - 1) / w);
+    u8 z = wrap_tile_coord(gz, g->zone_count);
+    return (u8)(g->zone_base_pal + z);
+}
+
+/**
  * Decode a 16-bit terrain tilemap entry into NeoGeo SCB1 (tile_lo, attr).
+ * If zone_pal != 0 and the resolved tile palette equals default_pal, zone_pal
+ * is substituted so spatially localized dynamic lighting can relight terrain
+ * without overriding explicitly-assigned emissive tile palettes.
  */
 static inline void decode_tilemap16_entry(u16 entry, u32 base_tile, const u8 *tile_to_palette,
-                                          u16 pal_count, u8 default_pal, u8 flip_xor, u16 *out_tile,
-                                          u16 *out_attr) {
+                                          u16 pal_count, u8 default_pal, u8 zone_pal, u8 flip_xor,
+                                          u16 *out_tile, u16 *out_attr) {
     u16 tile_offset = entry & NG_TILE_MASK;
     if (tile_offset == NG_TILE_EMPTY) {
         *out_tile = 0;
@@ -416,6 +436,9 @@ static inline void decode_tilemap16_entry(u16 entry, u32 base_tile, const u8 *ti
     u32 tile20 = base_tile + tile_offset;
     u8 pal =
         (tile_to_palette && tile_offset < pal_count) ? tile_to_palette[tile_offset] : default_pal;
+    if (zone_pal && pal == default_pal) {
+        pal = zone_pal;
+    }
     u16 attr = (u16)(((u16)pal << 8) | (((tile20 >> 16) & 0x0Fu) << 4));
     if (entry & NG_TILE_HFLIP)
         attr |= 0x01;
@@ -502,7 +525,8 @@ static void get_tile_row_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 
     }
 
     decode_tilemap16_entry(g->tilemap16[idx], g->effective_base, g->tile_to_palette,
-                           g->tile_to_palette_count, g->palette, flip_xor, out_tile, out_attr);
+                           g->tile_to_palette_count, g->palette, tilemap_zone_pal(g, temp_col),
+                           flip_xor, out_tile, out_attr);
 }
 
 /* At most 2 blank guard rows after num_rows are ever sampled by hardware even
@@ -1090,6 +1114,7 @@ static void load_tilemap16_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 
     const u8 *tile_to_palette = g->tile_to_palette;
     u16 pal_count = g->tile_to_palette_count;
     u8 default_pal = g->palette;
+    u8 zone_pal = tilemap_zone_pal(g, src_col);
     s16 src_row_offset = g->src_offset_y >> TILE_SHIFT;
     u8 topmost = g->scroll_topmost;
 
@@ -1113,7 +1138,7 @@ static void load_tilemap16_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 
         } else {
             u16 tile, attr;
             decode_tilemap16_entry(tilemap16[idx], effective_base, tile_to_palette, pal_count,
-                                   default_pal, 0, &tile, &attr);
+                                   default_pal, zone_pal, 0, &tile, &attr);
             NG_VRAM_WRITE_FAST(tile);
             NG_VRAM_WRITE_FAST(attr);
         }
@@ -1154,9 +1179,22 @@ static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot, u8 vis_cols
     /* Sprite offset cycles by one per column (mod vis_cols) */
     u8 sprite_offset = g->scroll_leftmost;
 
+    /* Incremental zone tracker avoids division across columns */
+    u8 has_zones = (g->zone_count > 0 && g->zone_width_tiles > 0);
+    u8 zone_idx = 0;
+    u8 zone_sub = 0;
+    if (has_zones) {
+        s16 w = (s16)g->zone_width_tiles;
+        s16 gz =
+            (cur_tile_col >= 0) ? (s16)(cur_tile_col / w) : (s16) - (((-cur_tile_col) + w - 1) / w);
+        zone_idx = wrap_tile_coord(gz, g->zone_count);
+        zone_sub = (u8)(cur_tile_col - gz * w);
+    }
+
     for (u8 col = 0; col < vis_cols; col++) {
         u16 sprite_idx = g->hw_sprite_first + sprite_offset;
         s16 src_col = cur_tile_col + col;
+        u8 zone_pal = has_zones ? (u8)(g->zone_base_pal + zone_idx) : 0;
 
         NG_VRAM_SETUP_FAST(NG_SCB1_BASE + (sprite_idx * 64) + (slot * 2), 1);
 
@@ -1166,7 +1204,8 @@ static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot, u8 vis_cols
         } else {
             u16 tile, attr;
             decode_tilemap16_entry(tilemap16[row_base + (u16)src_col], effective_base,
-                                   tile_to_palette, pal_count, default_pal, 0, &tile, &attr);
+                                   tile_to_palette, pal_count, default_pal, zone_pal, 0, &tile,
+                                   &attr);
             NG_VRAM_WRITE_FAST(tile);
             NG_VRAM_WRITE_FAST(attr);
         }
@@ -1174,6 +1213,16 @@ static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot, u8 vis_cols
         sprite_offset++;
         if (sprite_offset == vis_cols)
             sprite_offset = 0;
+
+        if (has_zones) {
+            zone_sub++;
+            if (zone_sub == g->zone_width_tiles) {
+                zone_sub = 0;
+                zone_idx++;
+                if (zone_idx == g->zone_count)
+                    zone_idx = 0;
+            }
+        }
     }
 }
 
@@ -1397,7 +1446,8 @@ static void flush_tilemap_scroll(NGGraphic *g) {
                 u16 tile, attr;
                 u32 idx = (u32)(u16)ty * src_tiles_w + (u16)tx;
                 decode_tilemap16_entry(g->tilemap16[idx], g->effective_base, g->tile_to_palette,
-                                       g->tile_to_palette_count, g->palette, 0, &tile, &attr);
+                                       g->tile_to_palette_count, g->palette,
+                                       tilemap_zone_pal(g, tx), 0, &tile, &attr);
                 NG_VRAM_WRITE_FAST(tile);
                 NG_VRAM_WRITE_FAST(attr);
             }
@@ -1672,6 +1722,9 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     g->tile_to_palette = NULL;
     g->tile_to_palette_count = 0;
     g->palette = 0;
+    g->zone_base_pal = 0;
+    g->zone_count = 0;
+    g->zone_width_tiles = 0;
     g->anim_frame = 0;
     g->tiles_per_frame = 0;
     g->src_offset_x = 0;
@@ -1766,6 +1819,9 @@ void NGGraphicSetSource(NGGraphic *g, const NGVisualAsset *asset, u8 palette) {
     g->tile_to_palette = NULL;
     g->tile_to_palette_count = 0;
     g->palette = palette;
+    g->zone_base_pal = 0;
+    g->zone_count = 0;
+    g->zone_width_tiles = 0;
     g->tiles_per_frame = asset->tiles_per_frame;
     g->anim_frame = 0;
 
@@ -1801,6 +1857,9 @@ void NGGraphicSetSourceRaw(NGGraphic *g, u32 base_tile, u16 src_width, u16 src_h
     g->tile_to_palette = NULL;
     g->tile_to_palette_count = 0;
     g->palette = palette;
+    g->zone_base_pal = 0;
+    g->zone_count = 0;
+    g->zone_width_tiles = 0;
     g->anim_frame = 0;
 
     /* Precompute tile dimensions and effective base */
@@ -1835,6 +1894,23 @@ void NGGraphicSetSourceTilemap(NGGraphic *g, u32 base_tile, const u16 *tilemap, 
     g->src_tiles_h = map_height;
     g->effective_base = base_tile; /* No animation for tilemaps */
 
+    g->dirty |= DIRTY_SOURCE;
+}
+
+void NGGraphicSetZonePalettes(NGGraphic *g, u8 base_pal, u8 zone_count, u8 zone_width_tiles) {
+    if (!g)
+        return;
+
+    if (zone_count == 0 || zone_width_tiles == 0 || (u16)base_pal + (u16)zone_count > 256u) {
+        g->zone_base_pal = 0;
+        g->zone_count = 0;
+        g->zone_width_tiles = 0;
+    } else {
+        g->zone_base_pal = base_pal;
+        g->zone_count = zone_count;
+        g->zone_width_tiles = zone_width_tiles;
+    }
+    g->tiles_loaded = 0;
     g->dirty |= DIRTY_SOURCE;
 }
 

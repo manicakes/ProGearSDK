@@ -129,6 +129,25 @@ void NGDynLightComputePalette(const NGDynLightWorld *world, const NGDynLightMate
                               s16 obj_x, s16 obj_y, NGColor out_pal[NG_PAL_SIZE]);
 
 /**
+ * Evaluate Blinn-Phong normal-mapped shading with optional H/V sprite mirroring,
+ * writing the resulting 16 NeoGeo colors into out_pal.
+ * Mirroring negates the light vector's X and/or Y component relative to the
+ * object center, matching hardware H/V-flipped sprites without modifying the
+ * const ROM material.
+ *
+ * @param world   Active lighting rig
+ * @param mat     Normal-mapped material descriptor
+ * @param obj_x   Lit object center X in pixels
+ * @param obj_y   Lit object center Y in pixels
+ * @param flip_h  Non-zero if the sprite is horizontally flipped
+ * @param flip_v  Non-zero if the sprite is vertically flipped
+ * @param out_pal Output 16-color NeoGeo palette (entry 0 set to 0x8000 reference)
+ */
+void NGDynLightComputePaletteFlipped(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                                     s16 obj_x, s16 obj_y, u8 flip_h, u8 flip_v,
+                                     NGColor out_pal[NG_PAL_SIZE]);
+
+/**
  * Evaluate lighting for a normal-mapped material and queue its palette for
  * atomic VBlank commit via NGPalQueueSet().
  *
@@ -139,6 +158,35 @@ void NGDynLightComputePalette(const NGDynLightWorld *world, const NGDynLightMate
  */
 void NGDynLightApply(const NGDynLightWorld *world, const NGDynLightMaterial *mat, s16 obj_x,
                      s16 obj_y);
+
+/**
+ * Evaluate lighting for a normal-mapped material and queue the result into an
+ * explicit hardware palette index (for instanced actors or tilemap lighting zones
+ * sharing one const ROM NGDynLightMaterial).
+ *
+ * @param world   Active lighting rig
+ * @param mat     Normal-mapped material descriptor
+ * @param obj_x   Lit object center X in pixels
+ * @param obj_y   Lit object center Y in pixels
+ * @param palette Target hardware palette index (16..255)
+ */
+void NGDynLightApplyToPalette(const NGDynLightWorld *world, const NGDynLightMaterial *mat,
+                              s16 obj_x, s16 obj_y, u8 palette);
+
+/**
+ * Evaluate lighting for a normal-mapped material with H/V flip awareness and
+ * queue the result into an explicit hardware palette index.
+ *
+ * @param world   Active lighting rig
+ * @param mat     Normal-mapped material descriptor
+ * @param obj_x   Lit object center X in pixels
+ * @param obj_y   Lit object center Y in pixels
+ * @param palette Target hardware palette index (16..255)
+ * @param flip_h  Non-zero if the sprite is horizontally flipped
+ * @param flip_v  Non-zero if the sprite is vertically flipped
+ */
+void NGDynLightApplyFlipped(const NGDynLightWorld *world, const NGDynLightMaterial *mat, s16 obj_x,
+                            s16 obj_y, u8 palette, u8 flip_h, u8 flip_v);
 
 /** @} */ /* end of dynlight group */
 

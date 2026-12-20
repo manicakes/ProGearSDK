@@ -168,6 +168,64 @@ class TestProgearAssets(unittest.TestCase):
             self.assertLess(nxs[0], -100)
             self.assertGreater(nxs[1], 100)
 
+            # Multi-frame animated normal_lit sprite sheet with boxes & palette_slots
+            sheet_d = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
+            sheet_n = Image.new("RGBA", (64, 32), (128, 128, 255, 255))
+            for f in range(2):
+                for y in range(4, 28):
+                    for x in range(4, 28):
+                        sheet_d.putpixel((f * 32 + x, y), (180, 140, 220, 255))
+                        sheet_n.putpixel(
+                            (f * 32 + x, y),
+                            (240, 128, 160, 255) if x >= 16 else (16, 128, 160, 255),
+                        )
+            sheet_d.save(os.path.join(tmpdir, "hero_d.png"))
+            sheet_n.save(os.path.join(tmpdir, "hero_n.png"))
+
+            pal_before = pal_reg["_next_index"]
+            _, anim_nl, _ = progear_assets.process_visual_asset(
+                {
+                    "name": "hero_nl",
+                    "source": "hero_d.png",
+                    "normal_map": "hero_n.png",
+                    "mode": "normal_lit",
+                    "frame_size": [32, 32],
+                    "palette_slots": 3,
+                    "animations": {"walk": {"frames": [0, 1], "speed": 6, "loop": True}},
+                    "boxes": {"default": {"hurt": "auto", "user1": [6, 0, 20, 10]}},
+                },
+                tmpdir, pool, pal_reg,
+            )
+            self.assertEqual(anim_nl["frame_count"], 2)
+            self.assertEqual(anim_nl["tiles_per_frame"], 4)
+            self.assertEqual(len(anim_nl["tilemap"]), 8)
+            self.assertEqual(len(anim_nl["animations"]), 1)
+            self.assertEqual(anim_nl["animations"][0]["name"], "walk")
+            self.assertGreater(len(anim_nl["boxes"]), 0)
+            self.assertEqual(anim_nl["palette_idx"], pal_before)
+            self.assertEqual(pal_reg["_next_index"], pal_before + 3)
+            self.assertEqual(anim_nl["normal_lit"]["palette_slots"], 3)
+
+            # Sequential normal_lit tileset (is_tileset=True disables tile dedup)
+            ts_d = Image.new("RGBA", (32, 16), (120, 120, 140, 255))
+            ts_n = Image.new("RGBA", (32, 16), (128, 128, 255, 255))
+            ts_d.save(os.path.join(tmpdir, "ts_d.png"))
+            ts_n.save(os.path.join(tmpdir, "ts_n.png"))
+            start_t = pool.next_tile
+            _, ts_info, uniq = progear_assets.process_visual_asset(
+                {
+                    "name": "ts_nl",
+                    "source": "ts_d.png",
+                    "normal_map": "ts_n.png",
+                    "mode": "normal_lit",
+                    "palette_slots": 6,
+                },
+                tmpdir, pool, pal_reg, is_tileset=True,
+            )
+            self.assertEqual(ts_info["base_tile"], start_t)
+            self.assertEqual(uniq, 2)
+            self.assertEqual((ts_info["tilemap"][1] >> 16) & 0xFFFF, start_t + 1)
+
     def test_parse_tmx_flip_bits_and_empty(self):
         """parse_tmx_file decodes Tiled H/V flip bits and preserves NG_TILE_EMPTY."""
         gid_empty = 0

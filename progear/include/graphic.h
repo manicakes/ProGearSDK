@@ -213,6 +213,22 @@ void NGGraphicSetSourceTilemap(NGGraphic *g, u32 base_tile, const u16 *tilemap, 
                                u8 palette);
 
 /**
+ * Assign a cycling pool of hardware palettes across horizontal tile columns of
+ * a scrolling tilemap graphic (for spatially localized dynamic lighting with
+ * zero extra C-ROM tiles).
+ *
+ * Each band of `zone_width_tiles` columns substitutes `base_pal + (floor(col /
+ * zone_width_tiles) mod zone_count)` for tiles using the tilemap's default
+ * palette. Tiles explicitly mapped to another palette keep their own palette.
+ *
+ * @param g                Tilemap graphic
+ * @param base_pal         First hardware palette index (16..255)
+ * @param zone_count       Number of cycling zone palettes (0 disables zones)
+ * @param zone_width_tiles Width of each horizontal zone in 16px tiles
+ */
+void NGGraphicSetZonePalettes(NGGraphic *g, u8 base_pal, u8 zone_count, u8 zone_width_tiles);
+
+/**
  * Set viewport offset into source.
  * For scrolling large tilemaps - only the region starting at (x, y) is rendered.
  *
