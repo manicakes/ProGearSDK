@@ -648,6 +648,13 @@ def build_boxes(asset_name, spec, frames, frame_count, frame_w, frame_h):
     return boxes, frame_entries, kinds_union
 
 
+def get_rgba_pixels(frame):
+    """Return RGBA pixel list cleanly across Pillow versions (avoids Pillow 14 warning)."""
+    if hasattr(frame, 'get_flattened_data'):
+        return list(frame.get_flattened_data())
+    return list(frame.getdata())
+
+
 def build_palette_from_frames(frames, max_colors=16, asset_name=None):
     """
     Build a single palette from all frames.
@@ -656,7 +663,7 @@ def build_palette_from_frames(frames, max_colors=16, asset_name=None):
     """
     colors = {}
     for frame in frames:
-        pixels = list(frame.getdata())
+        pixels = get_rgba_pixels(frame)
         for r, g, b, a in pixels:
             if a < 128:
                 continue  # Transparent
@@ -684,7 +691,7 @@ def build_palette_from_frames(frames, max_colors=16, asset_name=None):
 
 def index_frame_with_palette(frame, palette):
     """Convert frame pixels to palette indices using an existing palette."""
-    pixels = list(frame.getdata())
+    pixels = get_rgba_pixels(frame)
     indexed = []
 
     # Build a lookup dict for O(1) palette matching instead of O(n) list search
@@ -763,6 +770,103 @@ def tile_to_crom(tile):
     return bytes(c1_data), bytes(c2_data)
 
 
+def pack_scb1_entry(tile_idx, h_flip=0, v_flip=0, auto_anim=0):
+    """Pack a 20-bit C-ROM tile index and SCB1 low-byte attributes into a u32.
+
+    Format:
+      bits 31..16: tile_idx[15:0] (SCB1 word 0)
+      bits  7.. 4: tile_idx[19:16]
+      bits  3.. 2: auto_anim (0=none, 1=4-frame, 2=8-frame)
+      bit       1: v_flip
+      bit       0: h_flip
+    """
+    attr_lo = (
+        (((tile_idx >> 16) & 0x0F) << 4)
+        | ((auto_anim & 0x03) << 2)
+        | ((v_flip & 1) << 1)
+        | (h_flip & 1)
+    )
+    return ((tile_idx & 0xFFFF) << 16) | attr_lo
+
+
+class TilePool:
+    """Global C-ROM tile pool with exact, H/V/HV-flip, and empty-tile deduplication."""
+
+    TILE_SIZE = 64  # bytes per tile per C-ROM chip
+
+    def __init__(self, tile_start=512):
+        self.c1_data = bytearray(tile_start * self.TILE_SIZE)
+        self.c2_data = bytearray(tile_start * self.TILE_SIZE)
+        self.next_tile = tile_start
+        self.tile_map = {}  # canonical 256-byte tile -> tile_idx
+        self.total_requests = 0
+        self.dedup_hits = 0
+        self.empty_hits = 0
+
+    def align(self, alignment):
+        """Pad C-ROM with empty tiles until next_tile is a multiple of alignment."""
+        rem = self.next_tile % alignment
+        if rem != 0:
+            pad = alignment - rem
+            self.c1_data.extend(bytes(pad * self.TILE_SIZE))
+            self.c2_data.extend(bytes(pad * self.TILE_SIZE))
+            self.next_tile += pad
+
+    def add_tile(self, tile, dedup=True):
+        """Add a 16x16 indexed tile to C-ROM.
+
+        Returns (tile_idx, h_flip, v_flip).
+        """
+        self.total_requests += 1
+        flat = bytes(px for row in tile for px in row)
+
+        if dedup:
+            if not any(flat):
+                self.empty_hits += 1
+                return 0, 0, 0
+
+            # Exact match
+            existing = self.tile_map.get(flat)
+            if existing is not None:
+                self.dedup_hits += 1
+                return existing, 0, 0
+
+            # H-flipped match
+            h_flat = bytes(px for row in tile for px in reversed(row))
+            existing = self.tile_map.get(h_flat)
+            if existing is not None:
+                self.dedup_hits += 1
+                return existing, 1, 0
+
+            # V-flipped match
+            v_flat = bytes(px for row in reversed(tile) for px in row)
+            existing = self.tile_map.get(v_flat)
+            if existing is not None:
+                self.dedup_hits += 1
+                return existing, 0, 1
+
+            # HV-flipped match
+            hv_flat = bytes(px for row in reversed(tile) for px in reversed(row))
+            existing = self.tile_map.get(hv_flat)
+            if existing is not None:
+                self.dedup_hits += 1
+                return existing, 1, 1
+
+        tile_idx = self.next_tile
+        if tile_idx >= (1 << 20):
+            raise ProgearAssetsError("C-ROM exceeded 20-bit hardware tile limit (1,048,576 tiles)")
+        c1, c2 = tile_to_crom(tile)
+        self.c1_data.extend(c1)
+        self.c2_data.extend(c2)
+        self.next_tile += 1
+
+        # Index non-empty tiles so later deduplicated assets can also reuse them
+        if any(flat) and flat not in self.tile_map:
+            self.tile_map[flat] = tile_idx
+
+        return tile_idx, 0, 0
+
+
 def rgb5_to_neogeo_color(r, g, b):
     """Convert 5-bit RGB to NeoGeo 16-bit color format."""
     r_lsb = r & 1
@@ -833,10 +937,10 @@ def process_palette_def(pal_name, pal_def, yaml_dir):
         )
 
 
-def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
+def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_tileset=False):
     """
-    Process a visual asset definition.
-    Returns: (tiles_c1, tiles_c2, palette, asset_info, tile_count)
+    Process a visual asset definition into the global TilePool.
+    Returns: (palette, asset_info, unique_tiles_added)
 
     palette_registry: dict of {name: {'index': int, 'colors': [(r,g,b)...]}}
     """
@@ -848,26 +952,15 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
     if not source:
         raise ProgearAssetsError(f"Visual asset '{name}' missing 'source' field")
 
-    # Palette can be:
-    # - omitted: auto-generate from image, auto-assign index
-    # - string: reference to explicit palette in registry
-    # - int: legacy support for manual index (will auto-generate palette data)
     palette_ref = asset_def.get('palette')
 
     # Load image
     img, source_path = load_and_validate_image(source, yaml_dir)
     img_width, img_height = img.size
 
-    # Validate max height
-    if img_height > 512:
-        raise ProgearAssetsError(
-            f"Visual asset '{name}': Height {img_height} exceeds maximum of 512 pixels"
-        )
-
     # Determine if this is animated
     frame_size = asset_def.get('frame_size')
     if frame_size:
-        # Animated asset with frame_size
         if len(frame_size) != 2:
             raise ProgearAssetsError(f"Visual asset '{name}': frame_size must be [width, height]")
         frame_width, frame_height = frame_size
@@ -876,8 +969,6 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
                 f"Visual asset '{name}': frame_size must be multiples of 16 (got {frame_width}x{frame_height})"
             )
     else:
-        # Static image - whole image is one frame
-        # Round up to nearest 16 for tiles
         frame_width = img_width
         frame_height = img_height
         if frame_width % 16 != 0:
@@ -892,11 +983,23 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
     # Extract frames
     frames, frame_count = extract_frames(img, frame_width, frame_height, source_path)
 
-    # Process animations
+    # Hardware auto-animation option (4 or 8 frames)
+    auto_anim = asset_def.get('auto_anim', 0)
+    if auto_anim not in (0, 4, 8):
+        raise ProgearAssetsError(
+            f"Visual asset '{name}': auto_anim must be 4 or 8 (got {auto_anim})"
+        )
+    if auto_anim and frame_count != auto_anim:
+        raise ProgearAssetsError(
+            f"Visual asset '{name}': auto_anim={auto_anim} requires exactly {auto_anim} frames (got {frame_count})"
+        )
+
+    # Process animations (supports contiguous ranges, arbitrary lists, ping_pong, durations)
     animations = asset_def.get('animations', {})
     anim_defs = []
 
     for anim_name, anim_spec in animations.items():
+        durations = None
         if isinstance(anim_spec, dict):
             if 'frame' in anim_spec:
                 frame_list = [anim_spec['frame']]
@@ -906,8 +1009,17 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
                 raise ProgearAssetsError(
                     f"Visual asset '{name}' animation '{anim_name}': missing 'frame' or 'frames'"
                 )
+            if anim_spec.get('ping_pong', False) and len(frame_list) > 2:
+                frame_list = frame_list + list(reversed(frame_list[1:-1]))
             speed = anim_spec.get('speed', 4)
             loop = anim_spec.get('loop', True)
+            if 'durations' in anim_spec:
+                durations = [int(d) for d in anim_spec['durations']]
+                if len(durations) != len(frame_list):
+                    raise ProgearAssetsError(
+                        f"Visual asset '{name}' animation '{anim_name}': "
+                        f"durations length ({len(durations)}) must match frames ({len(frame_list)})"
+                    )
         else:
             frame_list = [anim_spec]
             speed = 4
@@ -921,12 +1033,15 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
                     f"frame {f} out of range (0-{frame_count-1})"
                 )
 
+        is_contiguous = (frame_list == list(range(frame_list[0], frame_list[0] + len(frame_list))))
         anim_defs.append({
             'name': anim_name,
             'first_frame': frame_list[0],
             'frame_count': len(frame_list),
             'speed': speed,
             'loop': 1 if loop else 0,
+            'frames': None if is_contiguous else frame_list,
+            'durations': durations,
         })
 
     # Collision boxes (optional)
@@ -934,22 +1049,23 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
         name, asset_def.get('boxes'), frames, frame_count, frame_width, frame_height)
 
     # Determine palette to use
-    palette_name = None  # Will be set if using a named palette
+    palette_name = None
 
     if palette_ref is None:
-        # Auto-generate palette from image, register with asset name
         palette = build_palette_from_frames(frames, max_colors=16, asset_name=name)
-        palette_name = name  # Use asset name as palette name
+        palette_name = name
         if palette_name not in palette_registry:
+            idx = palette_registry['_next_index']
+            if idx >= 256:
+                raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes")
             palette_registry[palette_name] = {
-                'index': palette_registry['_next_index'],
+                'index': idx,
                 'colors': palette,
             }
-            palette_registry['_next_index'] += 1
+            palette_registry['_next_index'] = idx + 1
         palette_idx = palette_registry[palette_name]['index']
 
     elif isinstance(palette_ref, str):
-        # Reference to explicit palette
         if palette_ref not in palette_registry:
             raise ProgearAssetsError(
                 f"Visual asset '{name}' references unknown palette '{palette_ref}'"
@@ -959,10 +1075,8 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
         palette_idx = palette_registry[palette_ref]['index']
 
     elif isinstance(palette_ref, int):
-        # Legacy: manual index, but still generate palette data
         palette = build_palette_from_frames(frames, max_colors=16, asset_name=name)
         palette_name = name
-        # Register with specified index (may conflict - user's responsibility)
         if palette_name not in palette_registry:
             palette_registry[palette_name] = {
                 'index': palette_ref,
@@ -975,49 +1089,52 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
             f"Visual asset '{name}': palette must be string (palette name) or int (index)"
         )
 
-    # Convert all frames to tiles using the same palette
-    # Tiles are organized in column-major order within each frame
-    all_c1_data = bytearray()
-    all_c2_data = bytearray()
-
     tiles_x = frame_width // 16
     tiles_y = frame_height // 16
     tiles_per_frame = tiles_x * tiles_y
 
-    # Generate tilemap (row-major order for SDK)
-    # For each frame, map[ty * width + tx] = tile_offset
-    # C-ROM tiles are organized column-major within frame
+    # Tilesets referenced by TMX maps must preserve sequential row-major C-ROM layout.
+    allow_dedup = (not is_tileset) and (not auto_anim) and asset_def.get('dedup', True)
+
+    start_next_tile = tile_pool.next_tile
+    if auto_anim:
+        tile_pool.align(auto_anim)
+    base_tile = tile_pool.next_tile
+
     tilemap = []
+    auto_anim_code = 1 if auto_anim == 4 else (2 if auto_anim == 8 else 0)
 
-    for frame_idx, frame in enumerate(frames):
-        indexed = index_frame_with_palette(frame, palette)
+    def extract_tile_2d(indexed, tx, ty):
+        return [
+            [indexed[(ty * 16 + py) * frame_width + (tx * 16 + px)] for px in range(16)]
+            for py in range(16)
+        ]
 
-        # Generate tiles in column-major order (for C-ROM)
-        for tx in range(tiles_x):
-            for ty in range(tiles_y):
-                tile = []
-                for py in range(16):
-                    row = []
-                    for px in range(16):
-                        x = tx * 16 + px
-                        y = ty * 16 + py
-                        idx = y * frame_width + x
-                        row.append(indexed[idx])
-                    tile.append(row)
-
-                c1, c2 = tile_to_crom(tile)
-                all_c1_data.extend(c1)
-                all_c2_data.extend(c2)
-
-        # Generate tilemap entries for this frame (row-major)
-        frame_base = frame_idx * tiles_per_frame
+    if auto_anim:
+        # Hardware auto-animation: emit all frames for each tile position consecutively
+        # at an auto_anim-aligned C-ROM index so LSPC cycles through them automatically.
+        indexed_frames = [index_frame_with_palette(f, palette) for f in frames]
         for ty in range(tiles_y):
             for tx in range(tiles_x):
-                # C-ROM tile offset = column-major within frame (native orientation)
-                tile_offset = tx * tiles_y + ty
-                tilemap.append(frame_base + tile_offset)
+                tile_pool.align(auto_anim)
+                slot_base = tile_pool.next_tile
+                for f_idx in range(auto_anim):
+                    tile_pool.add_tile(extract_tile_2d(indexed_frames[f_idx], tx, ty), dedup=False)
+                tilemap.append(pack_scb1_entry(slot_base, 0, 0, auto_anim_code))
+        out_frame_count = 1
+    else:
+        for frame in frames:
+            indexed = index_frame_with_palette(frame, palette)
+            # Row-major traversal ensures tilesets match Tiled's row-major GID order
+            # and every visual asset gets exact pre-packed SCB1 entries per frame.
+            for ty in range(tiles_y):
+                for tx in range(tiles_x):
+                    tile = extract_tile_2d(indexed, tx, ty)
+                    tile_idx, h_flip, v_flip = tile_pool.add_tile(tile, dedup=allow_dedup)
+                    tilemap.append(pack_scb1_entry(tile_idx, h_flip, v_flip, 0))
+        out_frame_count = frame_count
 
-    total_tiles = frame_count * tiles_per_frame
+    unique_tiles_added = tile_pool.next_tile - start_next_tile
 
     asset_info = {
         'name': name,
@@ -1027,9 +1144,9 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
         'width_tiles': tiles_x,
         'height_tiles': tiles_y,
         'tiles_per_frame': tiles_per_frame,
-        'frame_count': frame_count,
+        'frame_count': out_frame_count,
         'animations': anim_defs,
-        'palette_name': palette_name,  # Reference to palette in registry
+        'palette_name': palette_name,
         'palette_idx': palette_idx,
         'tilemap': tilemap,
         'boxes': box_list,
@@ -1037,7 +1154,7 @@ def process_visual_asset(asset_def, yaml_dir, base_tile, palette_registry):
         'box_kinds': box_kinds,
     }
 
-    return bytes(all_c1_data), bytes(all_c2_data), palette, asset_info, total_tiles
+    return palette, asset_info, unique_tiles_added
 
 
 # ============================================================================
@@ -1286,18 +1403,67 @@ def process_music(music_def, yaml_dir, index, current_offset):
 # Tilemap Asset Processing (TMX format from Tiled editor)
 # ============================================================================
 
+TMX_FLIP_H = 0x80000000
+TMX_FLIP_V = 0x40000000
+TMX_FLIP_D = 0x20000000
+TMX_GID_MASK = 0x1FFFFFFF
+
+NG_TILE_HFLIP = 0x8000
+NG_TILE_VFLIP = 0x4000
+NG_TILE_MASK = 0x0FFF
+NG_TILE_EMPTY = 0x0FFF
+
+
+def _parse_tileset_collision(tileset_elem, base_dir):
+    """Extract tile_id -> collision flags from inline or external .tsx tileset."""
+    collision_map = {}
+    ts_root = tileset_elem
+    tsx_source = tileset_elem.get('source')
+    if tsx_source:
+        tsx_path = tsx_source if os.path.isabs(tsx_source) else os.path.join(base_dir, tsx_source)
+        if os.path.exists(tsx_path):
+            try:
+                ts_root = ET.parse(tsx_path).getroot()
+            except ET.ParseError as e:
+                raise ProgearAssetsError(f"Failed to parse TSX file {tsx_path}: {e}")
+
+    for tile in ts_root.findall('tile'):
+        tile_id = int(tile.get('id', 0))
+        props = tile.find('properties')
+        if props is not None:
+            flags = 0
+            for prop in props.findall('property'):
+                prop_name = prop.get('name', '').lower()
+                prop_value = prop.get('value', 'false').lower()
+                if prop_value in ('true', '1', 'yes'):
+                    if prop_name == 'solid':
+                        flags |= 0x01
+                    elif prop_name == 'platform':
+                        flags |= 0x02
+                    elif prop_name == 'slope_l':
+                        flags |= 0x04
+                    elif prop_name == 'slope_r':
+                        flags |= 0x08
+                    elif prop_name == 'hazard':
+                        flags |= 0x10
+                    elif prop_name == 'trigger':
+                        flags |= 0x20
+                    elif prop_name == 'ladder':
+                        flags |= 0x40
+            if flags:
+                collision_map[tile_id] = flags
+    return collision_map
+
+
 def parse_tmx_file(tmx_path, layer_name=None):
     """
     Parse a TMX file from Tiled editor.
-    Returns: (width, height, tile_data, collision_data, tileset_firstgid)
+    Returns: (width, height, tile_entries_u16, collision_data, tileset_firstgid)
 
-    TMX format is XML with structure:
-    <map>
-      <tileset firstgid="1" source="tileset.tsx"/>
-      <layer name="Ground" width="100" height="14">
-        <data encoding="csv">1,2,3,...</data>
-      </layer>
-    </map>
+    Properly decodes Tiled's top 3 flip bits (0x80000000 H, 0x40000000 V,
+    0x20000000 diagonal) before subtracting firstgid, and emits 16-bit
+    tile entries (NG_TILE_MASK=0x0FFF, NG_TILE_HFLIP=0x8000, NG_TILE_VFLIP=0x4000,
+    NG_TILE_EMPTY=0x0FFF for empty cells).
     """
     try:
         tree = ET.parse(tmx_path)
@@ -1305,22 +1471,21 @@ def parse_tmx_file(tmx_path, layer_name=None):
     except ET.ParseError as e:
         raise ProgearAssetsError(f"Failed to parse TMX file {tmx_path}: {e}")
 
-    # Get map dimensions
     map_width = int(root.get('width', 0))
     map_height = int(root.get('height', 0))
     tile_width = int(root.get('tilewidth', 16))
     tile_height = int(root.get('tileheight', 16))
 
     if tile_width != 16 or tile_height != 16:
-        raise ProgearAssetsError(f"TMX file {tmx_path}: tile size must be 16x16 (got {tile_width}x{tile_height})")
+        raise ProgearAssetsError(
+            f"TMX file {tmx_path}: tile size must be 16x16 (got {tile_width}x{tile_height})"
+        )
 
-    # Find tileset and get firstgid (the ID offset for this tileset)
     tileset_firstgid = 1
     tileset_elem = root.find('tileset')
     if tileset_elem is not None:
         tileset_firstgid = int(tileset_elem.get('firstgid', 1))
 
-    # Find the requested layer (or first layer if none specified)
     layer = None
     for elem in root.findall('layer'):
         if layer_name is None or elem.get('name') == layer_name:
@@ -1333,99 +1498,98 @@ def parse_tmx_file(tmx_path, layer_name=None):
         else:
             raise ProgearAssetsError(f"TMX file {tmx_path}: no tile layers found")
 
-    # Get layer dimensions (may differ from map)
     layer_width = int(layer.get('width', map_width))
     layer_height = int(layer.get('height', map_height))
 
-    # Parse tile data
     data_elem = layer.find('data')
     if data_elem is None:
         raise ProgearAssetsError(f"TMX file {tmx_path}: layer has no data element")
 
     encoding = data_elem.get('encoding', 'csv')
     if encoding != 'csv':
-        raise ProgearAssetsError(f"TMX file {tmx_path}: only CSV encoding supported (got '{encoding}')")
-
-    # Parse CSV data - tile IDs are 1-based in Tiled, 0 means empty
-    csv_text = data_elem.text.strip()
-    tile_ids = []
-    for val in csv_text.replace('\n', ',').split(','):
-        val = val.strip()
-        if val:
-            tile_id = int(val)
-            # Subtract firstgid to get 0-based tile index
-            # 0 in TMX means empty/transparent
-            if tile_id == 0:
-                tile_ids.append(0)
-            else:
-                tile_ids.append(tile_id - tileset_firstgid)
-
-    if len(tile_ids) != layer_width * layer_height:
         raise ProgearAssetsError(
-            f"TMX file {tmx_path}: expected {layer_width * layer_height} tiles, got {len(tile_ids)}"
+            f"TMX file {tmx_path}: only CSV encoding supported (got '{encoding}')"
         )
 
-    # Convert to bytes (tile indices as u8)
-    tile_data = bytes([min(255, max(0, t)) for t in tile_ids])
+    csv_text = data_elem.text.strip()
+    tile_entries = []
+    local_ids = []
+    warned_diag = False
+    for val in csv_text.replace('\n', ',').split(','):
+        val = val.strip()
+        if not val:
+            continue
+        gid = int(val)
+        flip_h = bool(gid & TMX_FLIP_H)
+        flip_v = bool(gid & TMX_FLIP_V)
+        flip_d = bool(gid & TMX_FLIP_D)
+        raw_gid = gid & TMX_GID_MASK
 
-    # Extract collision data from tile properties (if present)
-    # Look for tileset with tile properties
-    collision_data = None
-    collision_map = {}  # tile_id -> collision flags
+        if flip_d and not warned_diag:
+            print(
+                f"Warning: TMX file {tmx_path} uses diagonal (90-deg rotate) flip which "
+                f"NeoGeo sprite hardware does not support natively; ignoring diagonal bit.",
+                file=sys.stderr,
+            )
+            warned_diag = True
 
+        if raw_gid == 0:
+            tile_entries.append(NG_TILE_EMPTY)
+            local_ids.append(None)
+        else:
+            local_id = raw_gid - tileset_firstgid
+            if local_id < 0 or local_id >= NG_TILE_EMPTY:
+                raise ProgearAssetsError(
+                    f"TMX file {tmx_path}: tile ID {local_id} out of 12-bit range (0-4094)"
+                )
+            entry = local_id
+            if flip_h:
+                entry |= NG_TILE_HFLIP
+            if flip_v:
+                entry |= NG_TILE_VFLIP
+            tile_entries.append(entry)
+            local_ids.append(local_id)
+
+    if len(tile_entries) != layer_width * layer_height:
+        raise ProgearAssetsError(
+            f"TMX file {tmx_path}: expected {layer_width * layer_height} tiles, got {len(tile_entries)}"
+        )
+
+    # Extract collision properties from inline or external TSX tilesets
+    tmx_dir = os.path.dirname(os.path.abspath(tmx_path))
+    collision_map = {}
     for tileset in root.findall('tileset'):
-        for tile in tileset.findall('tile'):
-            tile_id = int(tile.get('id', 0))
-            props = tile.find('properties')
-            if props is not None:
-                flags = 0
-                for prop in props.findall('property'):
-                    prop_name = prop.get('name', '').lower()
-                    prop_value = prop.get('value', 'false').lower()
-                    if prop_value in ('true', '1', 'yes'):
-                        if prop_name == 'solid':
-                            flags |= 0x01
-                        elif prop_name == 'platform':
-                            flags |= 0x02
-                        elif prop_name == 'slope_l':
-                            flags |= 0x04
-                        elif prop_name == 'slope_r':
-                            flags |= 0x08
-                        elif prop_name == 'hazard':
-                            flags |= 0x10
-                        elif prop_name == 'trigger':
-                            flags |= 0x20
-                        elif prop_name == 'ladder':
-                            flags |= 0x40
-                if flags:
-                    collision_map[tile_id] = flags
+        collision_map.update(_parse_tileset_collision(tileset, tmx_dir))
 
-    # Build collision data array if we have any collision properties
+    collision_data = None
     if collision_map:
-        collision_bytes = []
-        for tile_id in tile_ids:
-            collision_bytes.append(collision_map.get(tile_id, 0))
+        collision_bytes = [
+            0 if lid is None else collision_map.get(lid, 0) for lid in local_ids
+        ]
         collision_data = bytes(collision_bytes)
 
-    return layer_width, layer_height, tile_data, collision_data, tileset_firstgid
+    return layer_width, layer_height, tile_entries, collision_data, tileset_firstgid
 
 
-def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info):
+def _resolve_palette_ref(ref, palette_registry, context_name):
+    """Resolve a palette reference (palette name string or integer index)."""
+    if isinstance(ref, str):
+        if ref not in palette_registry:
+            raise ProgearAssetsError(
+                f"{context_name}: references unknown palette '{ref}'"
+            )
+        return palette_registry[ref]['index']
+    if isinstance(ref, int):
+        return ref
+    raise ProgearAssetsError(
+        f"{context_name}: palette must be string name or integer index (got {ref!r})"
+    )
+
+
+def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info, palette_registry):
     """
     Process a tilemap asset definition.
     Returns: tilemap_info dict
-
-    tilemap_def format:
-      - name: level1_ground
-        source: assets/levels/level1.tmx
-        layer: "Ground"  # optional, uses first layer if omitted
-        tileset: level_tileset  # reference to visual asset for tileset
-        tileset_palettes:
-          - tiles: [0, 31]
-            palette: 5
-        default_palette: 5
-        collision:  # optional, override TMX tile properties
-          solid: [1, 2, 3]
     """
     name = tilemap_def.get('name')
     if not name:
@@ -1435,46 +1599,68 @@ def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info):
     if not source:
         raise ProgearAssetsError(f"Tilemap '{name}' missing 'source' field")
 
-    # Resolve path
     if not os.path.isabs(source):
         source = os.path.join(yaml_dir, source)
 
     if not os.path.exists(source):
         raise ProgearAssetsError(f"Tilemap '{name}' source not found: {source}")
 
-    # Parse TMX file
     layer_name = tilemap_def.get('layer')
-    width, height, tile_data, collision_data, firstgid = parse_tmx_file(source, layer_name)
+    width, height, tile_entries, collision_data, firstgid = parse_tmx_file(source, layer_name)
 
-    # Find tileset visual asset to get base_tile
     tileset_ref = tilemap_def.get('tileset')
     base_tile = 0
+    tileset_asset = None
     if tileset_ref:
         for asset in visual_assets_info:
             if asset['name'] == tileset_ref:
                 base_tile = asset['base_tile']
+                tileset_asset = asset
                 break
         else:
-            raise ProgearAssetsError(f"Tilemap '{name}' references unknown tileset '{tileset_ref}'")
+            raise ProgearAssetsError(
+                f"Tilemap '{name}' references unknown tileset '{tileset_ref}'"
+            )
 
-    # Process tileset_palettes to build lookup table
+    # Resolve default_palette (name or int; defaults to tileset's assigned palette)
+    if 'default_palette' in tilemap_def:
+        default_palette = _resolve_palette_ref(
+            tilemap_def['default_palette'], palette_registry, f"Tilemap '{name}'"
+        )
+    elif tileset_asset is not None:
+        default_palette = tileset_asset['palette_idx']
+    else:
+        default_palette = 16
+
     tileset_palettes = tilemap_def.get('tileset_palettes', [])
-    default_palette = tilemap_def.get('default_palette', 0)
-
-    # Build tile_to_palette lookup table (256 entries)
-    tile_to_palette = [default_palette] * 256
+    max_tile_id = 0
+    for e in tile_entries:
+        tid = e & NG_TILE_MASK
+        if tid != NG_TILE_EMPTY and tid > max_tile_id:
+            max_tile_id = tid
     for pal_range in tileset_palettes:
         tiles_range = pal_range.get('tiles', [0, 0])
-        palette = pal_range.get('palette', default_palette)
+        if len(tiles_range) == 2 and tiles_range[1] > max_tile_id:
+            max_tile_id = tiles_range[1]
+
+    pal_table_len = max(
+        tileset_asset['tiles_per_frame'] if tileset_asset else 1,
+        max_tile_id + 1,
+    )
+    tile_to_palette = [default_palette] * pal_table_len
+    for pal_range in tileset_palettes:
+        tiles_range = pal_range.get('tiles', [0, 0])
+        pal_val = _resolve_palette_ref(
+            pal_range.get('palette', default_palette), palette_registry, f"Tilemap '{name}'"
+        )
         if len(tiles_range) == 2:
             start, end = tiles_range
-            for i in range(start, min(end + 1, 256)):
-                tile_to_palette[i] = palette
+            for i in range(max(0, start), min(end + 1, pal_table_len)):
+                tile_to_palette[i] = pal_val
 
-    # Process collision overrides from YAML (if no TMX collision or to override)
+    # Process collision overrides from YAML
     collision_config = tilemap_def.get('collision')
     if collision_config:
-        # Build collision data from YAML config
         collision_map = {}
         for coll_type, tile_indices in collision_config.items():
             flag = 0
@@ -1499,8 +1685,9 @@ def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info):
 
         if collision_map:
             collision_bytes = []
-            for tile_id in tile_data:
-                collision_bytes.append(collision_map.get(tile_id, 0))
+            for entry in tile_entries:
+                tid = entry & NG_TILE_MASK
+                collision_bytes.append(0 if tid == NG_TILE_EMPTY else collision_map.get(tid, 0))
             collision_data = bytes(collision_bytes)
 
     tilemap_info = {
@@ -1508,9 +1695,10 @@ def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info):
         'width_tiles': width,
         'height_tiles': height,
         'base_tile': base_tile,
-        'tile_data': tile_data,
+        'tile_data': tile_entries,
         'collision_data': collision_data,
         'tile_to_palette': bytes(tile_to_palette),
+        'tile_to_palette_count': pal_table_len,
         'default_palette': default_palette,
     }
 
@@ -1555,18 +1743,26 @@ def generate_z80_sample_tables(sfx_info_list, music_info_list):
     return bytes(sfx_table + music_table)
 
 
-def generate_header(assets_info, palette_registry, sfx_info, music_info, tilemap_info,
-                    lighting_presets, output_path, songs=None):
-    """Generate C header file with asset definitions."""
-    # Check if SDK UI assets are present (needed to decide on includes)
+def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, tilemap_info,
+                          lighting_presets, header_path, source_path, songs=None):
+    """Generate split C header (extern declarations) and C source (compiled-once data)."""
     asset_names = {asset['name'] for asset in assets_info}
     sfx_names = {sfx['name'] for sfx in sfx_info}
-    has_sdk_ui_wrappers = (
-        'progearsdk_ui_panel' in asset_names and
-        'progearsdk_ui_cursor' in asset_names
-    )
+    has_sdk_ui_panel = 'progearsdk_ui_panel' in asset_names
+    has_sdk_ui_cursor = 'progearsdk_ui_cursor' in asset_names
+    has_sdk_ui_click = 'progearsdk_ui_click' in sfx_names
+    has_sdk_ui_select = 'progearsdk_ui_select' in sfx_names
+    has_sdk_ui_wrappers = has_sdk_ui_panel and has_sdk_ui_cursor
 
-    lines = [
+    header_name = Path(header_path).name
+
+    palette_items = [
+        (name, info) for name, info in palette_registry.items()
+        if not name.startswith('_')
+    ]
+    palette_items.sort(key=lambda x: x[1]['index'])
+
+    h_lines = [
         "// progear_assets.h - Generated by progear_assets.py",
         "// DO NOT EDIT - This file is auto-generated from assets.yaml",
         "",
@@ -1578,444 +1774,381 @@ def generate_header(assets_info, palette_registry, sfx_info, music_info, tilemap
         "#include <ng_audio.h>",
         "#include <terrain.h>",
     ]
-
-    # Include ui.h if we're generating SDK UI wrapper functions
     if has_sdk_ui_wrappers:
-        lines.append("#include <ui.h>")
-
-    # Include lighting.h if we have lighting presets
+        h_lines.append("#include <ui.h>")
     if lighting_presets:
-        lines.append("#include <lighting.h>")
+        h_lines.append("#include <lighting.h>")
+    h_lines.append("")
 
-    lines.append("")
-
-    # === Palette Index Constants ===
-    # Sort palettes by index for consistent output
-    palette_items = [
-        (name, info) for name, info in palette_registry.items()
-        if not name.startswith('_')  # Skip internal keys
+    c_lines = [
+        "// progear_assets.c - Generated by progear_assets.py",
+        "// DO NOT EDIT - This file is auto-generated from assets.yaml",
+        "",
+        f'#include "{header_name}"',
+        "",
     ]
-    palette_items.sort(key=lambda x: x[1]['index'])
 
+    # === Palette Index Constants & Externs ===
     if palette_items:
-        lines.append("// === Palette Index Constants ===")
+        h_lines.append("// === Palette Index Constants ===")
         for pal_name, pal_info in palette_items:
-            const_name = f"NGPAL_{pal_name.upper()}"
-            lines.append(f"#define {const_name} {pal_info['index']}")
-        lines.append("")
+            h_lines.append(f"#define NGPAL_{pal_name.upper()} {pal_info['index']}")
+        h_lines.append("")
 
-    # === Palette Data Arrays ===
-    if palette_items:
-        lines.append("// === Palette Data ===")
+        h_lines.append("// === Palette Data ===")
+        c_lines.append("// === Palette Data ===")
         for pal_name, pal_info in palette_items:
+            h_lines.append(f"extern const u16 NGPal_{pal_name}[16];")
+
             colors = pal_info['colors']
-            lines.append(f"static const u16 NGPal_{pal_name}[16] = {{")
+            c_lines.append(f"const u16 NGPal_{pal_name}[16] = {{")
             pal_line = "    "
             for i in range(16):
                 if i < len(colors):
                     r, g, b = colors[i]
-                    color = rgb5_to_neogeo_color(r, g, b)
+                    if r < 0:
+                        color = 0x8000
+                    else:
+                        color = rgb5_to_neogeo_color(r, g, b)
                     if i == 0:
-                        color = 0x8000  # Reference/transparent
+                        color = 0x8000
                 else:
                     color = 0x0000
                 pal_line += f"0x{color:04X}, "
-            lines.append(pal_line)
-            lines.append("};")
-            lines.append("")
+            c_lines.append(pal_line)
+            c_lines.append("};")
+            c_lines.append("")
+        h_lines.append("")
 
-    # === Visual Asset Definitions ===
-    lines.append("// === Visual Assets ===")
-    lines.append("")
+    # === Visual Assets ===
+    h_lines.append("// === Visual Assets ===")
+    h_lines.append("")
+    c_lines.append("// === Visual Assets ===")
+    c_lines.append("")
 
     for asset in assets_info:
         name = asset['name']
         name_upper = name.upper()
         palette_name = asset['palette_name']
 
-        # Animation enum (if has animations)
+        # Animation enum stays in header
         if asset['animations']:
-            lines.append(f"// Animation indices for {name}")
-            lines.append("enum {")
+            h_lines.append(f"// Animation indices for {name}")
+            h_lines.append("enum {")
             for i, anim in enumerate(asset['animations']):
                 anim_name = anim['name'].upper()
-                lines.append(f"    NG_ANIM_{name_upper}_{anim_name} = {i},")
-            lines.append("};")
-            lines.append("")
+                h_lines.append(f"    NG_ANIM_{name_upper}_{anim_name} = {i},")
+            h_lines.append("};")
+            h_lines.append("")
 
-        # Animation definitions array
-        if asset['animations']:
-            lines.append(f"static const NGAnimDef _{name}_anims[] = {{")
+            # Optional per-animation frame index and duration tables in .c
             for anim in asset['animations']:
-                lines.append(
-                    f"    {{ \"{anim['name']}\", {anim['first_frame']}, "
-                    f"{anim['frame_count']}, {anim['speed']}, {anim['loop']} }},"
+                an = anim['name']
+                if anim.get('frames'):
+                    fl = anim['frames']
+                    c_lines.append(f"static const u16 _{name}_anim_{an}_frames[] = {{")
+                    c_lines.append("    " + ", ".join(str(f) for f in fl) + ",")
+                    c_lines.append("};")
+                if anim.get('durations'):
+                    dl = anim['durations']
+                    c_lines.append(f"static const u8 _{name}_anim_{an}_durations[] = {{")
+                    c_lines.append("    " + ", ".join(str(d) for d in dl) + ",")
+                    c_lines.append("};")
+
+            c_lines.append(f"static const NGAnimDef _{name}_anims[] = {{")
+            for anim in asset['animations']:
+                an = anim['name']
+                frames_ref = f"_{name}_anim_{an}_frames" if anim.get('frames') else "0"
+                dur_ref = f"_{name}_anim_{an}_durations" if anim.get('durations') else "0"
+                c_lines.append(
+                    f'    {{ "{an}", {anim["first_frame"]}, {anim["frame_count"]}, '
+                    f'{anim["speed"]}, {anim["loop"]}, {frames_ref}, {dur_ref} }},'
                 )
-            lines.append("};")
-            lines.append("")
+            c_lines.append("};")
+            c_lines.append("")
 
-        # Tilemap array
+        # Pre-packed 32-bit SCB1 tilemap for ALL frames in .c
         tilemap = asset['tilemap']
-        first_frame_tiles = asset['tiles_per_frame']
-        lines.append(f"static const u16 _{name}_tilemap[] = {{")
-        for i in range(0, min(len(tilemap), first_frame_tiles), 16):
-            chunk = tilemap[i:min(i+16, first_frame_tiles)]
-            line = "    " + ", ".join(f"0x{t:04X}" for t in chunk) + ","
-            lines.append(line)
-        lines.append("};")
-        lines.append("")
+        c_lines.append(f"static const u32 _{name}_tilemap[] = {{")
+        for i in range(0, len(tilemap), 8):
+            chunk = tilemap[i:i + 8]
+            c_lines.append("    " + ", ".join(f"0x{t:08X}u" for t in chunk) + ",")
+        c_lines.append("};")
+        c_lines.append("")
 
-        # Collision box tables (frame-local pixels, top-left origin)
+        # Collision boxes in .c
         asset_boxes = asset.get('boxes') or []
         asset_frame_boxes = asset.get('frame_boxes') or []
         if asset_boxes:
             kind_name_of = {v: k for k, v in BOX_KINDS.items()}
-            lines.append(f"static const NGBox _{name}_boxes[] = {{")
+            c_lines.append(f"static const NGBox _{name}_boxes[] = {{")
             for (bx, by, bw, bh, kind) in asset_boxes:
-                lines.append(f"    {{ {bx}, {by}, {bw}, {bh}, 0x{kind:02X}, 0 }},"
-                             f"  // {kind_name_of.get(kind, '?')}")
-            lines.append("};")
-            lines.append("")
-            lines.append(f"static const NGFrameBoxes _{name}_frame_boxes[] = {{")
+                c_lines.append(f"    {{ {bx}, {by}, {bw}, {bh}, 0x{kind:02X}, 0 }},"
+                               f"  // {kind_name_of.get(kind, '?')}")
+            c_lines.append("};")
+            c_lines.append("")
+            c_lines.append(f"static const NGFrameBoxes _{name}_frame_boxes[] = {{")
             for (first, count, kinds) in asset_frame_boxes:
-                lines.append(f"    {{ {first}, {count}, 0x{kinds:02X}, 0 }},")
-            lines.append("};")
-            lines.append("")
+                c_lines.append(f"    {{ {first}, {count}, 0x{kinds:02X}, 0 }},")
+            c_lines.append("};")
+            c_lines.append("")
 
-        # NGVisualAsset struct - now with palette_data
-        lines.append(f"static const NGVisualAsset NGVisualAsset_{name} = {{")
-        lines.append(f"    .name = \"{name}\",")
-        lines.append(f"    .base_tile = {asset['base_tile']},")
-        lines.append(f"    .width_pixels = {asset['width_pixels']},")
-        lines.append(f"    .height_pixels = {asset['height_pixels']},")
-        lines.append(f"    .width_tiles = {asset['width_tiles']},")
-        lines.append(f"    .height_tiles = {asset['height_tiles']},")
-        lines.append(f"    .tilemap = _{name}_tilemap,")
-        lines.append(f"    .palette = NGPAL_{palette_name.upper()},")
-        lines.append(f"    .palette_data = NGPal_{palette_name},")
+        h_lines.append(f"extern const NGVisualAsset NGVisualAsset_{name};")
+
+        c_lines.append(f"const NGVisualAsset NGVisualAsset_{name} = {{")
+        c_lines.append(f'    .name = "{name}",')
+        c_lines.append(f"    .base_tile = {asset['base_tile']}u,")
+        c_lines.append(f"    .width_pixels = {asset['width_pixels']},")
+        c_lines.append(f"    .height_pixels = {asset['height_pixels']},")
+        c_lines.append(f"    .width_tiles = {asset['width_tiles']},")
+        c_lines.append(f"    .height_tiles = {asset['height_tiles']},")
+        c_lines.append(f"    .tilemap = _{name}_tilemap,")
+        c_lines.append(f"    .palette = NGPAL_{palette_name.upper()},")
+        c_lines.append(f"    .palette_data = NGPal_{palette_name},")
         if asset['animations']:
-            lines.append(f"    .anims = _{name}_anims,")
-            lines.append(f"    .anim_count = {len(asset['animations'])},")
+            c_lines.append(f"    .anims = _{name}_anims,")
+            c_lines.append(f"    .anim_count = {len(asset['animations'])},")
         else:
-            lines.append("    .anims = 0,")
-            lines.append("    .anim_count = 0,")
-        lines.append(f"    .frame_count = {asset['frame_count']},")
-        lines.append(f"    .tiles_per_frame = {asset['tiles_per_frame']},")
+            c_lines.append("    .anims = 0,")
+            c_lines.append("    .anim_count = 0,")
+        c_lines.append(f"    .frame_count = {asset['frame_count']},")
+        c_lines.append(f"    .tiles_per_frame = {asset['tiles_per_frame']},")
         if asset_boxes:
-            lines.append(f"    .boxes = _{name}_boxes,")
-            lines.append(f"    .frame_boxes = _{name}_frame_boxes,")
-            lines.append(f"    .kinds = 0x{asset.get('box_kinds', 0):02X},")
+            c_lines.append(f"    .boxes = _{name}_boxes,")
+            c_lines.append(f"    .frame_boxes = _{name}_frame_boxes,")
+            c_lines.append(f"    .kinds = 0x{asset.get('box_kinds', 0):02X},")
         else:
-            lines.append("    .boxes = 0,")
-            lines.append("    .frame_boxes = 0,")
-            lines.append("    .kinds = 0,")
-        lines.append("};")
-        lines.append("")
+            c_lines.append("    .boxes = 0,")
+            c_lines.append("    .frame_boxes = 0,")
+            c_lines.append("    .kinds = 0,")
+        c_lines.append("};")
+        c_lines.append("")
+    h_lines.append("")
 
-    # === NGPalInitAssets Function ===
-    # Generated with __attribute__((weak)) so multiple inclusions don't cause
-    # linker errors, but it still overrides the empty weak default in engine.c
+    # === NGPalInitAssets (strong definition in .c overrides weak default in engine.c) ===
     if palette_items:
-        lines.append("// === Palette Initialization ===")
-        lines.append("// Called automatically by NGEngineInit() to load all asset palettes")
-        lines.append("__attribute__((weak)) void NGPalInitAssets(void) {")
-        for pal_name, pal_info in palette_items:
+        h_lines.append("// === Palette Initialization ===")
+        h_lines.append("void NGPalInitAssets(void);")
+        h_lines.append("")
+
+        c_lines.append("// === Palette Initialization ===")
+        c_lines.append("void NGPalInitAssets(void) {")
+        for pal_name, _ in palette_items:
             const_name = f"NGPAL_{pal_name.upper()}"
-            lines.append(f"    NGPalSet({const_name}, NGPal_{pal_name});")
-        lines.append("}")
-        lines.append("")
+            c_lines.append(f"    NGPalSet({const_name}, NGPal_{pal_name});")
+        c_lines.append("}")
+        c_lines.append("")
 
-    # === Sound Effect Assets ===
+    # === Sound Effects ===
     if sfx_info:
-        lines.append("// === Sound Effects ===")
-        lines.append("")
-
-        # SFX index constants
+        h_lines.append("// === Sound Effects ===")
+        c_lines.append("// === Sound Effects ===")
         for sfx in sfx_info:
-            lines.append(f"#define NGSFX_{sfx['name'].upper()} {sfx['index']}")
-        lines.append("")
-
-        # SFX asset definitions
+            h_lines.append(f"#define NGSFX_{sfx['name'].upper()} {sfx['index']}")
+        h_lines.append("")
         for sfx in sfx_info:
-            lines.append(f"static const NGSfxAsset NGSfxAsset_{sfx['name']} = {{")
-            lines.append(f"    .name = \"{sfx['name']}\",")
-            lines.append(f"    .index = {sfx['index']},")
-            lines.append("};")
-            lines.append("")
+            h_lines.append(f"extern const NGSfxAsset NGSfxAsset_{sfx['name']};")
+            c_lines.append(f"const NGSfxAsset NGSfxAsset_{sfx['name']} = {{")
+            c_lines.append(f'    .name = "{sfx["name"]}",')
+            c_lines.append(f"    .index = {sfx['index']},")
+            c_lines.append("};")
+            c_lines.append("")
+        h_lines.append("")
 
     # === Music Assets ===
     if music_info:
-        lines.append("// === Music ===")
-        lines.append("")
-
-        # Music index constants
+        h_lines.append("// === Music ===")
+        c_lines.append("// === Music ===")
         for music in music_info:
-            lines.append(f"#define NGMUSIC_{music['name'].upper()} {music['index']}")
-        lines.append("")
-
-        # Music asset definitions
+            h_lines.append(f"#define NGMUSIC_{music['name'].upper()} {music['index']}")
+        h_lines.append("")
         for music in music_info:
-            lines.append(f"static const NGMusicAsset NGMusicAsset_{music['name']} = {{")
-            lines.append(f"    .name = \"{music['name']}\",")
-            lines.append(f"    .index = {music['index']},")
-            lines.append("};")
-            lines.append("")
+            h_lines.append(f"extern const NGMusicAsset NGMusicAsset_{music['name']};")
+            c_lines.append(f"const NGMusicAsset NGMusicAsset_{music['name']} = {{")
+            c_lines.append(f'    .name = "{music["name"]}",')
+            c_lines.append(f"    .index = {music['index']},")
+            c_lines.append("};")
+            c_lines.append("")
+        h_lines.append("")
 
     # === Sequenced Songs ===
-    # Note data compiled separately by tools/ngsong.py into M1 ROM; the header
-    # only needs the index each song was assigned, in declaration order.
     songs = songs or []
     if songs:
-        lines.append("// === Sequenced songs (YM2610 FM) ===")
-        lines.append("")
+        h_lines.append("// === Sequenced songs (YM2610 FM) ===")
         for index, song in enumerate(songs):
-            lines.append(f"#define NGSONG_{song['name'].upper()} {index}")
-        lines.append("")
+            h_lines.append(f"#define NGSONG_{song['name'].upper()} {index}")
+        h_lines.append("")
 
-    # === Terrain Assets (from tilemaps section in YAML) ===
+    # === Terrain Assets ===
     if tilemap_info:
-        lines.append("// === Terrain Assets ===")
-        lines.append("// Generated from 'tilemaps' section in assets.yaml")
-        lines.append("")
-
+        h_lines.append("// === Terrain Assets ===")
+        c_lines.append("// === Terrain Assets ===")
         for tm in tilemap_info:
             name = tm['name']
+            h_lines.append(f"extern const NGTerrainAsset NGTerrainAsset_{name};")
 
-            # Tile data array
             tile_data = tm['tile_data']
-            lines.append(f"static const u8 _{name}_tile_data[] = {{")
-            for i in range(0, len(tile_data), 32):
-                chunk = tile_data[i:i+32]
-                line = "    " + ", ".join(f"0x{b:02X}" for b in chunk) + ","
-                lines.append(line)
-            lines.append("};")
-            lines.append("")
+            c_lines.append(f"static const u16 _{name}_tile_data[] = {{")
+            for i in range(0, len(tile_data), 16):
+                chunk = tile_data[i:i + 16]
+                c_lines.append("    " + ", ".join(f"0x{b:04X}" for b in chunk) + ",")
+            c_lines.append("};")
+            c_lines.append("")
 
-            # Collision data array (if present)
             collision_data = tm['collision_data']
             if collision_data:
-                lines.append(f"static const u8 _{name}_collision_data[] = {{")
+                c_lines.append(f"static const u8 _{name}_collision_data[] = {{")
                 for i in range(0, len(collision_data), 32):
-                    chunk = collision_data[i:i+32]
-                    line = "    " + ", ".join(f"0x{b:02X}" for b in chunk) + ","
-                    lines.append(line)
-                lines.append("};")
-                lines.append("")
+                    chunk = collision_data[i:i + 32]
+                    c_lines.append("    " + ", ".join(f"0x{b:02X}" for b in chunk) + ",")
+                c_lines.append("};")
+                c_lines.append("")
 
-            # Tile to palette lookup table
             tile_to_palette = tm['tile_to_palette']
-            lines.append(f"static const u8 _{name}_tile_to_palette[] = {{")
+            c_lines.append(f"static const u8 _{name}_tile_to_palette[] = {{")
             for i in range(0, len(tile_to_palette), 32):
-                chunk = tile_to_palette[i:i+32]
-                line = "    " + ", ".join(f"{b}" for b in chunk) + ","
-                lines.append(line)
-            lines.append("};")
-            lines.append("")
+                chunk = tile_to_palette[i:i + 32]
+                c_lines.append("    " + ", ".join(f"{b}" for b in chunk) + ",")
+            c_lines.append("};")
+            c_lines.append("")
 
-            # NGTerrainAsset struct
-            lines.append(f"static const NGTerrainAsset NGTerrainAsset_{name} = {{")
-            lines.append(f"    .name = \"{name}\",")
-            lines.append(f"    .width_tiles = {tm['width_tiles']},")
-            lines.append(f"    .height_tiles = {tm['height_tiles']},")
-            lines.append(f"    .base_tile = {tm['base_tile']},")
-            lines.append(f"    .tile_data = _{name}_tile_data,")
+            c_lines.append(f"const NGTerrainAsset NGTerrainAsset_{name} = {{")
+            c_lines.append(f'    .name = "{name}",')
+            c_lines.append(f"    .width_tiles = {tm['width_tiles']},")
+            c_lines.append(f"    .height_tiles = {tm['height_tiles']},")
+            c_lines.append(f"    .base_tile = {tm['base_tile']}u,")
+            c_lines.append(f"    .tile_data = _{name}_tile_data,")
             if collision_data:
-                lines.append(f"    .collision_data = _{name}_collision_data,")
+                c_lines.append(f"    .collision_data = _{name}_collision_data,")
             else:
-                lines.append("    .collision_data = 0,")
-            lines.append(f"    .tile_to_palette = _{name}_tile_to_palette,")
-            lines.append(f"    .default_palette = {tm['default_palette']},")
-            lines.append("};")
-            lines.append("")
+                c_lines.append("    .collision_data = 0,")
+            c_lines.append(f"    .tile_to_palette = _{name}_tile_to_palette,")
+            c_lines.append(f"    .tile_to_palette_count = {tm['tile_to_palette_count']},")
+            c_lines.append(f"    .default_palette = {tm['default_palette']},")
+            c_lines.append("};")
+            c_lines.append("")
+        h_lines.append("")
 
     # === Lighting Presets ===
     if lighting_presets:
-        lines.append("// === Lighting Presets ===")
-        lines.append("// Pre-baked palette variants for zero-CPU lighting transitions")
-        lines.append("")
-
-        # Generate preset index constants
+        h_lines.append("// === Lighting Presets ===")
         for i, preset_name in enumerate(sorted(lighting_presets.keys())):
-            const_name = f"NG_LIGHTING_PREBAKED_{preset_name.upper()}"
-            lines.append(f"#define {const_name} {i}")
-        lines.append("")
+            h_lines.append(f"#define NG_LIGHTING_PREBAKED_{preset_name.upper()} {i}")
+        h_lines.append(f"#define NG_LIGHTING_PREBAKED_COUNT {len(lighting_presets)}")
+        h_lines.append("")
+        h_lines.append("typedef struct {")
+        h_lines.append("    const char *name;")
+        h_lines.append("    u8 fade_steps;")
+        h_lines.append("    u8 palette_count;")
+        h_lines.append("} NGLightingPresetInfo;")
+        h_lines.append("")
 
-        # Preset info struct
-        lines.append("/** Pre-baked lighting preset info */")
-        lines.append("typedef struct {")
-        lines.append("    const char *name;")
-        lines.append("    u8 fade_steps;      /**< Number of fade steps (0 = final only) */")
-        lines.append("    u8 palette_count;   /**< Number of palettes with variants */")
-        lines.append("} NGLightingPresetInfo;")
-        lines.append("")
-
-        # Generate palette data for each preset
-        # Sort palettes by index for consistent output
-        palette_items = [
-            (name, info) for name, info in palette_registry.items()
-            if not name.startswith('_')
-        ]
-        palette_items.sort(key=lambda x: x[1]['index'])
-
+        c_lines.append("// === Lighting Presets ===")
         for preset_name, preset_data in sorted(lighting_presets.items()):
             fade_steps = preset_data['fade_steps']
-            lines.append(f"// Preset: {preset_name} ({fade_steps} fade steps)")
-
-            # For each palette, generate all fade step variants
+            c_lines.append(f"// Preset: {preset_name} ({fade_steps} fade steps)")
             for pal_name, pal_info in palette_items:
                 if pal_name not in preset_data['palettes']:
                     continue
-
                 steps = preset_data['palettes'][pal_name]
-
-                # Generate array of palette variants for this preset/palette combo
-                # Format: [step0][16], [step1][16], ... [stepN][16]
                 array_name = f"_lighting_{preset_name}_{pal_name}"
-                lines.append(f"static const u16 {array_name}[{len(steps)}][16] = {{")
-
-                for step_idx, step_colors in enumerate(steps):
+                c_lines.append(f"static const u16 {array_name}[{len(steps)}][16] = {{")
+                for step_colors in steps:
                     step_line = "    {"
                     for i in range(16):
                         if i < len(step_colors):
                             r, g, b = step_colors[i]
-                            if r < 0:  # Sentinel for transparent
-                                color = 0x8000
-                            else:
-                                color = rgb5_to_neogeo_color(r, g, b)
+                            color = 0x8000 if r < 0 else rgb5_to_neogeo_color(r, g, b)
                         else:
                             color = 0x0000
                         if i == 0:
-                            color = 0x8000  # Reference/transparent
+                            color = 0x8000
                         step_line += f"0x{color:04X}, "
                     step_line += "},"
-                    lines.append(step_line)
+                    c_lines.append(step_line)
+                c_lines.append("};")
+                c_lines.append("")
 
-                lines.append("};")
-                lines.append("")
+            c_lines.append("typedef struct {")
+            c_lines.append("    u8 palette_index;")
+            c_lines.append("    const u16 (*steps)[16];")
+            c_lines.append(f"}} _NGLightingPreset_{preset_name}_Entry;")
+            c_lines.append("")
 
-            # Generate lookup struct for this preset
-            lines.append(f"/** Palette lookup for {preset_name} preset */")
-            lines.append("typedef struct {")
-            lines.append("    u8 palette_index;")
-            lines.append(f"    const u16 (*steps)[16];")
-            lines.append(f"}} _NGLightingPreset_{preset_name}_Entry;")
-            lines.append("")
-
-            # Entry array
-            entries = []
-            for pal_name, pal_info in palette_items:
-                if pal_name in preset_data['palettes']:
-                    entries.append((pal_name, pal_info['index']))
-
-            lines.append(f"static const _NGLightingPreset_{preset_name}_Entry "
-                         f"_lighting_preset_{preset_name}_palettes[] = {{")
+            entries = [
+                (pal_name, pal_info['index'])
+                for pal_name, pal_info in palette_items
+                if pal_name in preset_data['palettes']
+            ]
+            c_lines.append(f"static const _NGLightingPreset_{preset_name}_Entry "
+                           f"_lighting_preset_{preset_name}_palettes[] = {{")
             for pal_name, pal_idx in entries:
-                array_name = f"_lighting_{preset_name}_{pal_name}"
-                lines.append(f"    {{ {pal_idx}, {array_name} }},")
-            lines.append("};")
-            lines.append("")
+                c_lines.append(f"    {{ {pal_idx}, _lighting_{preset_name}_{pal_name} }},")
+            c_lines.append("};")
+            c_lines.append("")
 
-        # Generate preset info array
-        lines.append("/** Pre-baked lighting preset metadata */")
-        lines.append("static const NGLightingPresetInfo _lighting_presets[] = {")
+        c_lines.append("static const NGLightingPresetInfo _lighting_presets[] = {")
         for preset_name in sorted(lighting_presets.keys()):
             preset_data = lighting_presets[preset_name]
             pal_count = len([p for p in palette_items if p[0] in preset_data['palettes']])
-            lines.append(f"    {{ \"{preset_name}\", {preset_data['fade_steps']}, {pal_count} }},")
-        lines.append("};")
-        lines.append("")
+            c_lines.append(f'    {{ "{preset_name}", {preset_data["fade_steps"]}, {pal_count} }},')
+        c_lines.append("};")
+        c_lines.append("")
 
-        # Generate static function to apply a preset at a specific fade step
-        lines.append("/**")
-        lines.append(" * Apply a pre-baked lighting preset at a specific fade step.")
-        lines.append(" * This copies pre-computed palette data directly to palette RAM - zero math!")
-        lines.append(" */")
-        lines.append("static void _NGLightingApplyPrebakedStepImpl(u8 preset_id, u8 step) {")
-        lines.append("    switch (preset_id) {")
-
-        for i, preset_name in enumerate(sorted(lighting_presets.keys())):
+        c_lines.append("static void _NGLightingApplyPrebakedStepImpl(u8 preset_id, u8 step) {")
+        c_lines.append("    switch (preset_id) {")
+        for preset_name in sorted(lighting_presets.keys()):
             preset_data = lighting_presets[preset_name]
             const_name = f"NG_LIGHTING_PREBAKED_{preset_name.upper()}"
             entries_name = f"_lighting_preset_{preset_name}_palettes"
             entry_count = len([p for p in palette_items if p[0] in preset_data['palettes']])
             fade_steps = preset_data['fade_steps']
+            c_lines.append(f"    case {const_name}:")
+            c_lines.append(f"        if (step > {fade_steps}) step = {fade_steps};")
+            c_lines.append(f"        for (u8 i = 0; i < {entry_count}; i++) {{")
+            c_lines.append(f"            NGLightingApplyPalette({entries_name}[i].palette_index,")
+            c_lines.append(f"                                   {entries_name}[i].steps[step]);")
+            c_lines.append("        }")
+            c_lines.append("        break;")
+        c_lines.append("    }")
+        c_lines.append("}")
+        c_lines.append("")
 
-            lines.append(f"    case {const_name}:")
-            lines.append(f"        if (step > {fade_steps}) step = {fade_steps};")
-            lines.append(f"        for (u8 i = 0; i < {entry_count}; i++) {{")
-            lines.append(f"            NGLightingApplyPalette({entries_name}[i].palette_index,")
-            lines.append(f"                                   {entries_name}[i].steps[step]);")
-            lines.append("        }")
-            lines.append("        break;")
+        c_lines.append("static const void *_NGLightingGetPrebakedInfoImpl(u8 preset_id) {")
+        c_lines.append(f"    if (preset_id >= {len(lighting_presets)}) return 0;")
+        c_lines.append("    return &_lighting_presets[preset_id];")
+        c_lines.append("}")
+        c_lines.append("")
 
-        lines.append("    }")
-        lines.append("}")
-        lines.append("")
+        c_lines.append("void NGLightingInitPresets(void) {")
+        c_lines.append("    NGLightingRegisterPrebaked(_NGLightingApplyPrebakedStepImpl,")
+        c_lines.append("                               _NGLightingGetPrebakedInfoImpl);")
+        c_lines.append("}")
+        c_lines.append("")
 
-        # Generate static function to get preset info
-        lines.append("static const void* _NGLightingGetPrebakedInfoImpl(u8 preset_id) {")
-        lines.append(f"    if (preset_id >= {len(lighting_presets)}) return 0;")
-        lines.append("    return &_lighting_presets[preset_id];")
-        lines.append("}")
-        lines.append("")
-
-        # Generate init function - provides strong symbol to override SDK weak default
-        # Uses __attribute__((weak)) so linker deduplicates when header is included in multiple TUs
-        lines.append("/**")
-        lines.append(" * Initialize pre-baked lighting presets.")
-        lines.append(" * Called automatically by NGLightingInit() (via NGEngineInit()).")
-        lines.append(" */")
-        lines.append("__attribute__((weak)) void NGLightingInitPresets(void) {")
-        lines.append("    NGLightingRegisterPrebaked(_NGLightingApplyPrebakedStepImpl,")
-        lines.append("                               _NGLightingGetPrebakedInfoImpl);")
-        lines.append("}")
-        lines.append("")
-
-        # Generate count constant
-        lines.append(f"#define NG_LIGHTING_PREBAKED_COUNT {len(lighting_presets)}")
-        lines.append("")
-
-    # === SDK Default Wrapper Functions ===
-    # Generate convenience wrappers if SDK UI assets are present
-    asset_names = {asset['name'] for asset in assets_info}
-    sfx_names = {sfx['name'] for sfx in sfx_info}
-
-    has_sdk_ui_panel = 'progearsdk_ui_panel' in asset_names
-    has_sdk_ui_cursor = 'progearsdk_ui_cursor' in asset_names
-    has_sdk_ui_click = 'progearsdk_ui_click' in sfx_names
-    has_sdk_ui_select = 'progearsdk_ui_select' in sfx_names
-
+    # === SDK Default UI Wrappers ===
     if has_sdk_ui_panel and has_sdk_ui_cursor:
-        lines.append("// === SDK Default UI Wrappers ===")
-        lines.append("")
-        lines.append("/**")
-        lines.append(" * Create a menu using SDK default panel and cursor assets.")
-        lines.append(" * @param arena Arena to allocate from (typically ng_arena_state)")
-        lines.append(" * @param dim_amount Background dimming intensity (0=none, 1-31=darken)")
-        lines.append(" * @return Menu handle, or NULL if allocation failed")
-        lines.append(" */")
-        lines.append("static inline NGMenuHandle NGMenuCreateDefault(NGArena *arena, u8 dim_amount) {")
-        lines.append("    return NGMenuCreate(arena, &NGVisualAsset_progearsdk_ui_panel,")
-        lines.append("                        &NGVisualAsset_progearsdk_ui_cursor, dim_amount);")
-        lines.append("}")
-        lines.append("")
+        h_lines.append("// === SDK Default UI Wrappers ===")
+        h_lines.append("static inline NGMenuHandle NGMenuCreateDefault(NGArena *arena, u8 dim_amount) {")
+        h_lines.append("    return NGMenuCreate(arena, &NGVisualAsset_progearsdk_ui_panel,")
+        h_lines.append("                        &NGVisualAsset_progearsdk_ui_cursor, dim_amount);")
+        h_lines.append("}")
+        h_lines.append("")
 
     if has_sdk_ui_click and has_sdk_ui_select:
-        lines.append("/**")
-        lines.append(" * Set SDK default sound effects for menu interactions.")
-        lines.append(" * Uses progearsdk_ui_click (move) and progearsdk_ui_select sounds.")
-        lines.append(" * @param menu Menu handle")
-        lines.append(" */")
-        lines.append("static inline void NGMenuSetDefaultSounds(NGMenuHandle menu) {")
-        lines.append("    NGMenuSetSounds(menu, NGSFX_PROGEARSDK_UI_CLICK, NGSFX_PROGEARSDK_UI_SELECT);")
-        lines.append("}")
-        lines.append("")
+        h_lines.append("static inline void NGMenuSetDefaultSounds(NGMenuHandle menu) {")
+        h_lines.append("    NGMenuSetSounds(menu, NGSFX_PROGEARSDK_UI_CLICK, NGSFX_PROGEARSDK_UI_SELECT);")
+        h_lines.append("}")
+        h_lines.append("")
 
-    lines.append("#endif // _PROGEAR_ASSETS_H_")
-    lines.append("")
+    h_lines.append("#endif // _PROGEAR_ASSETS_H_")
+    h_lines.append("")
 
-    with open(output_path, 'w') as f:
-        f.write('\n'.join(lines))
+    with open(header_path, 'w') as f:
+        f.write('\n'.join(h_lines))
+
+    with open(source_path, 'w') as f:
+        f.write('\n'.join(c_lines))
 
 
 def load_yaml_config(yaml_path):
@@ -2040,6 +2173,11 @@ def load_yaml_config(yaml_path):
 
     # Resolve all source paths to absolute paths
     # This allows merging configs from different directories
+
+    # Resolve fix palette sources
+    for pal_name, pal_def in config.get('fix_palettes', {}).items():
+        if 'source' in pal_def and not os.path.isabs(pal_def['source']):
+            pal_def['source'] = str((yaml_dir / pal_def['source']).resolve())
 
     # Resolve palette sources
     for pal_name, pal_def in config.get('palettes', {}).items():
@@ -2075,6 +2213,7 @@ def merge_configs(base_config, additional_config):
     SDK assets should be in base_config so they get processed first.
     """
     merged = {
+        'fix_palettes': {},
         'palettes': {},
         'visual_assets': [],
         'sound_effects': [],
@@ -2083,6 +2222,10 @@ def merge_configs(base_config, additional_config):
         'tilemaps': [],
         'lighting_presets': {},
     }
+
+    # Merge fix palettes
+    merged['fix_palettes'].update(base_config.get('fix_palettes', {}))
+    merged['fix_palettes'].update(additional_config.get('fix_palettes', {}))
 
     # Merge palettes (dict merge, additional overwrites base on conflict)
     merged['palettes'].update(base_config.get('palettes', {}))
@@ -2140,6 +2283,7 @@ def main():
     parser.add_argument('--v1', default='audio-v1.bin', help='V1 ROM output filename (audio)')
     parser.add_argument('--m1-tables', default='audio-tables.bin', help='Z80 sample tables output')
     parser.add_argument('--header', default='progear_assets.h', help='Header output filename')
+    parser.add_argument('--source', default=None, help='C source output filename (default: <header_stem>.c)')
     parser.add_argument('-v', '--verbose', action='store_true', help='Verbose output')
 
     args = parser.parse_args()
@@ -2177,86 +2321,119 @@ def main():
         sys.exit(1)
 
     visual_assets = config.get('visual_assets', [])
+    fix_palettes_config = config.get('fix_palettes', {})
     palettes_config = config.get('palettes', {})
     sound_effects_config = config.get('sound_effects', [])
     music_config = config.get('music', [])
     tilemaps_config = config.get('tilemaps', [])
     lighting_presets_config = config.get('lighting_presets', {})
 
-    # Initialize palette registry
-    # Indices 0-1 reserved for system, start auto-assignment at 2
+    # Reserve palettes 0-15 exclusively for the Fix layer (NG_PAL_BANK_FIX),
+    # and start sprite palette auto-assignment at 16 (NG_PAL_BANK_SPR).
     palette_registry = {
-        '_next_index': 2,  # Internal: next auto-assigned index
+        '_next_fix_index': 1,  # Palette 0 is default system Fix text palette
+        '_next_index': 16,     # Sprite palettes begin at 16 (16-255)
     }
 
-    # Process explicit palette definitions first
-    for pal_name, pal_def in palettes_config.items():
+    # Process explicit Fix layer palette definitions (indices 0-15)
+    for pal_name, pal_def in fix_palettes_config.items():
         try:
             colors = process_palette_def(pal_name, pal_def, yaml_dir)
+            if 'index' in pal_def:
+                idx = int(pal_def['index'])
+                if idx < 0 or idx > 15:
+                    raise ProgearAssetsError(
+                        f"Fix palette '{pal_name}' index {idx} out of Fix bank range (0-15)"
+                    )
+            else:
+                idx = palette_registry['_next_fix_index']
+                if idx > 15:
+                    raise ProgearAssetsError("Exceeded 16 Fix layer palettes (indices 0-15)")
+                palette_registry['_next_fix_index'] = idx + 1
             palette_registry[pal_name] = {
-                'index': palette_registry['_next_index'],
+                'index': idx,
                 'colors': colors,
             }
-            palette_registry['_next_index'] += 1
             if args.verbose:
-                print(f"Processed palette '{pal_name}': index {palette_registry[pal_name]['index']}")
+                print(f"Processed fix palette '{pal_name}': index {idx}")
         except ProgearAssetsError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
 
-    # Process all assets
-    # Eyecatcher uses entire bank 1 (tiles 256-511), user tiles start at bank 2 (tile 512)
+    # Process explicit sprite palette definitions (indices 16-255)
+    for pal_name, pal_def in palettes_config.items():
+        try:
+            colors = process_palette_def(pal_name, pal_def, yaml_dir)
+            if 'index' in pal_def:
+                idx = int(pal_def['index'])
+                if idx < 16 or idx > 255:
+                    raise ProgearAssetsError(
+                        f"Sprite palette '{pal_name}' index {idx} out of sprite bank range (16-255)"
+                    )
+            else:
+                idx = palette_registry['_next_index']
+                if idx > 255:
+                    raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes")
+                palette_registry['_next_index'] = idx + 1
+            palette_registry[pal_name] = {
+                'index': idx,
+                'colors': colors,
+            }
+            if args.verbose:
+                print(f"Processed palette '{pal_name}': index {idx}")
+        except ProgearAssetsError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    # Identify visual assets used as TMX tilesets so their C-ROM tiles remain
+    # sequential row-major (matching Tiled tile IDs).
+    tileset_names = {tm.get('tileset') for tm in tilemaps_config if tm.get('tileset')}
+
+    # Global C-ROM tile pool: tiles 0-511 reserved (tile 0 = empty, bank 1 = eyecatcher)
     TILE_START = 512
-    TILE_SIZE = 64  # bytes per tile
-    EYECATCHER_TILES = 256  # entire bank 1 reserved for eyecatcher (256-511)
+    tile_pool = TilePool(tile_start=TILE_START)
 
-    # Pre-allocate space for reserved tiles (0-511 = banks 0 and 1)
-    all_c1_data = bytearray(TILE_START * TILE_SIZE)
-    all_c2_data = bytearray(TILE_START * TILE_SIZE)
-
-    # Load eyecatcher tiles from HAL rom directory
-    # Eyecatcher tiles go in bank 1 (tiles 256-319), matching mslugx layout
     script_dir = os.path.dirname(os.path.abspath(__file__))
     hal_rom_dir = os.path.join(script_dir, '..', 'hal', 'rom')
     eyecatcher_c1_path = os.path.join(hal_rom_dir, 'eyecatcher-c1.bin')
     eyecatcher_c2_path = os.path.join(hal_rom_dir, 'eyecatcher-c2.bin')
 
-    EYECATCHER_OFFSET = 256 * TILE_SIZE  # Bank 1 starts at tile 256
+    EYECATCHER_OFFSET = 256 * TilePool.TILE_SIZE
 
     if os.path.exists(eyecatcher_c1_path) and os.path.exists(eyecatcher_c2_path):
         with open(eyecatcher_c1_path, 'rb') as f:
             eyecatcher_c1 = f.read()
         with open(eyecatcher_c2_path, 'rb') as f:
             eyecatcher_c2 = f.read()
-        # Copy eyecatcher tiles to bank 1 (tiles 256-319)
-        all_c1_data[EYECATCHER_OFFSET:EYECATCHER_OFFSET + len(eyecatcher_c1)] = eyecatcher_c1
-        all_c2_data[EYECATCHER_OFFSET:EYECATCHER_OFFSET + len(eyecatcher_c2)] = eyecatcher_c2
+        tile_pool.c1_data[EYECATCHER_OFFSET:EYECATCHER_OFFSET + len(eyecatcher_c1)] = eyecatcher_c1
+        tile_pool.c2_data[EYECATCHER_OFFSET:EYECATCHER_OFFSET + len(eyecatcher_c2)] = eyecatcher_c2
         if args.verbose:
             print(f"Loaded eyecatcher tiles at bank 1: {len(eyecatcher_c1)} bytes")
 
     assets_info = []
-    base_tile = TILE_START
 
-    # Process visual assets
+    # Process visual assets into global deduplicating TilePool
     for asset_def in visual_assets:
         try:
-            c1, c2, palette, info, tile_count = process_visual_asset(
-                asset_def, yaml_dir, base_tile, palette_registry
+            is_ts = asset_def.get('name') in tileset_names
+            palette, info, unique_tiles = process_visual_asset(
+                asset_def, yaml_dir, tile_pool, palette_registry, is_tileset=is_ts
             )
-            all_c1_data.extend(c1)
-            all_c2_data.extend(c2)
             assets_info.append(info)
 
             if args.verbose:
+                raw_tiles = info['frame_count'] * info['tiles_per_frame']
                 print(f"Processed '{info['name']}': "
                       f"{info['width_pixels']}x{info['height_pixels']}, "
-                      f"{info['frame_count']} frames, {tile_count} tiles")
-
-            base_tile += tile_count
+                      f"{info['frame_count']} frames, {unique_tiles}/{raw_tiles} unique tiles")
 
         except ProgearAssetsError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
+
+    all_c1_data = tile_pool.c1_data
+    all_c2_data = tile_pool.c2_data
+    base_tile = tile_pool.next_tile
 
     # =========================================================================
     # Process Lighting Presets (after all palettes are registered)
@@ -2285,10 +2462,9 @@ def main():
     music_info_list = []
     audio_offset = 0
 
-    # Process sound effects
     for i, sfx_def in enumerate(sound_effects_config):
-        if i >= 32:
-            print(f"Warning: Maximum 32 sound effects supported, ignoring extras", file=sys.stderr)
+        if i >= 255:
+            print("Warning: Maximum 255 sound effects supported, ignoring extras", file=sys.stderr)
             break
         try:
             adpcm_data, sfx_info = process_sound_effect(sfx_def, yaml_dir, i, audio_offset)
@@ -2303,10 +2479,9 @@ def main():
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
 
-    # Process music
     for i, music_def in enumerate(music_config):
-        if i >= 32:
-            print(f"Warning: Maximum 32 music tracks supported, ignoring extras", file=sys.stderr)
+        if i >= 255:
+            print("Warning: Maximum 255 music tracks supported, ignoring extras", file=sys.stderr)
             break
         try:
             adpcm_data, music_info = process_music(music_def, yaml_dir, i, audio_offset)
@@ -2328,7 +2503,9 @@ def main():
 
     for tilemap_def in tilemaps_config:
         try:
-            tilemap_info = process_tilemap_asset(tilemap_def, yaml_dir, assets_info)
+            tilemap_info = process_tilemap_asset(
+                tilemap_def, yaml_dir, assets_info, palette_registry
+            )
             tilemap_info_list.append(tilemap_info)
 
             if args.verbose:
@@ -2347,7 +2524,6 @@ def main():
     c1_path = output_dir / args.c1
     c2_path = output_dir / args.c2
 
-    # Pad to minimum size (64KB each)
     min_size = 64 * 1024
     while len(all_c1_data) < min_size:
         all_c1_data.append(0)
@@ -2364,7 +2540,6 @@ def main():
     v1_path = output_dir / args.v1
     m1_tables_path = output_dir / args.m1_tables
     if sfx_info_list or music_info_list:
-        # Pad to minimum 512KB (typical V-ROM size)
         min_v_size = 512 * 1024
         while len(all_v1_data) < min_v_size:
             all_v1_data.append(0)
@@ -2372,27 +2547,31 @@ def main():
         with open(v1_path, 'wb') as f:
             f.write(all_v1_data)
 
-        # Write Z80 sample tables
         sample_tables = generate_z80_sample_tables(sfx_info_list, music_info_list)
         with open(m1_tables_path, 'wb') as f:
             f.write(sample_tables)
 
-    # Generate header
+    # Generate split header (.h) and source (.c)
     header_path = output_dir / args.header
-    generate_header(assets_info, palette_registry, sfx_info_list, music_info_list,
-                    tilemap_info_list, lighting_presets, header_path,
-                    songs=config.get('songs', []))
+    source_filename = args.source if args.source else (Path(args.header).stem + '.c')
+    source_path = output_dir / source_filename
+    generate_assets_files(assets_info, palette_registry, sfx_info_list, music_info_list,
+                          tilemap_info_list, lighting_presets, header_path, source_path,
+                          songs=config.get('songs', []))
 
-    # Count palettes (excluding internal keys)
     palette_count = len([k for k in palette_registry.keys() if not k.startswith('_')])
+    saved_tiles = tile_pool.dedup_hits + tile_pool.empty_hits
 
-    print(f"Generated:")
+    print("Generated:")
     print(f"  {c1_path} ({len(all_c1_data)} bytes)")
     print(f"  {c2_path} ({len(all_c2_data)} bytes)")
     if sfx_info_list or music_info_list:
         print(f"  {v1_path} ({len(all_v1_data)} bytes)")
     print(f"  {header_path}")
-    print(f"Total: {base_tile} tiles, {palette_count} palettes, {len(assets_info)} visual assets")
+    print(f"  {source_path}")
+    print(f"Total: {base_tile} tiles ({saved_tiles} saved by dedup: "
+          f"{tile_pool.empty_hits} empty, {tile_pool.dedup_hits} dup/flip), "
+          f"{palette_count} palettes, {len(assets_info)} visual assets")
     if sfx_info_list:
         print(f"       {len(sfx_info_list)} sound effects")
     if music_info_list:

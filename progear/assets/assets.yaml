@@ -15,9 +15,6 @@ visual_assets:
     source: ui/cursor.png
     palette: progearsdk_cursor_red
 
-  - name: progearsdk_ui_overlay
-    source: ui/overlay.png
-
 sound_effects:
   - name: progearsdk_ui_click
     source: ui/click.wav

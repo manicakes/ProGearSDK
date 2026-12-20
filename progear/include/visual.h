@@ -34,11 +34,13 @@
  * Defines a named animation sequence within a visual asset.
  */
 typedef struct {
-    const char *name; /**< Animation name (e.g., "idle", "walk") */
-    u16 first_frame;  /**< First frame index */
-    u16 frame_count;  /**< Number of frames */
-    u8 speed;         /**< Ticks per frame (higher = slower) */
-    u8 loop;          /**< 1 = loop, 0 = play once */
+    const char *name;    /**< Animation name (e.g., "idle", "walk") */
+    u16 first_frame;     /**< First frame index (used when frames == NULL) */
+    u16 frame_count;     /**< Number of steps in sequence */
+    u8 speed;            /**< Default ticks per frame (used when durations == NULL) */
+    u8 loop;             /**< 1 = loop, 0 = play once */
+    const u16 *frames;   /**< Optional explicit frame index table (ping-pong / non-contiguous) */
+    const u8 *durations; /**< Optional per-step duration table (ticks per step) */
 } NGAnimDef;
 /** @} */
 
@@ -105,12 +107,12 @@ typedef struct {
  */
 typedef struct {
     const char *name;        /**< Asset name */
-    u16 base_tile;           /**< First tile in C-ROM */
+    u32 base_tile;           /**< First 20-bit tile in C-ROM */
     u16 width_pixels;        /**< Natural width in pixels */
     u16 height_pixels;       /**< Natural height in pixels */
     u8 width_tiles;          /**< Width in 16x16 tiles */
     u8 height_tiles;         /**< Height in 16x16 tiles */
-    const u16 *tilemap;      /**< Tile indices (row-major) */
+    const u32 *tilemap;      /**< Pre-packed SCB1 entries (all frames, row-major) */
     u8 palette;              /**< Default palette index */
     const u16 *palette_data; /**< Palette colors (16 entries), or NULL */
 
@@ -127,12 +129,29 @@ typedef struct {
 } NGVisualAsset;
 /** @} */
 
-/** @name Tile Flags */
+/** @name Tile & Pre-Packed SCB1 Flags */
 /** @{ */
 
-#define NG_TILE_HFLIP 0x8000 /**< Horizontal flip flag */
-#define NG_TILE_VFLIP 0x4000 /**< Vertical flip flag */
-#define NG_TILE_MASK  0x0FFF /**< Tile index mask (bits 0-11) */
+/* 16-bit tilemap cell flags (used by NGTerrainAsset / NGTilemap) */
+#define NG_TILE_HFLIP      0x8000 /**< Horizontal flip flag */
+#define NG_TILE_VFLIP      0x4000 /**< Vertical flip flag */
+#define NG_TILE_AUTOANIM_8 0x2000 /**< Hardware 8-frame auto-animation */
+#define NG_TILE_AUTOANIM_4 0x1000 /**< Hardware 4-frame auto-animation */
+#define NG_TILE_MASK       0x0FFF /**< Tile index mask (bits 0-11, indices 0-4094) */
+#define NG_TILE_EMPTY      0x0FFF /**< Empty/transparent tilemap cell sentinel */
+
+/* Pre-packed 32-bit SCB1 entry layout (used by NGVisualAsset::tilemap):
+ *   bits 31..16: tile index low 16 bits (SCB1 word 0)
+ *   bits  7.. 4: tile index high 4 bits (bits 19..16)
+ *   bits  3.. 2: hardware auto-animation (0x04 = 4-frame, 0x08 = 8-frame)
+ *   bit       1: hardware V-flip (0x02)
+ *   bit       0: hardware H-flip (0x01)
+ */
+#define NG_SCB1_PACK(tile20, attr_lo)                                             \
+    ((((u32)(tile20) & 0xFFFFu) << 16) | ((((u32)(tile20) >> 16) & 0x0Fu) << 4) | \
+     ((u32)(attr_lo) & 0x0Fu))
+#define NG_SCB1_TILE_LO(entry) ((u16)((entry) >> 16))
+#define NG_SCB1_ATTR_LO(entry) ((u16)((entry) & 0x00FFu))
 /** @} */
 
 /** @} */ /* end of visual group */

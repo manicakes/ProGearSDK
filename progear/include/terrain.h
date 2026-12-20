@@ -78,10 +78,11 @@ typedef struct NGTerrainAsset {
     const char *name;          /**< Asset name */
     u16 width_tiles;           /**< Map width in tiles */
     u16 height_tiles;          /**< Map height in tiles */
-    u16 base_tile;             /**< First tile in C-ROM for tileset */
-    const u8 *tile_data;       /**< Tile indices (row-major, 1 byte per tile) */
+    u32 base_tile;             /**< First 20-bit tile in C-ROM for tileset */
+    const u16 *tile_data;      /**< 16-bit tile entries (NG_TILE_MASK | HFLIP | VFLIP | AUTOANIM) */
     const u8 *collision_data;  /**< Collision flags (row-major, NULL = no collision) */
-    const u8 *tile_to_palette; /**< Palette lookup table (256 entries) */
+    const u8 *tile_to_palette; /**< Palette lookup table (tile_to_palette_count entries) */
+    u16 tile_to_palette_count; /**< Number of entries in tile_to_palette */
     u8 default_palette;        /**< Fallback palette for unmapped tiles */
 } NGTerrainAsset;
 /** @} */
@@ -173,7 +174,7 @@ u8 NGTerrainGetCollision(NGTerrainHandle terrain, fixed world_x, fixed world_y);
  * @param tile_y Tile Y coordinate
  * @return Tile index, or 0 if out of bounds
  */
-u8 NGTerrainGetTileAt(NGTerrainHandle terrain, u16 tile_x, u16 tile_y);
+u16 NGTerrainGetTileAt(NGTerrainHandle terrain, u16 tile_x, u16 tile_y);
 
 /**
  * Test AABB collision against terrain.
@@ -217,7 +218,7 @@ u8 NGTerrainResolveAABB(NGTerrainHandle terrain, fixed *x, fixed *y, fixed half_
  * @param tile_y Tile Y coordinate
  * @param tile_index New tile index
  */
-void NGTerrainSetTile(NGTerrainHandle terrain, u16 tile_x, u16 tile_y, u8 tile_index);
+void NGTerrainSetTile(NGTerrainHandle terrain, u16 tile_x, u16 tile_y, u16 tile_entry);
 
 /**
  * Set collision at grid position (runtime modification).

@@ -161,15 +161,15 @@ u8 NGSceneResolveCollision(fixed *x, fixed *y, fixed half_w, fixed half_h, fixed
  * @param tile_y Tile Y coordinate
  * @return Tile index, or 0 if no terrain or out of bounds
  */
-u8 NGSceneGetTileAt(u16 tile_x, u16 tile_y);
+u16 NGSceneGetTileAt(u16 tile_x, u16 tile_y);
 
 /**
  * Set tile at grid position (runtime modification).
  * @param tile_x Tile X coordinate
  * @param tile_y Tile Y coordinate
- * @param tile_index New tile index
+ * @param tile_index New tile entry (index | NG_TILE_* flags)
  */
-void NGSceneSetTileAt(u16 tile_x, u16 tile_y, u8 tile_index);
+void NGSceneSetTileAt(u16 tile_x, u16 tile_y, u16 tile_index);
 
 /**
  * Set collision at grid position (runtime modification).

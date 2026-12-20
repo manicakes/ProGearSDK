@@ -180,37 +180,24 @@ void NGGraphicSetSource(NGGraphic *g, const NGVisualAsset *asset, u8 palette);
  * @param src_height Source height in pixels
  * @param palette Palette index (0-255)
  */
-void NGGraphicSetSourceRaw(NGGraphic *g, u16 base_tile, u16 src_width, u16 src_height, u8 palette);
+void NGGraphicSetSourceRaw(NGGraphic *g, u32 base_tile, u16 src_width, u16 src_height, u8 palette);
 
 /**
- * Set source from a tilemap (row-major layout).
+ * Set source from a 16-bit tilemap (row-major layout, supports flips & auto-anim).
  * Used for terrain, UI panels, and other tilemap-based content.
  *
  * @param g Graphic
- * @param base_tile Base tile index (added to tilemap offsets)
- * @param tilemap Tilemap data (row-major, may include flip flags)
+ * @param base_tile Base 20-bit tile index (added to tilemap offsets)
+ * @param tilemap Tilemap data (row-major, NG_TILE_MASK | HFLIP | VFLIP | AUTOANIM)
  * @param map_width Map width in tiles
  * @param map_height Map height in tiles
  * @param tile_to_palette Per-tile palette lookup (NULL for uniform palette)
- * @param palette Uniform palette (used if tile_to_palette is NULL)
+ * @param tile_to_palette_count Number of entries in tile_to_palette (0 = ignore bounds)
+ * @param palette Uniform palette (used if tile_to_palette is NULL or out of range)
  */
-void NGGraphicSetSourceTilemap(NGGraphic *g, u16 base_tile, const u16 *tilemap, u16 map_width,
-                               u16 map_height, const u8 *tile_to_palette, u8 palette);
-
-/**
- * Set source from a byte-indexed tilemap (row-major layout).
- * Used for terrain where tile indices are 8-bit.
- *
- * @param g Graphic
- * @param base_tile Base tile index (added to tilemap offsets)
- * @param tilemap Tilemap data (row-major, 8-bit tile indices)
- * @param map_width Map width in tiles
- * @param map_height Map height in tiles
- * @param tile_to_palette Per-tile palette lookup (NULL for uniform palette)
- * @param palette Uniform palette (used if tile_to_palette is NULL)
- */
-void NGGraphicSetSourceTilemap8(NGGraphic *g, u16 base_tile, const u8 *tilemap, u16 map_width,
-                                u16 map_height, const u8 *tile_to_palette, u8 palette);
+void NGGraphicSetSourceTilemap(NGGraphic *g, u32 base_tile, const u16 *tilemap, u16 map_width,
+                               u16 map_height, const u8 *tile_to_palette, u16 tile_to_palette_count,
+                               u8 palette);
 
 /**
  * Set viewport offset into source.

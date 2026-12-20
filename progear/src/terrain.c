@@ -114,9 +114,10 @@ NGTerrainHandle NGTerrainCreate(const NGTerrainAsset *asset) {
         return NG_TERRAIN_INVALID;
     }
 
-    /* Configure graphic source from terrain asset */
-    NGGraphicSetSourceTilemap8(tm->graphic, asset->base_tile, asset->tile_data, asset->width_tiles,
-                               asset->height_tiles, asset->tile_to_palette, asset->default_palette);
+    /* Configure graphic source from 16-bit terrain asset */
+    NGGraphicSetSourceTilemap(tm->graphic, asset->base_tile, asset->tile_data, asset->width_tiles,
+                              asset->height_tiles, asset->tile_to_palette,
+                              asset->tile_to_palette_count, asset->default_palette);
 
     /* Initially hidden */
     NGGraphicSetVisible(tm->graphic, 0);
@@ -244,7 +245,7 @@ u8 NGTerrainGetCollision(NGTerrainHandle handle, fixed world_x, fixed world_y) {
     return tm->asset->collision_data[idx];
 }
 
-u8 NGTerrainGetTileAt(NGTerrainHandle handle, u16 tile_x, u16 tile_y) {
+u16 NGTerrainGetTileAt(NGTerrainHandle handle, u16 tile_x, u16 tile_y) {
     Terrain *tm = resolve_terrain(handle);
     if (!tm || !tm->asset)
         return 0;
@@ -373,11 +374,11 @@ u8 NGTerrainResolveAABB(NGTerrainHandle handle, fixed *x, fixed *y, fixed half_w
 }
 
 // TODO: Implement runtime tile modification (requires RAM copy support)
-void NGTerrainSetTile(NGTerrainHandle handle, u16 tile_x, u16 tile_y, u8 tile_index) {
+void NGTerrainSetTile(NGTerrainHandle handle, u16 tile_x, u16 tile_y, u16 tile_entry) {
     (void)handle;
     (void)tile_x;
     (void)tile_y;
-    (void)tile_index;
+    (void)tile_entry;
 }
 
 // TODO: Implement runtime collision modification (requires RAM copy support)
@@ -413,7 +414,9 @@ void _NGTerrainCollectPalettes(u8 *palette_mask) {
 
         /* Add all palettes from tile_to_palette lookup */
         if (tm->asset->tile_to_palette) {
-            for (u16 t = 0; t < 256; t++) {
+            u16 pal_count =
+                tm->asset->tile_to_palette_count ? tm->asset->tile_to_palette_count : 256;
+            for (u16 t = 0; t < pal_count; t++) {
                 u8 pal = tm->asset->tile_to_palette[t];
                 if (pal > 0) {
                     _NGPaletteMaskSet(palette_mask, pal);

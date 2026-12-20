@@ -53,6 +53,21 @@ void _NGActorSystemInit(void) {
     }
 }
 
+static inline u16 anim_frame_at(const NGAnimDef *anim, u16 step) {
+    if (anim->frames) {
+        return anim->frames[step];
+    }
+    return (u16)(anim->first_frame + step);
+}
+
+static inline u8 anim_duration_at(const NGAnimDef *anim, u16 step) {
+    if (anim->durations) {
+        u8 d = anim->durations[step];
+        return d ? d : 1;
+    }
+    return anim->speed ? anim->speed : 1;
+}
+
 void _NGActorSystemUpdate(void) {
     u8 paused = NGEngineIsPaused();
 
@@ -69,7 +84,7 @@ void _NGActorSystemUpdate(void) {
         const NGAnimDef *anim = &actor->asset->anims[actor->anim_index];
 
         actor->anim_counter++;
-        if (actor->anim_counter >= anim->speed) {
+        if (actor->anim_counter >= anim_duration_at(anim, actor->anim_frame)) {
             actor->anim_counter = 0;
 
             u16 old_frame = actor->anim_frame;
@@ -84,8 +99,7 @@ void _NGActorSystemUpdate(void) {
 
             // Update graphic with new animation frame
             if (actor->anim_frame != old_frame && actor->graphic) {
-                u16 actual_frame = anim->first_frame + actor->anim_frame;
-                NGGraphicSetFrame(actor->graphic, actual_frame);
+                NGGraphicSetFrame(actor->graphic, anim_frame_at(anim, actor->anim_frame));
             }
         }
     }
@@ -335,7 +349,7 @@ u16 _NGActorGetAbsoluteFrame(NGActorHandle handle) {
     /* Without animations the actor sits on the frame set by NGActorSetFrame */
     if (!actor->asset->anims || actor->anim_index >= actor->asset->anim_count)
         return actor->anim_frame;
-    return (u16)(actor->asset->anims[actor->anim_index].first_frame + actor->anim_frame);
+    return anim_frame_at(&actor->asset->anims[actor->anim_index], actor->anim_frame);
 }
 
 u8 _NGActorGetHFlip(NGActorHandle handle) {
@@ -441,7 +455,7 @@ void NGActorSetAnim(NGActorHandle handle, u8 anim_index) {
         // Update graphic frame
         if (actor->graphic && actor->asset->anims) {
             const NGAnimDef *anim = &actor->asset->anims[anim_index];
-            NGGraphicSetFrame(actor->graphic, anim->first_frame);
+            NGGraphicSetFrame(actor->graphic, anim_frame_at(anim, 0));
         }
     }
 }

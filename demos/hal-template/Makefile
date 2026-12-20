@@ -56,11 +56,18 @@ $(ELF_FILE): $(OBJECTS) $(HAL_LIB) $(CORE_LIB) $(HAL_CRT0)
 
 # === ROM Generation ===
 
-# P-ROM (68000 program, byte-swapped for MAME)
+# P-ROM (68000 program, byte-swapped for MAME; fails if binary exceeds target size)
 $(P_ROM): $(ELF_FILE)
 	$(OBJCOPY) -O binary -S $< $@
 	dd if=$@ of=$@ conv=notrunc,swab status=none
-	truncate -s 128K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=131072 count=0
+	@sz=$$(wc -c < $@); \
+	if [ $$sz -gt 524288 ]; then \
+		echo "Error: P-ROM size ($$sz bytes) exceeds 512KB limit" >&2; exit 1; \
+	elif [ $$sz -le 131072 ]; then \
+		truncate -s 128K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=131072 count=0; \
+	else \
+		truncate -s 512K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=524288 count=0; \
+	fi
 
 # M-ROM (Z80 audio driver)
 $(M_ROM): $(HAL_Z80_DRIVER) | $(BUILD_DIR)

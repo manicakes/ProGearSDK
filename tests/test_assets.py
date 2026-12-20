@@ -3,6 +3,7 @@
 
 import os
 import sys
+import tempfile
 import unittest
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +68,80 @@ class TestProgearAssets(unittest.TestCase):
         self.assertEqual(progear_assets.rgb5_to_neogeo_color(31, 0, 0), 0x4F00)
         self.assertEqual(progear_assets.rgb5_to_neogeo_color(0, 31, 0), 0x20F0)
         self.assertEqual(progear_assets.rgb5_to_neogeo_color(0, 0, 31), 0x100F)
+
+    def test_tile_pool_dedup_and_flips(self):
+        """TilePool deduplicates empty tiles (to 0), exact, H, V, and HV flips."""
+        pool = progear_assets.TilePool(tile_start=512)
+
+        empty = [[0] * 16 for _ in range(16)]
+        self.assertEqual(pool.add_tile(empty, dedup=True), (0, 0, 0))
+        self.assertEqual(pool.next_tile, 512)
+
+        base = [[0] * 16 for _ in range(16)]
+        base[0][0] = 5
+        base[0][1] = 6
+        base[2][0] = 7
+
+        t0 = pool.add_tile(base, dedup=True)
+        self.assertEqual(t0, (512, 0, 0))
+        self.assertEqual(pool.next_tile, 513)
+
+        # Exact match
+        self.assertEqual(pool.add_tile(base, dedup=True), (512, 0, 0))
+        # H-flip match
+        h_flip = [list(reversed(row)) for row in base]
+        self.assertEqual(pool.add_tile(h_flip, dedup=True), (512, 1, 0))
+        # V-flip match
+        v_flip = list(reversed(base))
+        self.assertEqual(pool.add_tile(v_flip, dedup=True), (512, 0, 1))
+        # HV-flip match
+        hv_flip = [list(reversed(row)) for row in reversed(base)]
+        self.assertEqual(pool.add_tile(hv_flip, dedup=True), (512, 1, 1))
+        self.assertEqual(pool.next_tile, 513)
+        self.assertEqual(pool.dedup_hits, 4)
+        self.assertEqual(pool.empty_hits, 1)
+
+        # Alignment for hardware auto-animation (4 / 8)
+        pool.align(4)
+        self.assertEqual(pool.next_tile % 4, 0)
+        pool.align(8)
+        self.assertEqual(pool.next_tile % 8, 0)
+
+    def test_pack_scb1_20bit(self):
+        """pack_scb1_entry packs 20-bit tile indices and flip/auto-anim flags."""
+        e = progear_assets.pack_scb1_entry(0xA1234, h_flip=1, v_flip=1, auto_anim=2)
+        self.assertEqual((e >> 16) & 0xFFFF, 0x1234)
+        self.assertEqual(e & 0xFF, (0xA << 4) | (2 << 2) | 0x02 | 0x01)
+
+    def test_parse_tmx_flip_bits_and_empty(self):
+        """parse_tmx_file decodes Tiled H/V flip bits and preserves NG_TILE_EMPTY."""
+        gid_empty = 0
+        gid_tile0 = 1
+        gid_tile5_h = (1 + 5) | progear_assets.TMX_FLIP_H
+        gid_tile300_hv = (1 + 300) | progear_assets.TMX_FLIP_H | progear_assets.TMX_FLIP_V
+        tmx_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<map width="4" height="1" tilewidth="16" tileheight="16">
+  <tileset firstgid="1" name="ts" tilewidth="16" tileheight="16" tilecount="400" columns="20">
+    <tile id="5"><properties><property name="solid" value="true"/></properties></tile>
+  </tileset>
+  <layer name="Ground" width="4" height="1">
+    <data encoding="csv">{gid_empty},{gid_tile0},{gid_tile5_h},{gid_tile300_hv}</data>
+  </layer>
+</map>
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".tmx", delete=False) as tf:
+            tf.write(tmx_xml)
+            tmx_path = tf.name
+        try:
+            w, h, tiles, coll, firstgid = progear_assets.parse_tmx_file(tmx_path)
+            self.assertEqual((w, h, firstgid), (4, 1, 1))
+            self.assertEqual(tiles[0], progear_assets.NG_TILE_EMPTY)
+            self.assertEqual(tiles[1], 0)
+            self.assertEqual(tiles[2], 5 | progear_assets.NG_TILE_HFLIP)
+            self.assertEqual(tiles[3], 300 | progear_assets.NG_TILE_HFLIP | progear_assets.NG_TILE_VFLIP)
+            self.assertEqual(list(coll), [0, 0, 1, 0])
+        finally:
+            os.unlink(tmx_path)
 
 
 if __name__ == "__main__":

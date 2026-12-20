@@ -162,13 +162,13 @@ u8 NGSceneResolveCollision(fixed *x, fixed *y, fixed half_w, fixed half_h, fixed
     return NGTerrainResolveAABB(scene_terrain, x, y, half_w, half_h, vel_x, vel_y);
 }
 
-u8 NGSceneGetTileAt(u16 tile_x, u16 tile_y) {
+u16 NGSceneGetTileAt(u16 tile_x, u16 tile_y) {
     if (scene_terrain == NG_TERRAIN_INVALID)
         return 0;
     return NGTerrainGetTileAt(scene_terrain, tile_x, tile_y);
 }
 
-void NGSceneSetTileAt(u16 tile_x, u16 tile_y, u8 tile_index) {
+void NGSceneSetTileAt(u16 tile_x, u16 tile_y, u16 tile_index) {
     if (scene_terrain != NG_TERRAIN_INVALID) {
         NGTerrainSetTile(scene_terrain, tile_x, tile_y, tile_index);
     }

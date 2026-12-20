@@ -70,12 +70,14 @@ struct NGGraphic {
     u8 pause_hidden;   /* 1 while hidden by an engine pause */
 
     /* Source configuration */
-    u16 base_tile;
-    u16 src_width;      /* Source width in pixels */
-    u16 src_height;     /* Source height in pixels */
-    const u16 *tilemap; /* Row-major tilemap (u16), or NULL */
-    const u8 *tilemap8; /* Row-major tilemap (u8 indices), or NULL */
+    u32 base_tile;
+    u16 src_width;         /* Source width in pixels */
+    u16 src_height;        /* Source height in pixels */
+    const u32 *scb1_map;   /* Pre-packed 32-bit SCB1 entries for all frames, or NULL */
+    const u32 *frame_scb1; /* Current frame slice of scb1_map */
+    const u16 *tilemap16;  /* Row-major 16-bit tilemap (terrain), or NULL */
     const u8 *tile_to_palette;
+    u16 tile_to_palette_count;
     u8 palette;
     u16 anim_frame;
     u16 tiles_per_frame;
@@ -83,9 +85,9 @@ struct NGGraphic {
     s16 src_offset_y;
 
     /* Precomputed values for fast tile lookup (avoids division in inner loop) */
-    u8 src_tiles_w;     /* Source width in tiles */
-    u8 src_tiles_h;     /* Source height in tiles */
-    u16 effective_base; /* base_tile + (anim_frame * tiles_per_frame) */
+    u16 src_tiles_w;    /* Source width in tiles */
+    u16 src_tiles_h;    /* Source height in tiles */
+    u32 effective_base; /* base_tile + (anim_frame * tiles_per_frame) */
 
     /* Tile mode and 9-slice */
     NGGraphicTileMode tile_mode;
@@ -120,7 +122,7 @@ struct NGGraphic {
 
     /* Cache for change detection */
     struct {
-        u16 last_base_tile;
+        u32 last_base_tile;
         u16 last_anim_frame;
         u8 last_palette;
         u8 last_flip;
@@ -306,8 +308,8 @@ static void rebuild_render_order(void) {
  * Uses precomputed src_tiles_w/h and effective_base to avoid division/multiply in inner loop.
  */
 static void get_tile_column_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 *out_attr) {
-    u8 src_tiles_w = g->src_tiles_w;
-    u8 src_tiles_h = g->src_tiles_h;
+    u16 src_tiles_w = g->src_tiles_w;
+    u16 src_tiles_h = g->src_tiles_h;
 
     /* Apply source offset (in tiles) with proper negative handling */
     s16 offset_col = g->src_offset_x >> TILE_SHIFT;
@@ -317,52 +319,83 @@ static void get_tile_column_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u
     s16 temp_col = (s16)(((s16)col + offset_col) % (s16)src_tiles_w);
     s16 temp_row = (s16)(((s16)row + offset_row) % (s16)src_tiles_h);
     if (temp_col < 0)
-        temp_col += src_tiles_w;
+        temp_col += (s16)src_tiles_w;
     if (temp_row < 0)
-        temp_row += src_tiles_h;
-    u8 src_col = (u8)temp_col;
-    u8 src_row = (u8)temp_row;
+        temp_row += (s16)src_tiles_h;
+    u16 src_col = (u16)temp_col;
+    u16 src_row = (u16)temp_row;
 
     /* Apply flip to source coordinates */
     if (g->flip & NG_GRAPHIC_FLIP_H) {
-        src_col = (u8)(src_tiles_w - 1 - src_col);
+        src_col = (u16)(src_tiles_w - 1 - src_col);
     }
     if (g->flip & NG_GRAPHIC_FLIP_V) {
-        src_row = (u8)(src_tiles_h - 1 - src_row);
+        src_row = (u16)(src_tiles_h - 1 - src_row);
     }
 
-    /* Column-major: tile = effective_base + col * height + row */
-    /* effective_base already includes base_tile + frame_offset */
-    u16 tile = (u16)(g->effective_base + (src_col * src_tiles_h) + src_row);
+    /* Column-major: tile = effective_base + col * height + row (20-bit) */
+    u32 tile20 = g->effective_base + (u32)src_col * src_tiles_h + src_row;
 
-    /* Build attributes: palette + native flip bits */
+    /* Build attributes: palette + upper 4 tile bits + native flip bits */
     u8 hw_h_flip = (g->flip & NG_GRAPHIC_FLIP_H) ? 1 : 0;
     u8 hw_v_flip = (g->flip & NG_GRAPHIC_FLIP_V) ? 1 : 0;
 
-    u8 pal = g->tile_to_palette ? g->tile_to_palette[tile & 0xFFF] : g->palette;
-    u16 attr = (u16)(((u16)pal << 8) | (hw_v_flip << 1) | hw_h_flip);
+    u8 pal = (g->tile_to_palette && (tile20 & 0xFFF) < g->tile_to_palette_count)
+                 ? g->tile_to_palette[tile20 & 0xFFF]
+                 : g->palette;
+    u16 attr =
+        (u16)(((u16)pal << 8) | (((tile20 >> 16) & 0x0Fu) << 4) | (hw_v_flip << 1) | hw_h_flip);
 
-    *out_tile = tile;
+    *out_tile = (u16)tile20;
     *out_attr = attr;
 }
 
 /**
- * Get tile and attributes for row-major tilemap (terrain, UI).
- * Uses precomputed src_tiles_w/h and effective_base to avoid division/multiply in inner loop.
+ * Decode a 16-bit terrain tilemap entry into NeoGeo SCB1 (tile_lo, attr).
+ */
+static inline void decode_tilemap16_entry(u16 entry, u32 base_tile, const u8 *tile_to_palette,
+                                          u16 pal_count, u8 default_pal, u8 flip_xor, u16 *out_tile,
+                                          u16 *out_attr) {
+    u16 tile_offset = entry & NG_TILE_MASK;
+    if (tile_offset == NG_TILE_EMPTY) {
+        *out_tile = 0;
+        *out_attr = 0;
+        return;
+    }
+
+    u32 tile20 = base_tile + tile_offset;
+    u8 pal =
+        (tile_to_palette && tile_offset < pal_count) ? tile_to_palette[tile_offset] : default_pal;
+    u16 attr = (u16)(((u16)pal << 8) | (((tile20 >> 16) & 0x0Fu) << 4));
+    if (entry & NG_TILE_HFLIP)
+        attr |= 0x01;
+    if (entry & NG_TILE_VFLIP)
+        attr |= 0x02;
+    if (entry & NG_TILE_AUTOANIM_4)
+        attr |= 0x04;
+    if (entry & NG_TILE_AUTOANIM_8)
+        attr |= 0x08;
+    attr ^= flip_xor;
+
+    *out_tile = (u16)tile20;
+    *out_attr = attr;
+}
+
+/**
+ * Get tile and attributes for row-major tilemap (visual assets, terrain, UI).
+ * Uses precomputed src_tiles_w/h and frame_scb1/effective_base.
  */
 static void get_tile_row_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 *out_attr) {
-    if (!g->tilemap && !g->tilemap8) {
+    if (!g->frame_scb1 && !g->tilemap16) {
         get_tile_column_major(g, col, row, out_tile, out_attr);
         return;
     }
 
-    u8 src_tiles_w = g->src_tiles_w;
-    u8 src_tiles_h = g->src_tiles_h;
+    u16 src_tiles_w = g->src_tiles_w;
+    u16 src_tiles_h = g->src_tiles_h;
 
-    /* Mirror the graphic by reading its columns (or rows) in reverse and
-     * flipping each tile. Without this a tilemap-backed actor cannot face the
-     * other way: only the per-tile flip bits baked into the tilemap applied,
-     * and NGGraphicSetFlip did nothing at all. */
+    /* Mirror the graphic by reading its columns/rows in reverse and toggling
+     * each tile's hardware flip bit. */
     if (g->flip & NG_GRAPHIC_FLIP_H) {
         col = (u8)(g->num_cols - 1 - col);
     }
@@ -380,7 +413,8 @@ static void get_tile_row_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 
 
     /* Clip mode: check bounds */
     if (g->tile_mode == NG_GRAPHIC_TILE_CLIP) {
-        if (temp_col < 0 || temp_col >= src_tiles_w || temp_row < 0 || temp_row >= src_tiles_h) {
+        if (temp_col < 0 || temp_col >= (s16)src_tiles_w || temp_row < 0 ||
+            temp_row >= (s16)src_tiles_h) {
             *out_tile = 0;
             *out_attr = 0;
             return;
@@ -390,66 +424,35 @@ static void get_tile_row_major(NGGraphic *g, u8 col, u8 row, u16 *out_tile, u16 
         temp_col = temp_col % (s16)src_tiles_w;
         temp_row = temp_row % (s16)src_tiles_h;
         if (temp_col < 0)
-            temp_col += src_tiles_w;
+            temp_col += (s16)src_tiles_w;
         if (temp_row < 0)
-            temp_row += src_tiles_h;
+            temp_row += (s16)src_tiles_h;
     }
 
     /* Row-major: index = row * width + col */
-    u16 idx = (u16)((u16)temp_row * src_tiles_w + (u16)temp_col);
+    u32 idx = (u32)(u16)temp_row * src_tiles_w + (u16)temp_col;
 
-    u16 tile;
-    u8 pal;
+    u8 flip_xor = (u8)(((g->flip & NG_GRAPHIC_FLIP_H) ? 0x01 : 0) |
+                       ((g->flip & NG_GRAPHIC_FLIP_V) ? 0x02 : 0));
 
-    if (g->tilemap8) {
-        /* 8-bit tilemap (terrain): simple index lookup, native orientation */
-        u8 tile_idx = g->tilemap8[idx];
-        tile = g->effective_base + tile_idx;
-        pal = g->tile_to_palette ? g->tile_to_palette[tile_idx] : g->palette;
-
-        u16 attr = (u16)((u16)pal << 8);
-        if (g->flip & NG_GRAPHIC_FLIP_H)
-            attr |= 0x01;
-        if (g->flip & NG_GRAPHIC_FLIP_V)
-            attr |= 0x02;
-        *out_tile = tile;
-        *out_attr = attr;
+    if (g->frame_scb1) {
+        u32 entry = g->frame_scb1[idx];
+        u16 tile_lo = NG_SCB1_TILE_LO(entry);
+        u16 attr_lo = NG_SCB1_ATTR_LO(entry);
+        if (tile_lo == 0 && (attr_lo & 0xF0) == 0) {
+            *out_tile = 0;
+            *out_attr = 0;
+            return;
+        }
+        *out_tile = tile_lo;
+        *out_attr = (u16)(((u16)g->palette << 8) | (attr_lo ^ flip_xor));
         return;
     }
 
-    /* 16-bit tilemap with flip flags */
-    u16 entry = g->tilemap[idx];
-
-    /* Extract tile offset and add to effective_base (includes frame offset) */
-    u16 tile_offset = entry & 0x0FFF; /* NG_TILE_MASK */
-    tile = (u16)(g->effective_base + tile_offset);
-
-    /* Build attributes from tilemap flip flags */
-    pal = g->tile_to_palette ? g->tile_to_palette[tile_offset] : g->palette;
-    u16 attr = (u16)((u16)pal << 8);
-
-    /* Apply tilemap flip flags */
-    if (entry & 0x8000)
-        attr |= 0x01; /* NG_TILE_HFLIP -> hw h_flip */
-    if (entry & 0x4000)
-        attr |= 0x02; /* NG_TILE_VFLIP -> hw v_flip */
-
-    /* Then the graphic's own flip, toggling rather than setting so a tile
-     * already mirrored in the tilemap ends up the right way round. */
-    if (g->flip & NG_GRAPHIC_FLIP_H)
-        attr ^= 0x01;
-    if (g->flip & NG_GRAPHIC_FLIP_V)
-        attr ^= 0x02;
-
-    *out_tile = tile;
-    *out_attr = attr;
+    decode_tilemap16_entry(g->tilemap16[idx], g->effective_base, g->tile_to_palette,
+                           g->tile_to_palette_count, g->palette, flip_xor, out_tile, out_attr);
 }
 
-/**
- * Fast path for simple animated sprites with 16-bit tilemaps.
- * Conditions: has tilemap, no source offset, no flip, no tile_to_palette.
- * This covers the common case of animated sprites like the ball.
- */
 /* At most 2 blank guard rows after num_rows are ever sampled by hardware even
  * when shrunk vertically to 33% scale (saves up to 56 VRAM writes/column vs
  * clearing all the way to row 32). */
@@ -462,51 +465,40 @@ static inline u8 scb1_pad_words(u8 rows_written) {
     return (u8)(rem * 2);
 }
 
+/**
+ * Fast path for visual assets with pre-packed 32-bit SCB1 tilemaps.
+ * Zero branches, zero bit-testing, full 20-bit tile & flip & auto-anim support.
+ */
 static void flush_tiles_tilemap_fast(NGGraphic *g) {
     NG_VRAM_DECLARE_BASE();
 
     u16 first_sprite = g->hw_sprite_first;
-    u8 src_tiles_w = g->src_tiles_w;
-    u8 src_tiles_h = g->src_tiles_h;
+    u16 src_tiles_w = g->src_tiles_w;
+    u16 src_tiles_h = g->src_tiles_h;
     u8 num_rows = g->num_rows;
-    u16 effective_base = g->effective_base;
-    const u16 *tilemap = g->tilemap;
+    const u32 *frame_map = g->frame_scb1;
     u16 base_attr = (u16)((u16)g->palette << 8);
     u8 need_pad = (g->cache.last_pad_rows != num_rows);
 
-    u8 src_col = 0;
+    u16 src_col = 0;
     for (u8 col = 0; col < g->num_cols; col++) {
         /* Set VRAM address for this sprite column (SCB1 base + sprite * 64) */
         NG_VRAM_SETUP_FAST(NG_SCB1_BASE + ((first_sprite + col) * 64), 1);
 
-        /* Walk the row-major tilemap incrementally: idx = src_row * width +
-         * src_col, advanced by width per row and rewound when the source
-         * wraps. Avoids a modulo and a multiply per tile. */
+        /* Walk the row-major tilemap incrementally without division or multiply */
         u16 idx = src_col;
-        u8 src_row = 0;
+        u16 src_row = 0;
         for (u8 row = 0; row < num_rows; row++) {
-            u16 entry = tilemap[idx];
-
-            /* Extract tile and compute final tile index */
-            u16 tile = (u16)(effective_base + (entry & 0x0FFF));
-
-            /* Build attr from tilemap flip flags */
-            u16 attr = base_attr;
-            if (entry & 0x8000)
-                attr |= 0x01; /* h_flip */
-            if (entry & 0x4000)
-                attr |= 0x02; /* v_flip */
-
-            /* Write tile and attr (auto-increment handles addressing) */
-            NG_VRAM_WRITE_FAST(tile);
-            NG_VRAM_WRITE_FAST(attr);
+            u32 entry = frame_map[idx];
+            NG_VRAM_WRITE_FAST((u16)(entry >> 16));
+            NG_VRAM_WRITE_FAST((u16)(base_attr | (u16)entry));
 
             src_row++;
             if (src_row == src_tiles_h) {
                 src_row = 0;
                 idx = src_col;
             } else {
-                idx += src_tiles_w;
+                idx = (u16)(idx + src_tiles_w);
             }
         }
 
@@ -526,19 +518,17 @@ static void flush_tiles_tilemap_fast(NGGraphic *g) {
 }
 
 /**
- * Write tiles for column-major sources (no tilemap): actors and backdrops.
- * The source offset is wrapped once per flush (one division) and rows and
- * columns then wrap incrementally, instead of two divisions per tile in the
- * generic per-tile lookup.
+ * Write tiles for column-major sources (no tilemap): raw procedural graphics.
  */
 static void flush_tiles_column_major(NGGraphic *g) {
     NG_VRAM_DECLARE_BASE();
 
     u16 first_sprite = g->hw_sprite_first;
-    u8 src_tiles_w = g->src_tiles_w;
-    u8 src_tiles_h = g->src_tiles_h;
+    u8 src_tiles_w = (u8)g->src_tiles_w;
+    u8 src_tiles_h = (u8)g->src_tiles_h;
     u8 num_rows = g->num_rows;
     const u8 *tile_to_palette = g->tile_to_palette;
+    u16 pal_count = g->tile_to_palette_count;
 
     u8 flip_h = (g->flip & NG_GRAPHIC_FLIP_H) != 0;
     u8 flip_v = (g->flip & NG_GRAPHIC_FLIP_V) != 0;
@@ -555,21 +545,21 @@ static void flush_tiles_column_major(NGGraphic *g) {
         u8 eff_col = flip_h ? (u8)(src_tiles_w - 1 - src_col) : src_col;
 
         /* Column-major: tile = effective_base + col * height + row */
-        u16 col_base = (u16)(g->effective_base + (u16)(eff_col * src_tiles_h));
+        u32 col_base = g->effective_base + (u32)((u16)eff_col * src_tiles_h);
 
         NG_VRAM_SETUP_FAST(NG_SCB1_BASE + ((first_sprite + col) * 64), 1);
 
         u8 src_row = start_row;
         for (u8 row = 0; row < num_rows; row++) {
             u8 eff_row = flip_v ? (u8)(src_tiles_h - 1 - src_row) : src_row;
-            u16 tile = (u16)(col_base + eff_row);
+            u32 tile20 = col_base + eff_row;
 
-            u16 attr = base_attr;
-            if (tile_to_palette) {
-                attr = (u16)(((u16)tile_to_palette[tile & 0xFFF] << 8) | (u8)base_attr);
+            u16 attr = (u16)(base_attr | (((tile20 >> 16) & 0x0Fu) << 4));
+            if (tile_to_palette && (tile20 & 0xFFF) < pal_count) {
+                attr = (u16)(((u16)tile_to_palette[tile20 & 0xFFF] << 8) | (u8)attr);
             }
 
-            NG_VRAM_WRITE_FAST(tile);
+            NG_VRAM_WRITE_FAST((u16)tile20);
             NG_VRAM_WRITE_FAST(attr);
 
             src_row++;
@@ -596,22 +586,20 @@ static void flush_tiles_column_major(NGGraphic *g) {
  * Uses fast path when possible, falls back to generic path otherwise.
  */
 static void flush_tiles_standard(NGGraphic *g) {
-    /* Fast path: 16-bit tilemaps without offsets or per-tile palettes.
-     * The row-major lookup ignores g->flip (only tilemap entry flip flags
-     * apply), so flipped graphics take this path with identical output. */
-    if (g->tilemap && !g->tile_to_palette && g->src_offset_x == 0 && g->src_offset_y == 0 &&
+    /* Fast path: pre-packed SCB1 visual assets without offsets or flip */
+    if (g->frame_scb1 && g->src_offset_x == 0 && g->src_offset_y == 0 &&
         g->flip == NG_GRAPHIC_FLIP_NONE) {
         flush_tiles_tilemap_fast(g);
         return;
     }
 
     /* Column-major sources (no tilemap) have their own divide-free loop */
-    if (!g->tilemap && !g->tilemap8) {
+    if (!g->frame_scb1 && !g->tilemap16) {
         flush_tiles_column_major(g);
         return;
     }
 
-    /* Generic path: row-major tilemaps with source offset or per-tile palettes */
+    /* Generic path: row-major tilemaps with flip, offset, or per-tile palettes */
     NG_VRAM_DECLARE_BASE();
     u16 first_sprite = g->hw_sprite_first;
     u8 need_pad = (g->cache.last_pad_rows != g->num_rows);
@@ -829,7 +817,7 @@ static void flush_infinite_scroll(NGGraphic *g) {
         tile_width = 1;
 
     /* Calculate how many columns are actually visible at current scale */
-    u8 visible_cols = calc_visible_cols(g->num_cols, g->src_tiles_w, tile_width);
+    u8 visible_cols = calc_visible_cols(g->num_cols, (u8)g->src_tiles_w, tile_width);
 
     /* First draw or tiles invalidated - write tiles once */
     if (!g->tiles_loaded) {
@@ -867,7 +855,7 @@ static void flush_infinite_scroll(NGGraphic *g) {
         tile_width = (s16)((TILE_SIZE * g->scale) >> 8);
         if (tile_width < 1)
             tile_width = 1;
-        visible_cols = calc_visible_cols(g->num_cols, g->src_tiles_w, tile_width);
+        visible_cols = calc_visible_cols(g->num_cols, (u8)g->src_tiles_w, tile_width);
 
         /* SCB2: Update shrink for visible columns */
         NGSpriteShrinkSet(g->hw_sprite_first, visible_cols, scale_to_shrink_val(g->scale));
@@ -926,52 +914,51 @@ static void flush_infinite_scroll(NGGraphic *g) {
  *            column may hold stale data (full reload); cycling updates reuse
  *            the pad written by the initial load.
  */
-static void load_tilemap8_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 pad) {
-    u8 src_tiles_w = g->src_tiles_w;
-    u8 src_tiles_h = g->src_tiles_h;
+static void load_tilemap16_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 pad) {
+    u16 src_tiles_w = g->src_tiles_w;
+    u16 src_tiles_h = g->src_tiles_h;
     u8 num_rows = g->num_rows;
 
     /* Off-map column (clip mode): clear it in one stream */
     if (src_col < 0 || src_col >= (s16)src_tiles_w) {
         NG_VRAM_DECLARE_BASE();
         NG_VRAM_SETUP_FAST(NG_SCB1_BASE + (sprite_idx * 64), 1);
-        NG_VRAM_CLEAR_FAST(pad ? 64 : (u16)(num_rows * 2));
+        NG_VRAM_CLEAR_FAST(pad ? (u16)((num_rows * 2) + scb1_pad_words(num_rows))
+                               : (u16)(num_rows * 2));
         return;
     }
 
-    u16 effective_base = g->effective_base;
-    const u8 *tilemap8 = g->tilemap8;
+    u32 effective_base = g->effective_base;
+    const u16 *tilemap16 = g->tilemap16;
     const u8 *tile_to_palette = g->tile_to_palette;
+    u16 pal_count = g->tile_to_palette_count;
     u8 default_pal = g->palette;
     s16 src_row_offset = g->src_offset_y >> TILE_SHIFT;
     u8 topmost = g->scroll_topmost;
 
-    NGSpriteTileBegin(sprite_idx);
+    NG_VRAM_DECLARE_BASE();
+    NG_VRAM_SETUP_FAST(NG_SCB1_BASE + (sprite_idx * 64), 1);
 
-    /* Write tiles in Y cycling order: slot scroll_topmost contains display
-     * row 0 (top of visible area). Walk display_row and the row-major index
-     * incrementally instead of a modulo and a multiply per slot. */
+    /* Write tiles in Y cycling order: slot scroll_topmost contains display row 0. */
     u8 display_row = (u8)(num_rows - topmost);
     if (display_row == num_rows)
         display_row = 0;
 
-    /* Index of (display_row 0, src_col); congruent mod 2^16 even while the
-     * row is out of bounds, and exact whenever it is dereferenced. */
-    u16 base_idx = (u16)((u16)((s16)src_row_offset * (s16)src_tiles_w) + (u16)src_col);
-    u16 idx = (u16)(base_idx + (u16)display_row * src_tiles_w);
+    u32 base_idx = (u32)((s32)src_row_offset * (s32)src_tiles_w + (s32)src_col);
+    u32 idx = base_idx + (u32)display_row * src_tiles_w;
 
     for (u8 slot = 0; slot < num_rows; slot++) {
         s16 src_row = (s16)display_row + src_row_offset;
 
-        /* Clip mode: check bounds */
         if (src_row < 0 || src_row >= (s16)src_tiles_h) {
-            NGSpriteTileWriteEmpty();
+            NG_VRAM_WRITE_FAST(0);
+            NG_VRAM_WRITE_FAST(0);
         } else {
-            u8 tile_idx = tilemap8[idx];
-            u16 tile = effective_base + tile_idx;
-            u8 pal = tile_to_palette ? tile_to_palette[tile_idx] : default_pal;
-
-            NGSpriteTileWrite(tile, pal, 0, 0);
+            u16 tile, attr;
+            decode_tilemap16_entry(tilemap16[idx], effective_base, tile_to_palette, pal_count,
+                                   default_pal, 0, &tile, &attr);
+            NG_VRAM_WRITE_FAST(tile);
+            NG_VRAM_WRITE_FAST(attr);
         }
 
         display_row++;
@@ -986,62 +973,44 @@ static void load_tilemap8_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 p
     if (pad) {
         u8 pad_w = scb1_pad_words(num_rows);
         if (pad_w) {
-            NG_VRAM_DECLARE_BASE();
             NG_VRAM_CLEAR_FAST(pad_w);
         }
     }
 }
 
-/**
- * Update a single row of tiles across all columns.
- * Used for efficient Y-scroll updates instead of reloading entire columns.
- * Only writes one tile per column - O(columns) instead of O(columns × rows).
- *
- * @param g          The graphic
- * @param src_row    Source row in tilemap to read from
- * @param slot       Tile slot within sprite columns to write to (0 to num_rows-1)
- */
-static void update_tilemap8_row(NGGraphic *g, s16 src_row, u8 slot) {
+static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot) {
     NG_VRAM_DECLARE_BASE();
 
-    u8 src_tiles_w = g->src_tiles_w;
+    u16 src_tiles_w = g->src_tiles_w;
     u8 num_cols = g->num_cols;
-    u16 effective_base = g->effective_base;
-    const u8 *tilemap8 = g->tilemap8;
+    u32 effective_base = g->effective_base;
+    const u16 *tilemap16 = g->tilemap16;
     const u8 *tile_to_palette = g->tile_to_palette;
+    u16 pal_count = g->tile_to_palette_count;
     u8 default_pal = g->palette;
 
     s16 cur_tile_col = g->src_offset_x >> TILE_SHIFT;
 
     /* The row bounds check and row base index are invariant across columns */
     u8 row_in_bounds = (src_row >= 0 && src_row < (s16)g->src_tiles_h);
-    u16 row_base = row_in_bounds ? (u16)((u16)src_row * src_tiles_w) : 0;
+    u32 row_base = row_in_bounds ? ((u32)(u16)src_row * src_tiles_w) : 0;
 
     /* Sprite offset cycles by one per column (mod num_cols) */
     u8 sprite_offset = g->scroll_leftmost;
 
-    /* For each screen column, update the tile at the specified slot */
     for (u8 col = 0; col < num_cols; col++) {
         u16 sprite_idx = g->hw_sprite_first + sprite_offset;
-
-        /* Calculate source column */
         s16 src_col = cur_tile_col + col;
 
-        /* Set VRAM address for this specific tile slot */
-        /* SCB1: sprite * 64 words + slot * 2 words */
         NG_VRAM_SETUP_FAST(NG_SCB1_BASE + (sprite_idx * 64) + (slot * 2), 1);
 
-        /* Clip mode: check bounds */
         if (!row_in_bounds || src_col < 0 || src_col >= (s16)src_tiles_w) {
-            /* Write empty tile */
             NG_VRAM_WRITE_FAST(0);
             NG_VRAM_WRITE_FAST(0);
         } else {
-            u8 tile_idx = tilemap8[row_base + (u16)src_col];
-            u16 tile = effective_base + tile_idx;
-            u8 pal = tile_to_palette ? tile_to_palette[tile_idx] : default_pal;
-            u16 attr = (u16)((u16)pal << 8);
-
+            u16 tile, attr;
+            decode_tilemap16_entry(tilemap16[row_base + (u16)src_col], effective_base,
+                                   tile_to_palette, pal_count, default_pal, 0, &tile, &attr);
             NG_VRAM_WRITE_FAST(tile);
             NG_VRAM_WRITE_FAST(attr);
         }
@@ -1089,7 +1058,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
         u8 need_pad = (g->cache.last_pad_rows != g->num_rows);
         for (u8 col = 0; col < g->num_cols; col++) {
             s16 src_col = cur_tile_col + col;
-            load_tilemap8_column(g, g->hw_sprite_first + col, src_col, need_pad);
+            load_tilemap16_column(g, g->hw_sprite_first + col, src_col, need_pad);
         }
         g->cache.last_pad_rows = g->num_rows;
 
@@ -1141,7 +1110,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
             g->scroll_topmost = 0;
             g->scroll_leftmost = 0;
             for (u8 col = 0; col < g->num_cols; col++) {
-                load_tilemap8_column(g, g->hw_sprite_first + col, (s16)(cur_tile_col + col), 0);
+                load_tilemap16_column(g, g->hw_sprite_first + col, (s16)(cur_tile_col + col), 0);
             }
             g->scroll_last_px = cur_tile_col;
             g->scroll_last_row = cur_tile_row;
@@ -1170,7 +1139,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
                 u8 slot = g->scroll_topmost;
 
                 /* Update just this row across all columns */
-                update_tilemap8_row(g, src_row, slot);
+                update_tilemap16_row(g, src_row, slot);
 
                 /* Advance topmost (row that was at top scrolled out) */
                 g->scroll_topmost++;
@@ -1190,7 +1159,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
                 s16 src_row = cur_tile_row - i;
 
                 /* Update just this row across all columns */
-                update_tilemap8_row(g, src_row, g->scroll_topmost);
+                update_tilemap16_row(g, src_row, g->scroll_topmost);
             }
         }
         g->scroll_last_row = cur_tile_row;
@@ -1210,7 +1179,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
                 u16 spr = g->hw_sprite_first + sprite_offset;
                 s16 new_col = (s16)(last_tile_col + (s16)g->num_cols + i);
 
-                load_tilemap8_column(g, spr, new_col, 0);
+                load_tilemap16_column(g, spr, new_col, 0);
 
                 g->scroll_leftmost++;
                 if (g->scroll_leftmost == g->num_cols) {
@@ -1230,7 +1199,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
                 u16 spr = g->hw_sprite_first + sprite_offset;
                 s16 new_col = cur_tile_col - i;
 
-                load_tilemap8_column(g, spr, new_col, 0);
+                load_tilemap16_column(g, spr, new_col, 0);
             }
         }
         g->scroll_last_px = cur_tile_col;
@@ -1298,8 +1267,8 @@ static void flush_graphic(NGGraphic *g) {
         return;
     }
 
-    /* Tilemap8 with CLIP mode uses cycling buffer for efficient scrolling */
-    if (g->tilemap8 && g->tile_mode == NG_GRAPHIC_TILE_CLIP) {
+    /* 16-bit tilemap with CLIP mode uses cycling buffer for efficient scrolling */
+    if (g->tilemap16 && g->tile_mode == NG_GRAPHIC_TILE_CLIP) {
         flush_tilemap_scroll(g);
         return;
     }
@@ -1478,9 +1447,11 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     g->base_tile = 0;
     g->src_width = config->width;
     g->src_height = config->height;
-    g->tilemap = NULL;
-    g->tilemap8 = NULL;
+    g->scb1_map = NULL;
+    g->frame_scb1 = NULL;
+    g->tilemap16 = NULL;
     g->tile_to_palette = NULL;
+    g->tile_to_palette_count = 0;
     g->palette = 0;
     g->anim_frame = 0;
     g->tiles_per_frame = 0;
@@ -1525,7 +1496,7 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     g->culled = 0;
 
     /* Invalidate cache */
-    g->cache.last_base_tile = 0xFFFF;
+    g->cache.last_base_tile = 0xFFFFFFFFu;
     g->cache.last_anim_frame = 0xFFFF;
     g->cache.last_palette = 0xFF;
     g->cache.last_flip = 0xFF;
@@ -1570,15 +1541,19 @@ void NGGraphicSetSource(NGGraphic *g, const NGVisualAsset *asset, u8 palette) {
     g->base_tile = asset->base_tile;
     g->src_width = asset->width_pixels;
     g->src_height = asset->height_pixels;
-    g->tilemap = asset->tilemap;
-    g->tilemap8 = NULL;
+    g->scb1_map = asset->tilemap;
+    g->tilemap16 = NULL;
+    g->tile_to_palette = NULL;
+    g->tile_to_palette_count = 0;
     g->palette = palette;
     g->tiles_per_frame = asset->tiles_per_frame;
+    g->anim_frame = 0;
 
-    /* Precompute tile dimensions and effective base (avoids division/multiply in inner loop) */
-    g->src_tiles_w = pixels_to_tiles(asset->width_pixels);
-    g->src_tiles_h = pixels_to_tiles(asset->height_pixels);
-    g->effective_base = (u16)(asset->base_tile + g->anim_frame * asset->tiles_per_frame);
+    /* Precompute tile dimensions and current frame slice */
+    g->src_tiles_w = asset->width_tiles;
+    g->src_tiles_h = asset->height_tiles;
+    g->frame_scb1 = asset->tilemap;
+    g->effective_base = asset->base_tile;
 
     g->dirty |= DIRTY_SOURCE;
 
@@ -1588,65 +1563,51 @@ void NGGraphicSetSource(NGGraphic *g, const NGVisualAsset *asset, u8 palette) {
     }
 }
 
-void NGGraphicSetSourceRaw(NGGraphic *g, u16 base_tile, u16 src_width, u16 src_height, u8 palette) {
+void NGGraphicSetSourceRaw(NGGraphic *g, u32 base_tile, u16 src_width, u16 src_height, u8 palette) {
     if (!g)
         return;
 
     g->base_tile = base_tile;
     g->src_width = src_width;
     g->src_height = src_height;
-    g->tilemap = NULL;
-    g->tilemap8 = NULL;
+    g->scb1_map = NULL;
+    g->frame_scb1 = NULL;
+    g->tilemap16 = NULL;
+    g->tile_to_palette = NULL;
+    g->tile_to_palette_count = 0;
     g->palette = palette;
+    g->anim_frame = 0;
 
     /* Precompute tile dimensions and effective base */
     g->src_tiles_w = pixels_to_tiles(src_width);
     g->src_tiles_h = pixels_to_tiles(src_height);
     g->tiles_per_frame = (u16)(g->src_tiles_w * g->src_tiles_h);
-    g->effective_base = (u16)(base_tile + g->anim_frame * g->tiles_per_frame);
+    g->effective_base = base_tile;
 
     g->dirty |= DIRTY_SOURCE;
 }
 
-void NGGraphicSetSourceTilemap(NGGraphic *g, u16 base_tile, const u16 *tilemap, u16 map_width,
-                               u16 map_height, const u8 *tile_to_palette, u8 palette) {
+void NGGraphicSetSourceTilemap(NGGraphic *g, u32 base_tile, const u16 *tilemap, u16 map_width,
+                               u16 map_height, const u8 *tile_to_palette, u16 tile_to_palette_count,
+                               u8 palette) {
     if (!g)
         return;
 
     g->base_tile = base_tile;
-    g->tilemap = tilemap;
-    g->tilemap8 = NULL;
-    g->src_width = tiles_to_pixels((u8)map_width);
-    g->src_height = tiles_to_pixels((u8)map_height);
+    g->scb1_map = NULL;
+    g->frame_scb1 = NULL;
+    g->tilemap16 = tilemap;
+    g->src_width = (u16)(map_width << TILE_SHIFT);
+    g->src_height = (u16)(map_height << TILE_SHIFT);
     g->tile_to_palette = tile_to_palette;
+    g->tile_to_palette_count = tile_to_palette_count ? tile_to_palette_count : 256;
     g->palette = palette;
     g->tiles_per_frame = 0;
+    g->anim_frame = 0;
 
     /* Precompute tile dimensions */
-    g->src_tiles_w = (u8)map_width;
-    g->src_tiles_h = (u8)map_height;
-    g->effective_base = base_tile; /* No animation for tilemaps */
-
-    g->dirty |= DIRTY_SOURCE;
-}
-
-void NGGraphicSetSourceTilemap8(NGGraphic *g, u16 base_tile, const u8 *tilemap, u16 map_width,
-                                u16 map_height, const u8 *tile_to_palette, u8 palette) {
-    if (!g)
-        return;
-
-    g->base_tile = base_tile;
-    g->tilemap = NULL;
-    g->tilemap8 = tilemap;
-    g->src_width = tiles_to_pixels((u8)map_width);
-    g->src_height = tiles_to_pixels((u8)map_height);
-    g->tile_to_palette = tile_to_palette;
-    g->palette = palette;
-    g->tiles_per_frame = 0;
-
-    /* Precompute tile dimensions */
-    g->src_tiles_w = (u8)map_width;
-    g->src_tiles_h = (u8)map_height;
+    g->src_tiles_w = map_width;
+    g->src_tiles_h = map_height;
     g->effective_base = base_tile; /* No animation for tilemaps */
 
     g->dirty |= DIRTY_SOURCE;
@@ -1679,8 +1640,11 @@ void NGGraphicSetFrame(NGGraphic *g, u16 frame) {
 
     if (g->anim_frame != frame) {
         g->anim_frame = frame;
-        /* Precompute effective base tile (avoids multiply in inner loop) */
-        g->effective_base = (u16)(g->base_tile + frame * g->tiles_per_frame);
+        if (g->scb1_map) {
+            g->frame_scb1 = g->scb1_map + (u32)frame * g->tiles_per_frame;
+        } else {
+            g->effective_base = g->base_tile + (u32)frame * g->tiles_per_frame;
+        }
         g->dirty |= DIRTY_SOURCE;
     }
 }

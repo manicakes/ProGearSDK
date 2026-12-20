@@ -193,7 +193,7 @@ tilemaps:
     source: assets/tilemap_demo_level.tmx
     layer: "Ground"
     tileset: tiles_simple
-    default_palette: 16  # NGPAL_TILES_SIMPLE
+    default_palette: tiles_simple
 
 # Game-specific lighting presets - pre-baked palette variants
 # Night transition with smooth fade animation

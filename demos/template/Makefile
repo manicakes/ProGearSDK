@@ -33,7 +33,7 @@ CFLAGS = $(SDK_CFLAGS) -I$(GEN_DIR)
 
 # === Source Files ===
 GAME_SOURCES = src/main.c
-GAME_OBJECTS = $(BUILD_DIR)/main.o
+GAME_OBJECTS = $(BUILD_DIR)/main.o $(BUILD_DIR)/progear_assets.o
 
 # === ROM Output Files ===
 P_ROM = $(BUILD_DIR)/$(GAME_NAME)-p1.bin
@@ -47,6 +47,7 @@ ELF_FILE = $(BUILD_DIR)/$(GAME_NAME).elf
 
 # Generated files from asset pipeline
 GEN_ASSETS_H = $(GEN_DIR)/progear_assets.h
+GEN_ASSETS_C = $(GEN_DIR)/progear_assets.c
 GEN_C1 = $(GEN_DIR)/sprites-c1.bin
 GEN_C2 = $(GEN_DIR)/sprites-c2.bin
 GEN_V1 = $(GEN_DIR)/audio-v1.bin
@@ -82,9 +83,15 @@ $(GEN_ASSETS_H): $(wildcard $(ASSETS_YAML)) $(wildcard assets/*) $(SDK_ASSETS) $
 		echo "#define _PROGEAR_ASSETS_H_" >> $(GEN_ASSETS_H); \
 		echo "#include <ng_audio.h>" >> $(GEN_ASSETS_H); \
 		echo "#endif" >> $(GEN_ASSETS_H); \
+		echo '#include "progear_assets.h"' > $(GEN_ASSETS_C); \
 	fi
 
+$(GEN_ASSETS_C): $(GEN_ASSETS_H)
+	@test -f $@ || touch $@
+
 # === Compile Game Sources ===
+$(BUILD_DIR)/progear_assets.o: $(GEN_ASSETS_C) $(GEN_ASSETS_H) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILD_DIR)/main.o: src/main.c $(GEN_ASSETS_H) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -94,11 +101,20 @@ $(ELF_FILE): $(GAME_OBJECTS) $(SDK_LIBS) $(SDK_CRT0)
 
 # === ROM Generation ===
 
-# P-ROM (with byte-swap for MAME compatibility)
+# P-ROM (with byte-swap for MAME compatibility; fails if binary exceeds target size)
 $(P_ROM): $(ELF_FILE)
 	$(OBJCOPY) -O binary -S $< $@
 	dd if=$@ of=$@ conv=notrunc,swab status=none
-	truncate -s 128K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=131072 count=0
+	@sz=$$(wc -c < $@); \
+	if [ $$sz -gt 524288 ]; then \
+		echo "Error: P-ROM size ($$sz bytes) exceeds 512KB limit" >&2; exit 1; \
+	elif [ $$sz -le 131072 ]; then \
+		truncate -s 128K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=131072 count=0; \
+	elif [ $$sz -le 262144 ]; then \
+		truncate -s 256K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=262144 count=0; \
+	else \
+		truncate -s 512K $@ 2>/dev/null || dd if=/dev/null of=$@ bs=1 seek=524288 count=0; \
+	fi
 
 # M-ROM (Z80) with audio sample tables
 $(M_ROM): $(SDK_Z80_DRIVER) $(GEN_ASSETS_H) | $(BUILD_DIR)
