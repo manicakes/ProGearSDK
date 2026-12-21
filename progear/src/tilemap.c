@@ -804,27 +804,65 @@ static inline void emit_blend_slot(s16 col, s16 first_col, s16 last_vis, u8 slot
 
 static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
                             const NGDynLightPrepped *prep, const NGColor amb_pal[NG_PAL_SIZE],
-                            u8 band, s16 ref_y, s16 tm_wx, s16 first_col, u8 force_amb) {
+                            u8 band, s16 ref_y, s16 tm_wx, s16 first_col, u8 force_amb,
+                            u8 start_col, u8 col_count) {
     u8 zc = tm->zone_count;
+    u8 full_view = force_amb || col_count == 0 || (start_col == 0 && col_count >= zc);
+    if (!full_view && start_col >= zc)
+        return;
+
+    u8 eff_start = full_view ? 0u : start_col;
+    u8 eff_count = full_view ? zc : col_count;
+    if ((u16)eff_start + eff_count > zc) {
+        eff_count = (u8)(zc - eff_start);
+    }
+
     u8 base_pal = (u8)(tm->zone_base_pal + (band ? zc : 0u));
     u32 prev_mask = force_amb ? 0xFFFFFFFFu : tm->zone_lit_mask[band];
     u32 next_mask = 0;
+
+    /* Compute active slice slot bitmask so partial-viewport updates preserve
+     * dirty-tracking bits outside the slice without touching their palettes. */
+    u32 slice_mask = 0;
+    s16 slice_first = (s16)(first_col + (s16)eff_start);
+    s16 slice_last = (s16)(slice_first + (s16)eff_count - 1);
+    u8 z_start = eff_start;
+    u8 z_end = (u8)(eff_start + eff_count);
+    if (full_view) {
+        slice_mask = (zc >= 32) ? 0xFFFFFFFFu : ((1UL << zc) - 1UL);
+    } else if (tm->zone_width_tiles == 1 && zc >= 4) {
+        u8 s = wrap_zone_slot(slice_first, zc);
+        for (s16 c = slice_first; c <= slice_last; c++) {
+            slice_mask |= (1UL << s);
+            s = next_zone_slot(s, zc);
+        }
+    } else {
+        s16 w = (s16)tm->zone_width_tiles;
+        s16 first_zone =
+            (first_col >= 0) ? (s16)(first_col / w) : (s16) - (((-first_col) + w - 1) / w);
+        u8 s = wrap_zone_slot((s16)(first_zone + (s16)z_start), zc);
+        for (u8 i = z_start; i < z_end; i++) {
+            slice_mask |= (1UL << s);
+            s = next_zone_slot(s, zc);
+        }
+    }
 
     BandLight bl[NG_DYNLIGHT_MAX];
     u8 bl_count = prepare_band_lights(world, ref_y, bl);
 
     /* Fast band-level Y early-out: if no active light can reach ref_y, clear
-     * only previously lit slots back to ambient and skip all column work. */
+     * only previously lit slots within the active slice back to ambient. */
     if (bl_count == 0) {
-        if (prev_mask != 0) {
+        u32 to_clear = prev_mask & slice_mask;
+        if (to_clear != 0) {
             u32 bit = 1UL;
             for (u8 s = 0; s < zc; s++, bit <<= 1) {
-                if (prev_mask & bit) {
+                if (to_clear & bit) {
                     NGPalQueueSet((u8)(base_pal + s), amb_pal);
                 }
             }
         }
-        tm->zone_lit_mask[band] = 0;
+        tm->zone_lit_mask[band] &= ~slice_mask;
         return;
     }
 
@@ -835,9 +873,8 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
          * 32px midpoint in 3D (guaranteeing <= 3 keys per bullet with zero
          * brightness ripple), while intermediate 16px columns write directly
          * into VBlank staging slots via inline SWAR RGB5 midpoint blending. */
-        s16 first_key = (s16)(first_col & ~3);
-        s16 last_vis = (s16)(first_col + (s16)zc - 1);
-        s16 last_key = (s16)((last_vis + 3) & ~3);
+        s16 first_key = (s16)(slice_first & ~3);
+        s16 last_key = (s16)((slice_last + 3) & ~3);
 
         NGColor key_buf[2][NG_PAL_SIZE];
         NGColor mid_buf[NG_PAL_SIZE];
@@ -849,7 +886,9 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
         u8 prev_lit = band_point_lit(bl, bl_count, kx);
         const NGColor *prev_pal = amb_pal;
         if (prev_lit) {
-            NGColor *dst = (first_key >= first_col) ? NGPalQueueAlloc((u8)(base_pal + slot)) : NULL;
+            NGColor *dst = (first_key >= slice_first && first_key <= slice_last)
+                               ? NGPalQueueAlloc((u8)(base_pal + slot))
+                               : NULL;
             if (dst) {
                 NGDynLightComputePrepped(world, prep, kx, ref_y, dst);
                 prev_pal = dst;
@@ -857,11 +896,11 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
             } else {
                 NGDynLightComputePrepped(world, prep, kx, ref_y, key_buf[prev_buf]);
                 prev_pal = key_buf[prev_buf];
-                emit_zone_slot(first_key, first_col, last_vis, slot, base_pal, 1, prev_pal, amb_pal,
-                               prev_mask, &next_mask);
+                emit_zone_slot(first_key, slice_first, slice_last, slot, base_pal, 1, prev_pal,
+                               amb_pal, prev_mask, &next_mask);
             }
         } else {
-            emit_zone_slot(first_key, first_col, last_vis, slot, base_pal, 0, amb_pal, amb_pal,
+            emit_zone_slot(first_key, slice_first, slice_last, slot, base_pal, 0, amb_pal, amb_pal,
                            prev_mask, &next_mask);
         }
 
@@ -878,7 +917,9 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
             u8 curr_lit = band_point_lit(bl, bl_count, kx);
             const NGColor *curr_pal = amb_pal;
             if (curr_lit) {
-                NGColor *dst = (kc <= last_vis) ? NGPalQueueAlloc((u8)(base_pal + s4)) : NULL;
+                NGColor *dst = (kc >= slice_first && kc <= slice_last)
+                                   ? NGPalQueueAlloc((u8)(base_pal + s4))
+                                   : NULL;
                 if (dst) {
                     NGDynLightComputePrepped(world, prep, kx, ref_y, dst);
                     curr_pal = dst;
@@ -886,11 +927,11 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
                 } else {
                     NGDynLightComputePrepped(world, prep, kx, ref_y, key_buf[curr_buf]);
                     curr_pal = key_buf[curr_buf];
-                    emit_zone_slot(kc, first_col, last_vis, s4, base_pal, 1, curr_pal, amb_pal,
+                    emit_zone_slot(kc, slice_first, slice_last, s4, base_pal, 1, curr_pal, amb_pal,
                                    prev_mask, &next_mask);
                 }
             } else {
-                emit_zone_slot(kc, first_col, last_vis, s4, base_pal, 0, amb_pal, amb_pal,
+                emit_zone_slot(kc, slice_first, slice_last, s4, base_pal, 0, amb_pal, amb_pal,
                                prev_mask, &next_mask);
             }
 
@@ -905,7 +946,7 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
 
             if (span_lit) {
                 s16 mc = (s16)(kc - 2);
-                NGColor *mdst = (mc >= first_col && mc <= last_vis)
+                NGColor *mdst = (mc >= slice_first && mc <= slice_last)
                                     ? NGPalQueueAlloc((u8)(base_pal + s2))
                                     : NULL;
                 NGColor *mtgt = mdst ? mdst : mid_buf;
@@ -917,32 +958,32 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
                 if (mdst) {
                     next_mask |= (1UL << s2);
                 } else {
-                    emit_zone_slot(mc, first_col, last_vis, s2, base_pal, 1, mtgt, amb_pal,
+                    emit_zone_slot(mc, slice_first, slice_last, s2, base_pal, 1, mtgt, amb_pal,
                                    prev_mask, &next_mask);
                 }
 
                 /* Emit kc - 3 (1/4) and kc - 1 (3/4); on outer ambient tails skip the
                  * invisible 25%-of-tail outermost quarter column for crisper falloff. */
                 if (prev_lit || refine_mid) {
-                    emit_blend_slot((s16)(kc - 3), first_col, last_vis, s1, base_pal, prev_pal,
+                    emit_blend_slot((s16)(kc - 3), slice_first, slice_last, s1, base_pal, prev_pal,
                                     mtgt, &next_mask);
                 } else {
-                    emit_zone_slot((s16)(kc - 3), first_col, last_vis, s1, base_pal, 0, amb_pal,
+                    emit_zone_slot((s16)(kc - 3), slice_first, slice_last, s1, base_pal, 0, amb_pal,
                                    amb_pal, prev_mask, &next_mask);
                 }
                 if (curr_lit || refine_mid) {
-                    emit_blend_slot((s16)(kc - 1), first_col, last_vis, s3, base_pal, mtgt,
+                    emit_blend_slot((s16)(kc - 1), slice_first, slice_last, s3, base_pal, mtgt,
                                     curr_pal, &next_mask);
                 } else {
-                    emit_zone_slot((s16)(kc - 1), first_col, last_vis, s3, base_pal, 0, amb_pal,
+                    emit_zone_slot((s16)(kc - 1), slice_first, slice_last, s3, base_pal, 0, amb_pal,
                                    amb_pal, prev_mask, &next_mask);
                 }
             } else if (prev_mask != 0) {
-                emit_zone_slot((s16)(kc - 3), first_col, last_vis, s1, base_pal, 0, amb_pal,
+                emit_zone_slot((s16)(kc - 3), slice_first, slice_last, s1, base_pal, 0, amb_pal,
                                amb_pal, prev_mask, &next_mask);
-                emit_zone_slot((s16)(kc - 2), first_col, last_vis, s2, base_pal, 0, amb_pal,
+                emit_zone_slot((s16)(kc - 2), slice_first, slice_last, s2, base_pal, 0, amb_pal,
                                amb_pal, prev_mask, &next_mask);
-                emit_zone_slot((s16)(kc - 1), first_col, last_vis, s3, base_pal, 0, amb_pal,
+                emit_zone_slot((s16)(kc - 1), slice_first, slice_last, s3, base_pal, 0, amb_pal,
                                amb_pal, prev_mask, &next_mask);
             }
 
@@ -957,11 +998,11 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
             (first_col >= 0) ? (s16)(first_col / w) : (s16) - (((-first_col) + w - 1) / w);
         s16 zone_px = (s16)(w * NG_TILE_SIZE);
         s16 half_zone_px = (s16)(zone_px >> 1);
-        u8 slot = wrap_zone_slot(first_zone, zc);
-        s16 zone_wx = (s16)(tm_wx + first_zone * zone_px + half_zone_px);
+        u8 slot = wrap_zone_slot((s16)(first_zone + (s16)z_start), zc);
+        s16 zone_wx = (s16)(tm_wx + (first_zone + (s16)z_start) * zone_px + half_zone_px);
         NGColor tmp_pal[NG_PAL_SIZE];
 
-        for (u8 i = 0; i < zc; i++) {
+        for (u8 i = z_start; i < z_end; i++) {
             u32 bit = 1UL << slot;
             u8 target_pal = (u8)(base_pal + slot);
 
@@ -983,7 +1024,12 @@ static void apply_zone_band(Tilemap *tm, const NGDynLightWorld *world,
         }
     }
 
-    tm->zone_lit_mask[band] = next_mask;
+    if (full_view) {
+        tm->zone_lit_mask[band] = next_mask;
+    } else {
+        tm->zone_lit_mask[band] =
+            (tm->zone_lit_mask[band] & ~slice_mask) | (next_mask & slice_mask);
+    }
 }
 
 static u8 refresh_cached_ambient(Tilemap *tm, const NGDynLightWorld *world,
@@ -1014,11 +1060,12 @@ void NGTilemapApplyDynLight(NGTilemapHandle handle, const NGDynLightWorld *world
     u8 force_amb = refresh_cached_ambient(tm, world, mat);
 
     apply_zone_band(tm, world, &tm->zone_prep, tm->zone_amb_pal, 0, ref_y, tm_wx, first_col,
-                    force_amb);
+                    force_amb, 0, 0);
 }
 
-void NGTilemapApplyDynLight2D(NGTilemapHandle handle, const NGDynLightWorld *world,
-                              const NGDynLightMaterial *mat, s16 upper_y, s16 lower_y) {
+void NGTilemapApplyDynLight2DSlice(NGTilemapHandle handle, const NGDynLightWorld *world,
+                                   const NGDynLightMaterial *mat, s16 upper_y, s16 lower_y,
+                                   u8 start_col, u8 col_count) {
     Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !world || !mat || tm->zone_count == 0 || tm->zone_width_tiles == 0)
         return;
@@ -1029,11 +1076,16 @@ void NGTilemapApplyDynLight2D(NGTilemapHandle handle, const NGDynLightWorld *wor
     u8 force_amb = refresh_cached_ambient(tm, world, mat);
 
     apply_zone_band(tm, world, &tm->zone_prep, tm->zone_amb_pal, 0, upper_y, tm_wx, first_col,
-                    force_amb);
+                    force_amb, start_col, col_count);
     if (tm->zone_split_row > 0) {
         apply_zone_band(tm, world, &tm->zone_prep, tm->zone_amb_pal, 1, lower_y, tm_wx, first_col,
-                        force_amb);
+                        force_amb, start_col, col_count);
     }
+}
+
+void NGTilemapApplyDynLight2D(NGTilemapHandle handle, const NGDynLightWorld *world,
+                              const NGDynLightMaterial *mat, s16 upper_y, s16 lower_y) {
+    NGTilemapApplyDynLight2DSlice(handle, world, mat, upper_y, lower_y, 0, 0);
 }
 
 void _NGTilemapSyncGraphics(void) {

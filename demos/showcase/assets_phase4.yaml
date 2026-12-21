@@ -74,41 +74,80 @@ visual_assets:
   - name: ship_3d
     source: assets/ship_3d.png
 
-  # Tilemap Demo: Normal-mapped cyberpunk rooftop + indoor hallway tileset & animated characters
-  # 44 palette slots = 22 x 16px cycling horizontal columns x 2 vertical bands (roof/ceiling + hallway/floor)
+  # Tilemap Demo AAA Showcase: Vibrant normal-mapped cyberpunk tileset (17 tiles incl. slopes/arches/LEDs),
+  # 48x48 animated hero & assault mechs, charge mega-blast, enemy plasma orbs, and large landmark props.
+  # 48 palette slots = 24 x 16px cycling horizontal columns x 2 vertical bands (covers down to 85% zoom).
   - name: tiles_cyber
     source: assets/tiles_cyber_diffuse.png
     normal_map: assets/tiles_cyber_normal.png
     mode: normal_lit
     specular: 0
-    palette_slots: 44
+    palette_slots: 48
 
   - name: tilemap_hero
     source: assets/tilemap_hero_diffuse.png
     normal_map: assets/tilemap_hero_normal.png
-    frame_size: [32, 32]
+    frame_size: [48, 48]
     mode: normal_lit
     specular: 0
     animations:
-      idle: { frames: [0-1], speed: 24, loop: true }
-      walk: { frames: [2-5], speed: 7, loop: true }
+      idle: { frames: [0-1], speed: 22, loop: true }
+      walk: { frames: [2-5], speed: 6, loop: true }
       jump: { frame: 6, speed: 1, loop: false }
       shoot: { frame: 7, speed: 1, loop: false }
 
   - name: tilemap_walker
     source: assets/tilemap_walker_diffuse.png
     normal_map: assets/tilemap_walker_normal.png
-    frame_size: [32, 32]
+    frame_size: [48, 48]
     mode: normal_lit
     specular: 0
     palette_slots: 3
     animations:
-      walk: { frames: [0-3], speed: 9, loop: true }
+      walk: { frames: [0-3], speed: 8, loop: true }
     boxes:
       default:
         hurt: auto
-        body: [7, 10, 18, 20]
-        user1: [5, 2, 22, 9]
+        body: [10, 14, 28, 32]
+        user1: [8, 3, 30, 12]
+
+  # Full-charge Mega Plasma Blast (32x32, 2 frames)
+  - name: charge_shot
+    source: assets/charge_shot.png
+    frame_size: [32, 32]
+    animations:
+      fly: { frames: [0-1], speed: 3, loop: true }
+    boxes:
+      default:
+        hit: [4, 4, 24, 24]
+
+  # Enemy Assault Mech crimson plasma orb (16x16, 2 frames)
+  - name: enemy_bolt
+    source: assets/enemy_bolt.png
+    frame_size: [16, 16]
+    animations:
+      pulse: { frames: [0-1], speed: 4, loop: true }
+    boxes:
+      default:
+        hit: [3, 3, 10, 10]
+
+  # Swirling electric-cyan & neon-violet charge VFX (16x16, 2 frames)
+  - name: charge_fx
+    source: assets/charge_fx.png
+    frame_size: [16, 16]
+
+  # Large decorative landmark set-pieces (each with dedicated 15-color NeoGeo palette)
+  - name: prop_dropship
+    source: assets/prop_dropship.png
+
+  - name: prop_statue
+    source: assets/prop_statue.png
+
+  - name: prop_kiosk
+    source: assets/prop_kiosk.png
+
+  - name: prop_crystal
+    source: assets/prop_crystal.png
 
 tilemaps:
   - name: tilemap_cyber_level

@@ -1044,17 +1044,30 @@ static void flush_infinite_scroll(NGGraphic *g) {
             NGSpriteHideRange(g->hw_sprite_first + visible_cols, g->num_cols - visible_cols);
         }
 
-        /* SCB4: Preserve scroll phase across scale transitions */
-        s32 period_px = (s32)visible_cols * (s32)tile_width;
-        s32 scaled_px = ((s32)g->src_offset_x * (s32)g->scale_x) >> 8;
-        s32 phase = (period_px > 0) ? (scaled_px % period_px) : 0;
-        if (phase < 0)
-            phase += period_px;
-        u8 left_idx = (u8)((phase / tile_width) % visible_cols);
-        s16 rem_px = (s16)(phase % tile_width);
+        /* SCB4: Preserve scroll phase across scale transitions (avoiding 32-bit div) */
+        u16 period_px = (u16)((u16)visible_cols * (u16)tile_width);
+        u16 phase = 0;
+        if (period_px > 0) {
+            s32 scaled_px = ((s32)g->src_offset_x * (s32)g->scale_x) >> 8;
+            u32 abs_px = (scaled_px < 0) ? (u32)(-scaled_px) : (u32)scaled_px;
+            u16 q, rem;
+            if (abs_px < 0x10000u) {
+                NG_DIVU16(abs_px, period_px, q, rem);
+                (void)q;
+            } else {
+                rem = (u16)(abs_px % period_px);
+            }
+            phase = (scaled_px < 0 && rem > 0) ? (u16)(period_px - rem) : rem;
+        }
+        u16 left_q, rem_px;
+        NG_DIVU16((u32)phase, (u16)tile_width, left_q, rem_px);
+        u8 left_idx = (u8)left_q;
+        while (left_idx >= visible_cols) {
+            left_idx = (u8)(left_idx - visible_cols);
+        }
 
         g->scroll_leftmost = left_idx;
-        g->scroll_offset = (s16)(SCROLL_FIX(tile_width) - SCROLL_FIX(rem_px));
+        g->scroll_offset = (s16)(SCROLL_FIX(tile_width) - SCROLL_FIX((s16)rem_px));
         g->scroll_last_px = g->src_offset_x;
         update_scroll_positions_limited(g, 0, tile_width, visible_cols);
 
@@ -1142,6 +1155,11 @@ static void load_tilemap16_column(NGGraphic *g, u16 sprite_idx, s16 src_col, u8 
         s16 src_row = (s16)display_row + src_row_offset;
 
         if (src_row < 0 || src_row >= (s16)src_tiles_h) {
+            /* Fast unrolled clear for contiguous trailing empty rows when topmost == 0 */
+            if (topmost == 0 && src_row >= (s16)src_tiles_h) {
+                NG_VRAM_CLEAR_FAST((u16)((num_rows - slot) * 2));
+                break;
+            }
             NG_VRAM_WRITE_FAST(0);
             NG_VRAM_WRITE_FAST(0);
         } else {
@@ -1240,8 +1258,16 @@ static void update_tilemap16_row(NGGraphic *g, s16 src_row, u8 slot, u8 vis_cols
     }
 }
 
-static u8 calc_tilemap_visible_cols(u8 max_cols, s16 tile_width) {
-    u8 needed = (u8)(((SCREEN_WIDTH + tile_width - 1) / tile_width) + 2);
+static u8 calc_tilemap_visible_cols(const NGGraphic *g, s16 tile_width) {
+    u8 max_cols = g->num_cols;
+    u8 min_cover = (u8)(((SCREEN_WIDTH + tile_width - 1) / tile_width) + 1);
+    /* For zoned-lighting tilemaps, pin vis_cols to zone_count whenever it covers
+     * the viewport so smooth camera zoom never triggers full SCB1 column reloads
+     * or wraps lighting zone palettes across visible columns. */
+    if (g->zone_count > 0 && min_cover <= g->zone_count) {
+        return (g->zone_count > max_cols) ? max_cols : g->zone_count;
+    }
+    u8 needed = (u8)(min_cover + 1);
     return (needed > max_cols) ? max_cols : needed;
 }
 
@@ -1267,7 +1293,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
     if (tile_width < 1)
         tile_width = 1;
 
-    u8 vis_cols = calc_tilemap_visible_cols(g->num_cols, tile_width);
+    u8 vis_cols = calc_tilemap_visible_cols(g, tile_width);
 
     /* Current tile offsets */
     s16 cur_tile_col = g->src_offset_x >> TILE_SHIFT;
@@ -1385,7 +1411,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
                 }
                 g->scroll_topmost--;
 
-                s16 src_row = (s16)(cur_tile_row - i);
+                s16 src_row = (s16)(last_tile_row + i - 1);
                 update_tilemap16_row(g, src_row, g->scroll_topmost, vis_cols);
             }
         }
@@ -1420,7 +1446,7 @@ static void flush_tilemap_scroll(NGGraphic *g) {
 
                 u8 sprite_offset = g->scroll_leftmost;
                 u16 spr = g->hw_sprite_first + sprite_offset;
-                s16 new_col = (s16)(cur_tile_col - i);
+                s16 new_col = (s16)(last_tile_col + i - 1);
 
                 load_tilemap16_column(g, spr, new_col, 0);
             }

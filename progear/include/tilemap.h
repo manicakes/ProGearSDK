@@ -203,6 +203,28 @@ void NGTilemapApplyDynLight(NGTilemapHandle tilemap, const NGDynLightWorld *worl
  */
 void NGTilemapApplyDynLight2D(NGTilemapHandle tilemap, const NGDynLightWorld *world,
                               const NGDynLightMaterial *mat, s16 upper_y, s16 lower_y);
+
+/**
+ * Sliced interleaved variant of NGTilemapApplyDynLight2D().
+ * Updates only `col_count` visible columns starting at `start_col` (0-based
+ * offset from the leftmost visible column) while preserving dirty-tracking state
+ * outside that slice. Pass `col_count == 0` or `>= zone_count` for full viewport.
+ *
+ * Interleaving 2 slices (30 Hz) or 3 slices (20 Hz) scales 68000 lighting cost
+ * down proportionally so 4 simultaneous colored lights sustain locked 60 FPS
+ * alongside hardware zoom and NeoCopper raster effects.
+ *
+ * @param tilemap   Tilemap handle
+ * @param world     Active dynamic lighting world (in world pixel coordinates)
+ * @param mat       Normal-mapped material descriptor for the tilemap's tileset
+ * @param upper_y   Reference world Y (pixels) for rows `< split_row`
+ * @param lower_y   Reference world Y (pixels) for rows `>= split_row`
+ * @param start_col Starting visible-column offset (0 .. zone_count - 1)
+ * @param col_count Number of columns to update this frame (0 = all)
+ */
+void NGTilemapApplyDynLight2DSlice(NGTilemapHandle tilemap, const NGDynLightWorld *world,
+                                   const NGDynLightMaterial *mat, s16 upper_y, s16 lower_y,
+                                   u8 start_col, u8 col_count);
 /** @} */
 
 /** @} */ /* end of tilemap group */

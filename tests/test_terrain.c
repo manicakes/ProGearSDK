@@ -398,6 +398,48 @@ static void test_terrain_collision_and_slopes(void) {
               "16px 2D mode evaluates only nearby even 32px key columns in lower band");
     ASSERT_EQ(g_blend_calls > 0, 1, "intermediate odd 16px columns synthesized via RGB5 midpoint");
 
+    /* Sliced interleaved 2D lighting (3-way viewport slices) */
+    lworld.lights[0].x = 48; /* slice 0 (cols 0..7) */
+    lworld.lights[0].y = 152;
+    lworld.lights[0].radius = 48;
+    lworld.lights[1].active = 1;
+    lworld.lights[1].x = 272; /* slice 2 (cols 16..21) */
+    lworld.lights[1].y = 152;
+    lworld.lights[1].radius = 48;
+    g_pal_queue_calls = 0;
+    NGTilemapApplyDynLight2DSlice(tm, &lworld, &lmat, 76, 152, 0, 8);
+    int left_writes = g_pal_queue_calls;
+    ASSERT_EQ(left_writes > 0, 1, "slice [0..7] queues left-slice lit palettes");
+    for (int i = 0; i < left_writes; i++) {
+        u8 slot = (u8)(g_pal_queue_ids[i] - (60 + 22));
+        ASSERT_EQ(slot < 8, 1, "slice [0..7] only writes slots 0..7");
+    }
+    g_pal_queue_calls = 0;
+    NGTilemapApplyDynLight2DSlice(tm, &lworld, &lmat, 76, 152, 16, 6);
+    int right_writes = g_pal_queue_calls;
+    ASSERT_EQ(right_writes > 0, 1, "slice [16..21] queues right-slice lit palettes");
+    for (int i = 0; i < right_writes; i++) {
+        u8 slot = (u8)(g_pal_queue_ids[i] - (60 + 22));
+        ASSERT_EQ(slot >= 16 && slot < 22, 1, "slice [16..21] only writes slots 16..21");
+    }
+    /* Turning off lights and clearing slice 0 preserves slice 2 until slice 2 runs */
+    lworld.lights[0].active = 0;
+    lworld.lights[1].active = 0;
+    g_pal_queue_calls = 0;
+    NGTilemapApplyDynLight2DSlice(tm, &lworld, &lmat, 76, 152, 0, 8);
+    ASSERT_EQ(g_pal_queue_calls > 0, 1, "slice [0..7] clears only its own previously lit slots");
+    for (int i = 0; i < g_pal_queue_calls; i++) {
+        u8 slot = (u8)(g_pal_queue_ids[i] - (60 + 22));
+        ASSERT_EQ(slot < 8, 1, "slice [0..7] ambient clear stays inside 0..7");
+    }
+    g_pal_queue_calls = 0;
+    NGTilemapApplyDynLight2DSlice(tm, &lworld, &lmat, 76, 152, 16, 6);
+    ASSERT_EQ(g_pal_queue_calls > 0, 1, "slice [16..21] subsequently clears preserved right slots");
+    for (int i = 0; i < g_pal_queue_calls; i++) {
+        u8 slot = (u8)(g_pal_queue_ids[i] - (60 + 22));
+        ASSERT_EQ(slot >= 16 && slot < 22, 1, "slice [16..21] ambient clear stays inside 16..21");
+    }
+
     u8 pal_mask[32] = {0};
     _NGTilemapCollectPalettes(pal_mask);
     for (int z = 0; z < 44; z++) {
