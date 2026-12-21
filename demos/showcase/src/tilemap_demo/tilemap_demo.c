@@ -80,8 +80,8 @@
 #define LIGHT_ZONE_SPLIT_ROW   5
 #define LIGHT_UPPER_REF_Y      60
 #define LIGHT_LOWER_REF_Y      152
-#define BULLET_LIGHT_RADIUS    78
-#define BULLET_LIGHT_Z         26
+#define BULLET_LIGHT_RADIUS    74
+#define BULLET_LIGHT_Z         24
 
 /* Spawn on opening outdoor rooftop facing right toward the indoor hallway entrance */
 #define SPAWN_X 48
@@ -216,12 +216,13 @@ static void fire_bullet(void) {
         if (b->alive)
             continue;
         b->x = state->player_x + (state->facing > 0 ? FIX(13) : FIX(-13));
-        b->y = state->player_y - FIX(3);
+        b->y = state->player_y - FIX(6);
         b->dir = state->facing;
         b->life = BULLET_LIFETIME;
         b->flash = MUZZLE_FLASH_FRAMES;
         b->alive = 1;
         NGActorSetVisible(b->actor, 1);
+        NGActorSetHFlip(b->actor, b->dir < 0);
         NGActorSetPos(b->actor, b->x, b->y);
         NGCombatBeginAttack(b->actor);
 
@@ -455,7 +456,7 @@ static u8 obj_in_light_range(const NGDynLightWorld *world, s16 ox, s16 oy) {
 static void update_dynamic_lighting(void) {
     NGDynLightWorld lworld;
     /* Moody nocturnal ambient so hallway details stay readable while gunfire pops */
-    NGDynLightWorldInit(&lworld, 5, 6, 10);
+    NGDynLightWorldInit(&lworld, 7, 8, 13);
 
     u8 slot = 0;
 
@@ -482,17 +483,17 @@ static void update_dynamic_lighting(void) {
         Bullet *b = &state->bullets[i];
         if (!b->alive)
             continue;
-        u8 lr = 30, lg = 23, lb = 10;
+        u8 lr = 31, lg = 26, lb = 14;
         u16 rad = BULLET_LIGHT_RADIUS;
         if (b->flash > 0) {
             u8 f = b->flash;
             lr = 31;
-            lg = (u8)(22 + f * 2);
-            if (lg > 29)
-                lg = 29;
-            lb = (u8)(10 + f * 2);
-            if (lb > 20)
-                lb = 20;
+            lg = (u8)(24 + f);
+            if (lg > 31)
+                lg = 31;
+            lb = (u8)(14 + f * 2);
+            if (lb > 24)
+                lb = 24;
             b->flash--;
         }
         NGDynLightSetPoint(&lworld, slot++, FIX_INT(b->x), FIX_INT(b->y), BULLET_LIGHT_Z, lr, lg,
@@ -620,7 +621,7 @@ void TilemapDemoInit(void) {
     state->boot_frames = 3;
     {
         NGDynLightWorld amb_world;
-        NGDynLightWorldInit(&amb_world, 5, 6, 10);
+        NGDynLightWorldInit(&amb_world, 7, 8, 13);
         NGDynLightComputeAmbient(&amb_world, &NGDynLightMat_tilemap_hero, state->hero_amb);
         NGDynLightComputeAmbient(&amb_world, &NGDynLightMat_tilemap_walker, state->walker_amb);
         NGDynLightPrepMaterial(&NGDynLightMat_tilemap_hero, &state->hero_prep);

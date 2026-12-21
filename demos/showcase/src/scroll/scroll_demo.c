@@ -13,6 +13,8 @@
 #include <parallax.h>
 #include <ng_input.h>
 #include <camera.h>
+#include <ng_palette.h>
+#include <ng_color.h>
 #include <ng_arena.h>
 #include <ui.h>
 #include <engine.h>
@@ -52,18 +54,20 @@ void ScrollDemoInit(void) {
     state->scroll_dir = 1;
     state->bob_phase = 0;
 
+    NGPalSetBackdrop(NG_RGB8(8, 6, 22));
+
     state->back = NGParallaxCreate(&NGVisualAsset_back_layer, NG_PARALLAX_WIDTH_INFINITE, 0,
                                    FIX(0.25), FIX(0.25));
-    NGParallaxAddToScene(state->back, 0, 0, 0);
+    NGParallaxAddToScene(state->back, 0, -12, 0);
 
     state->middle = NGParallaxCreate(&NGVisualAsset_middle_layer, NG_PARALLAX_WIDTH_INFINITE, 0,
                                      FIX(0.5), FIX(0.5));
-    s16 middle_y = (s16)(NG_SCENE_VIEWPORT_H - NGVisualAsset_middle_layer.height_pixels - 20);
+    s16 middle_y = (s16)(NG_SCENE_VIEWPORT_H - NGVisualAsset_middle_layer.height_pixels);
     NGParallaxAddToScene(state->middle, 0, middle_y, 1);
 
     state->front = NGParallaxCreate(&NGVisualAsset_front_layer, NG_PARALLAX_WIDTH_INFINITE, 0,
                                     FIX_ONE, FIX_ONE);
-    s16 front_y = (s16)(NG_SCENE_VIEWPORT_H - NGVisualAsset_front_layer.height_pixels);
+    s16 front_y = (s16)(NG_SCENE_VIEWPORT_H - NGVisualAsset_front_layer.height_pixels + 10);
     NGParallaxAddToScene(state->front, 0, front_y, 2);
 
     // Menu uses palette fade, no sprite limit issues
@@ -115,6 +119,7 @@ u8 ScrollDemoUpdate(void) {
                                                                     : NG_CAM_ZOOM_100);
                 } break;
                 case ACT_RESET_CAMERA:
+                    NGPalSetBackdrop(NG_COLOR_BLACK);
                     NGCameraSetPos(0, 0);
                     NGCameraSetZoom(NG_CAM_ZOOM_100);
                     state->scroll_x = 0;
@@ -163,6 +168,7 @@ void ScrollDemoCleanup(void) {
 
     NGMenuDestroy(state->menu);
 
+    NGPalSetBackdrop(NG_COLOR_BLACK);
     NGCameraSetPos(0, 0);
     NGCameraSetZoom(NG_CAM_ZOOM_100);
 }
