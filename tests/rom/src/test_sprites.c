@@ -1,0 +1,350 @@
+/*
+ * This file is part of ProGearSDK.
+ * Copyright (c) 2024-2025 ProGearSDK contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+/* Sprite assignment, tiles and positions of graphics, checked in VRAM. */
+
+#include "rt.h"
+
+#define ANIM_PUNCH 2
+
+static NGActorHandle spawn(const NGVisualAsset *asset, s16 x, s16 y, u8 z) {
+    NGActorHandle a = NGActorCreate(asset);
+    NGActorAddToScene(a, FIX(x), FIX(y), z);
+    return a;
+}
+
+static u16 first_sprite(NGActorHandle actor) {
+    u16 first = 0;
+    u8 count;
+    NGGraphicGetSpriteRange(NGActorGetGraphic(actor), &first, &count);
+    return first;
+}
+
+/* Settle: one frame to work out changes, one to upload them */
+static void show(void) {
+    rt_frames(2);
+    rt_scan();
+}
+
+static void test_capacity(void) {
+    NGActorHandle a[40];
+
+    rt_case("hidden and off-screen actors use no sprites");
+    rt_reset();
+    for (u8 i = 0; i < 32; i++)
+        a[i] = spawn(&NGVisualAsset_fighter, (s16)((i & 1) ? 400 : -300), 20, i);
+    NGActorHandle hidden = spawn(&NGVisualAsset_fighter, 50, 50, 40);
+    NGActorSetVisible(hidden, 0);
+    NGActorCreate(&NGVisualAsset_fighter); /* never added */
+    NGActorHandle seen = spawn(&NGVisualAsset_fighter, 100, 50, 50);
+    show();
+    RT_CHECK_EQ(first_sprite(a[0]), 0);
+    RT_CHECK_EQ(first_sprite(hidden), 0);
+    RT_CHECK_EQ(rt_actor_rows(seen), 8);
+    RT_CHECK_EQ(NGGraphicGetDropped(), 0);
+    RT_CHECK_EQ(rt_peak_load(), 4);
+
+    rt_case("more actors than sprites");
+    rt_reset();
+    for (u8 i = 0; i < 32; i++)
+        a[i] = spawn(&NGVisualAsset_fighter, (s16)(i * 8), 20, i);
+    show();
+    u8 drawn = 0;
+    for (u8 i = 0; i < 32; i++)
+        drawn = (u8)(drawn + (first_sprite(a[i]) != 0));
+    RT_CHECK_EQ(drawn, 29);
+    RT_CHECK_EQ(NGGraphicGetDropped(), 3);
+
+    rt_case("hiding one without sprites leaves the others alone");
+    u8 without = 0;
+    while (first_sprite(a[without]))
+        without++;
+    NGActorSetVisible(a[without], 0);
+    show();
+    drawn = 0;
+    for (u8 i = 0; i < 32; i++)
+        drawn = (u8)(drawn + (rt_actor_rows(a[i]) == 8));
+    RT_CHECK_EQ(drawn, 29);
+    RT_CHECK_EQ(NGGraphicGetDropped(), 2);
+
+    rt_case("the next one in line gets the sprites of one that leaves");
+    NGActorDestroy(a[31]);
+    show();
+    RT_CHECK_EQ(NGGraphicGetDropped(), 1);
+
+    rt_case("bands can be resized");
+    NGSpriteBands bands = {.background = 42, .world = 42, .entity = 220, .batch = 30, .ui = 22};
+    RT_CHECK(NGGraphicSetBands(&bands));
+    show();
+    RT_CHECK_EQ(NGGraphicGetDropped(), 0);
+    RT_CHECK_EQ(rt_actor_rows(a[3]), 8);
+    bands.ui = 100;
+    RT_CHECK(!NGGraphicSetBands(&bands));
+    NGGraphicSetBands(NULL);
+}
+
+static void test_stability(void) {
+    NGActorHandle a[20];
+    u16 before[20];
+
+    rt_case("one more actor behind the others moves at most a few");
+    rt_reset();
+    for (u8 i = 0; i < 20; i++)
+        a[i] = spawn(&NGVisualAsset_fighter, (s16)(i * 12), 20, (u8)(100 + i));
+    show();
+    for (u8 i = 0; i < 20; i++)
+        before[i] = first_sprite(a[i]);
+    NGActorHandle ball = spawn(&NGVisualAsset_ball, 10, 10, 1);
+    show();
+    u8 moved = 0;
+    for (u8 i = 0; i < 20; i++)
+        moved = (u8)(moved + (first_sprite(a[i]) != before[i]));
+    RT_CHECK_EQ(moved, 0);
+    RT_CHECK(first_sprite(ball) < first_sprite(a[0]));
+
+    rt_case("passing a neighbour moves one of the two");
+    NGActorSetZ(a[10], 112); /* now between 11 and 12, drawn after both */
+    show();
+    moved = 0;
+    for (u8 i = 0; i < 20; i++)
+        moved = (u8)(moved + (first_sprite(a[i]) != before[i]));
+    RT_CHECK(first_sprite(a[10]) > first_sprite(a[11]));
+    RT_CHECK(moved <= 2);
+}
+
+static void test_state(void) {
+    rt_case("changing the palette keeps the animation frame");
+    rt_reset();
+    NGActorHandle a = spawn(&NGVisualAsset_fighter, 100, 50, 5);
+    NGActorSetFrame(a, 7);
+    NGActorSetPalette(a, 77);
+    show();
+    RtTile t = rt_graphic_tile_at(NGActorGetGraphic(a), 100 + 24, 50 + 72);
+    RT_CHECK_EQ(t.tile, rt_asset_tile(&NGVisualAsset_fighter, 7, 1, 4));
+    RT_CHECK_EQ(t.palette, 77);
+
+    rt_case("a new actor shows the first frame of its first animation");
+    NGActorHandle idle = spawn(&NGVisualAsset_fighter, 200, 50, 6);
+    show();
+    t = rt_graphic_tile_at(NGActorGetGraphic(idle), 200 + 24, 50 + 72);
+    RT_CHECK_EQ(t.tile, rt_asset_tile(&NGVisualAsset_fighter, 16, 1, 4));
+
+    rt_case("a flipped actor");
+    NGActorSetHFlip(idle, 1);
+    show();
+    t = rt_graphic_tile_at(NGActorGetGraphic(idle), 200 + 24, 50 + 72);
+    RT_CHECK_EQ(t.tile, rt_asset_tile(&NGVisualAsset_fighter, 16, 2, 4));
+    RT_CHECK_EQ(t.flip, 1);
+
+    rt_case("a one-shot animation is done after its last frame");
+    NGActorSetAnim(a, ANIM_PUNCH); /* two frames of 6 */
+    u8 frames = 0;
+    while (!NGActorAnimDone(a) && frames < 60) {
+        rt_frames(1);
+        frames++;
+    }
+    RT_CHECK_EQ(frames, 12);
+
+    rt_case("graphics marked to hide stay hidden while paused");
+    NGGraphicSetPauseBehavior(NGActorGetGraphic(a), NG_PAUSE_HIDE);
+    NGEnginePause();
+    rt_frames(5);
+    RT_CHECK_EQ(rt_actor_rows(a), 0);
+    RT_CHECK_EQ(rt_actor_rows(idle), 8);
+    NGEngineResume();
+    rt_frames(2);
+    RT_CHECK_EQ(rt_actor_rows(a), 8);
+}
+
+static void test_edges(void) {
+    rt_case("a wide graphic far to the left does not come back on the right");
+    rt_reset();
+    NGGraphicConfig cfg = {.width = 384,
+                           .height = 32,
+                           .tile_mode = NG_GRAPHIC_TILE_REPEAT,
+                           .layer = NG_GRAPHIC_LAYER_WORLD};
+    NGGraphic *wide = NGGraphicCreate(&cfg);
+    NGGraphicSetSource(wide, &NGVisualAsset_ball, 5);
+    s16 wrong = 0;
+    for (s16 x = -400; x <= 340; x = (s16)(x + 37)) {
+        NGGraphicSetPosition(wide, x, 100);
+        show();
+        for (s16 at = 3; at < 320; at = (s16)(at + 16)) {
+            u32 expect = 0;
+            if (at >= x && at < x + 384)
+                expect = rt_asset_tile(&NGVisualAsset_ball, 0, (u16)(((at - x) >> 4) & 1), 0);
+            if (rt_graphic_tile_at(wide, at, 105).tile != expect)
+                wrong++;
+        }
+    }
+    RT_CHECK_EQ(wrong, 0);
+
+    rt_case("a graphic wider than the sprites can chain");
+    NGGraphicSetSize(wide, 1600, 32);
+    wrong = 0;
+    for (s16 x = 300; x > -1700; x = (s16)(x - 93)) {
+        NGGraphicSetPosition(wide, x, 100);
+        show();
+        for (s16 at = 3; at < 320; at = (s16)(at + 16)) {
+            u32 expect = 0;
+            if (at >= x && at < x + 1600)
+                expect = rt_asset_tile(&NGVisualAsset_ball, 0, (u16)(((at - x) >> 4) & 1), 0);
+            if (rt_graphic_tile_at(wide, at, 105).tile != expect)
+                wrong++;
+        }
+    }
+    RT_CHECK_EQ(wrong, 0);
+    NGGraphicDestroy(wide);
+}
+
+static void test_shrink(void) {
+    rt_case("nothing below a shrunk actor");
+    rt_reset();
+    /* Fill the sprites with 8 rows of tiles, then reuse them for 2 rows */
+    NGActorHandle tall = spawn(&NGVisualAsset_fighter, 100, 40, 5);
+    show();
+    NGActorDestroy(tall);
+    NGActorHandle ball = spawn(&NGVisualAsset_ball, 100, 40, 5);
+    static const u16 scales[] = {250, 200, 128, 100, 70, 40, 20, 9};
+    for (u8 i = 0; i < 8; i++) {
+        NGActorSetScale(ball, scales[i], scales[i]);
+        show();
+        s16 bottom = (s16)(40 + ((32 * scales[i] + 255) >> 8));
+        u8 below = 0;
+        for (s16 y = (s16)(bottom + 1); y < bottom + 40; y++)
+            below = (u8)(below + (rt_graphic_tile_at(NGActorGetGraphic(ball), 101, y).tile != 0));
+        RT_CHECK_EQ(below, 0);
+        RT_CHECK(rt_graphic_tile_at(NGActorGetGraphic(ball), 101, 40).tile != 0);
+    }
+
+    rt_case("shrunk columns have the width of the whole");
+    NGActorHandle f = spawn(&NGVisualAsset_fighter, 50, 40, 6);
+    s16 wrong = 0;
+    for (u16 scale = 30; scale <= 256; scale = (u16)(scale + 23)) {
+        NGActorSetScale(f, scale, 256);
+        show();
+        u16 width = (u16)((64 * scale + 128) >> 8);
+        u16 seen = 0;
+        while (rt_tile_at((s16)(50 + seen), 100, first_sprite(f), 4).sprite && seen < 100)
+            seen++;
+        if (seen != width)
+            wrong++;
+    }
+    RT_CHECK_EQ(wrong, 0);
+}
+
+static void test_batch(void) {
+    rt_case("particles");
+    rt_reset();
+    const u32 tile = NGVisualAsset_ball.tilemap[0];
+    for (u8 i = 0; i < 36; i++)
+        RT_CHECK(NGSpriteBatchPush((s16)(i * 8), 60, tile, 9));
+    RT_CHECK(!NGSpriteBatchPush(0, 0, tile, 9));
+    show(); /* pushed once: drawn in the first of the two frames */
+    rt_frames(1);
+    rt_scan();
+    RT_CHECK_EQ(rt_peak_load(), 0);
+    NGSpriteBatchPushScaled(100, 60, tile, 9, 3, 31);
+    rt_frames(1);
+    NGWaitVBlank();
+    NGVramQFlush();
+    rt_scan();
+    RT_CHECK_EQ(rt_peak_load(), 1);
+    RT_CHECK_EQ(rt_tile_at(101, 60, 1, 380).tile, tile >> 16);
+    RT_CHECK_EQ(rt_tile_at(101, 60, 1, 380).palette, 9);
+    RT_CHECK_EQ(rt_tile_at(101, 66, 1, 380).tile, 0);
+}
+
+/* Random changes, compared with what each actor should show */
+static void test_random(void) {
+    enum { COUNT = 24 };
+    static NGActorHandle a[COUNT];
+    static u8 kind[COUNT];
+    static u16 frame[COUNT];
+    static u8 z[COUNT];
+
+    rt_case("random changes");
+    rt_reset();
+    NGRandSeed(12345);
+    for (u8 i = 0; i < COUNT; i++)
+        a[i] = NG_ACTOR_INVALID;
+
+    s16 wrong_tile = 0, wrong_order = 0, missing = 0;
+    for (u16 step = 0; step < 150; step++) {
+        for (u8 n = 0; n < 6; n++) {
+            u8 i = (u8)NGRandRange(0, COUNT - 1);
+            s16 x = NGRandRange(-80, 340);
+            s16 y = NGRandRange(-140, 230);
+            if (a[i] == NG_ACTOR_INVALID) {
+                kind[i] = (u8)NGRandRange(0, 1);
+                z[i] = (u8)NGRandRange(0, 255);
+                a[i] = spawn(kind[i] ? &NGVisualAsset_fighter : &NGVisualAsset_ball, x, y, z[i]);
+                frame[i] = 3;
+                NGActorSetFrame(a[i], 3);
+                continue;
+            }
+            switch (NGRandRange(0, 5)) {
+                case 0:
+                    NGActorDestroy(a[i]);
+                    a[i] = NG_ACTOR_INVALID;
+                    break;
+                case 1:
+                    z[i] = (u8)NGRandRange(0, 255);
+                    NGActorSetZ(a[i], z[i]);
+                    break;
+                case 2:
+                    frame[i] = (u16)NGRandRange(0, 15);
+                    NGActorSetFrame(a[i], frame[i]);
+                    break;
+                default:
+                    NGActorSetPos(a[i], FIX(x), FIX(y));
+                    break;
+            }
+        }
+        rt_frames(4); /* frames may arrive later than the rest */
+        rt_scan();
+        for (u8 i = 0; i < COUNT; i++) {
+            if (a[i] == NG_ACTOR_INVALID)
+                continue;
+            const NGVisualAsset *asset = kind[i] ? &NGVisualAsset_fighter : &NGVisualAsset_ball;
+            s16 x = FIX_INT(NGActorGetX(a[i])), y = FIX_INT(NGActorGetY(a[i]));
+            for (u16 row = 0; row < asset->height_tiles; row++) {
+                for (u16 col = 0; col < asset->width_tiles; col++) {
+                    s16 sx = (s16)(x + col * 16 + 5), sy = (s16)(y + row * 16 + 5);
+                    if (sx < 0 || sx >= 320 || sy < 0 || sy >= 224)
+                        continue;
+                    if (rt_graphic_tile_at(NGActorGetGraphic(a[i]), sx, sy).tile !=
+                        rt_asset_tile(asset, frame[i], col, row))
+                        wrong_tile++;
+                }
+            }
+            u16 first = first_sprite(a[i]);
+            u8 on =
+                x < 320 && x + asset->width_pixels > 0 && y < 224 && y + asset->height_pixels > 0;
+            if (on != (first != 0))
+                missing++;
+            for (u8 j = 0; j < COUNT; j++) {
+                if (a[j] != NG_ACTOR_INVALID && first && first_sprite(a[j]) > first && z[j] < z[i])
+                    wrong_order++;
+            }
+        }
+    }
+    RT_CHECK_EQ(wrong_tile, 0);
+    RT_CHECK_EQ(wrong_order, 0);
+    RT_CHECK_EQ(missing, 0);
+}
+
+int main(void) {
+    NGEngineInit();
+    test_capacity();
+    test_stability();
+    test_state();
+    test_edges();
+    test_shrink();
+    test_batch();
+    test_random();
+    rt_done();
+}

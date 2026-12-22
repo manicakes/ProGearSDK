@@ -10,6 +10,9 @@ INCLUDES = -Iinclude -I../core/include -I../hal/include
 C_SOURCES = src/lighting.c \
             src/scene.c \
             src/graphic.c \
+            src/graphic_tiles.c \
+            src/graphic_slots.c \
+            src/sprite_batch.c \
             src/actor.c \
             src/parallax.c \
             src/physics.c \

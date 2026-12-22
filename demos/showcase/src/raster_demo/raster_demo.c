@@ -165,7 +165,7 @@ static void raster_interrupt_handler(void) {
             break;
 
         case EFFECT_HEAT_WAVE:
-            /* Chained strip (NG_GRAPHIC_CHAIN_ON): a single 16-bit SCB4 write
+            /* Chained strip: a single 16-bit SCB4 write
              * shifts all 24 hardware sprite columns simultaneously in HBlank. */
             if (raster_band < STRIP_BANDS && fx_sprite_count > 0) {
                 s16 x = (s16)(STRIP_X + heat_wave_offset(raster_band));
@@ -318,7 +318,6 @@ void RasterDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_REPEAT,
         .layer = NG_GRAPHIC_LAYER_BACKGROUND,
         .z_order = 0,
-        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->strip = NGGraphicCreate(&strip_cfg);
     NGGraphicSetSource(state->strip, &NGVisualAsset_checkerboard,
@@ -334,7 +333,6 @@ void RasterDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_REPEAT,
         .layer = NG_GRAPHIC_LAYER_FOREGROUND,
         .z_order = 0,
-        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->rain = NGGraphicCreate(&rain_cfg);
     NGGraphicSetSource(state->rain, &NGVisualAsset_rain_streaks, NGPAL_RAIN_STREAKS);

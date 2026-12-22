@@ -305,8 +305,7 @@ static void setup_panel_graphic(NGMenu *menu) {
                            .height = height_px,
                            .tile_mode = NG_GRAPHIC_TILE_9SLICE,
                            .layer = NG_GRAPHIC_LAYER_UI,
-                           .z_order = NG_MENU_Z_INDEX,
-                           .chain_mode = NG_GRAPHIC_CHAIN_ON};
+                           .z_order = NG_MENU_Z_INDEX};
     menu->panel_graphic = NGGraphicCreate(&cfg);
     if (!menu->panel_graphic) {
         return;

@@ -9,6 +9,7 @@
 #include <ng_hardware.h>
 #include <ng_interrupt.h>
 #include <ng_fix.h>
+#include <ng_vramq.h>
 #include <camera.h>
 #include <engine.h>
 #include <hitbox.h>
@@ -131,32 +132,20 @@ static u16 *g_cells;
 static u16 g_cell_count;
 static u8 g_box_pal[8]; /* indexed by NGBoxKind bit position */
 
-static inline void put_cell_fast(volatile u16 *_ng_vram_base, u8 cx, u8 cy, u16 vram_word) {
+static inline void put_cell(u8 cx, u8 cy, u16 vram_word) {
     if (cx >= NG_FIX_WIDTH || cy < NG_FIX_VISIBLE_TOP || cy > NG_FIX_VISIBLE_BOTTOM)
         return;
     if (g_cell_count >= DEBUG_MAX_BOX_CELLS)
         return;
 
-    NG_VRAM_SET_ADDR_FAST(NG_FIX_VRAM + ((u16)cx << 5) + cy);
-    NG_VRAM_WRITE_FAST(vram_word);
+    NGVramQPut((u16)(NG_FIX_VRAM + ((u16)cx << 5) + cy), vram_word);
     g_cells[g_cell_count++] = (u16)(((u16)cx << 8) | cy);
 }
 
 void NGDebugClearBoxes(void) {
-    if (!g_cells || g_cell_count == 0) {
-        g_cell_count = 0;
-        return;
-    }
-
-    NG_VRAM_DECLARE_BASE();
-    const u16 *cells = g_cells;
-    u16 n = g_cell_count;
-    for (u16 i = 0; i < n; i++) {
-        u16 c = cells[i];
-        u16 cx = (u16)(c >> 8);
-        u16 cy = (u16)(c & 0xFFu);
-        NG_VRAM_SET_ADDR_FAST(NG_FIX_VRAM + (cx << 5) + cy);
-        NG_VRAM_WRITE_FAST(0);
+    for (u16 i = 0; i < g_cell_count; i++) {
+        u16 cell = g_cells[i];
+        NGVramQPut((u16)(NG_FIX_VRAM + ((cell >> 8) << 5) + (cell & 0xFFu)), 0);
     }
     g_cell_count = 0;
 }
@@ -206,19 +195,17 @@ static void draw_box_outline(s16 x, s16 y, u16 w, u16 h, u8 pal, u16 font_base) 
     u16 w_horiz = (u16)(pal_bits | (u16)(font_base + '-'));
     u16 w_vert = (u16)(pal_bits | (u16)(font_base + '|'));
 
-    NG_VRAM_DECLARE_BASE();
-
     for (s16 cx = cx0; cx <= cx1; cx++) {
         u16 word = (cx == cx0 || cx == cx1) ? w_corner : w_horiz;
-        put_cell_fast(_ng_vram_base, (u8)cx, (u8)cy0, word);
+        put_cell((u8)cx, (u8)cy0, word);
         if (cy1 != cy0) {
-            put_cell_fast(_ng_vram_base, (u8)cx, (u8)cy1, word);
+            put_cell((u8)cx, (u8)cy1, word);
         }
     }
     for (s16 cy = (s16)(cy0 + 1); cy < cy1; cy++) {
-        put_cell_fast(_ng_vram_base, (u8)cx0, (u8)cy, w_vert);
+        put_cell((u8)cx0, (u8)cy, w_vert);
         if (cx1 != cx0) {
-            put_cell_fast(_ng_vram_base, (u8)cx1, (u8)cy, w_vert);
+            put_cell((u8)cx1, (u8)cy, w_vert);
         }
     }
 }
@@ -238,9 +225,8 @@ void NGDebugDrawBoxes(NGActorHandle actor, u8 kinds) {
     }
 
     u16 font_base = NGTextGetFont();
-    s16 cam_x = FIX_INT(NGCameraGetRenderX());
-    s16 cam_y = FIX_INT(NGCameraGetRenderY());
-    u16 cam_scale = NGCameraGetScale();
+    NGCameraView view;
+    _NGCameraGetView(&view);
 
     const NGBox *boxes = &snap.asset->boxes[snap.fb->first_box];
     u8 count = snap.fb->box_count;
@@ -252,19 +238,15 @@ void NGDebugDrawBoxes(NGActorHandle actor, u8 kinds) {
 
         s16 local_x = snap.h_flip ? (s16)(snap.width_px - b->x - (s16)b->w) : b->x;
         s16 local_y = snap.v_flip ? (s16)(snap.height_px - b->y - (s16)b->h) : b->y;
-        s16 rel_x = (s16)(snap.origin_x + local_x - cam_x);
-        s16 rel_y = (s16)(snap.origin_y + local_y - cam_y);
+        s16 left = (s16)(snap.origin_x + local_x - view.x);
+        s16 top = (s16)(snap.origin_y + local_y - view.y);
+        s16 right = _NGScalePixels((s16)(left + (s16)b->w), view.scale);
+        s16 bottom = _NGScalePixels((s16)(top + (s16)b->h), view.scale);
+        left = _NGScalePixels(left, view.scale);
+        top = _NGScalePixels(top, view.scale);
 
-        s16 sx, sy;
-        if (cam_scale == NG_CAM_SCALE_100) {
-            sx = rel_x;
-            sy = rel_y;
-        } else {
-            sx = (s16)(NGMuls16(rel_x, (s16)cam_scale) >> 8);
-            sy = (s16)(NGMuls16(rel_y, (s16)cam_scale) >> 8);
-        }
-
-        draw_box_outline(sx, sy, b->w, b->h, box_kind_palette(b->kind), font_base);
+        draw_box_outline(left, top, (u16)(right - left), (u16)(bottom - top),
+                         box_kind_palette(b->kind), font_base);
     }
 }
 
@@ -347,17 +329,17 @@ void NGDebugDrawHUD(u8 row) {
     *p++ = '@';
     p = fmt_u16_3(p, g_peak_sprite_line);
     *p++ = (g_peak_sprites > NG_DEBUG_SPRITES_PER_LINE) ? '!' : ' ';
+    u8 dropped = NGGraphicGetDropped();
+    *p++ = dropped ? 'D' : ' ';
+    *p++ = dropped ? (char)('0' + ((dropped > 9) ? 9 : dropped)) : ' ';
 
     u16 font_base = NGTextGetFont();
-    u8 x = 1;
-    u16 sr = NGInterruptDisable();
-    NG_VRAM_DECLARE_BASE();
-    NG_VRAM_SETUP_FAST(NG_FIX_VRAM + ((u16)x << 5) + row, 32);
-    for (const char *s = buf; s < p && x < NG_FIX_WIDTH; s++, x++) {
-        NG_VRAM_WRITE_FAST((u16)(font_base + (u8)*s));
-    }
-    NG_VRAM_SET_MOD_FAST(1);
-    NGInterruptRestore(sr);
+    u16 length = (u16)(p - buf);
+    if (length > NG_FIX_WIDTH - 1)
+        length = NG_FIX_WIDTH - 1;
+    u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (1 << 5) + row), 32, length);
+    for (u16 i = 0; i < length; i++)
+        out[i] = (u16)(font_base + (u8)buf[i]);
 }
 
 #endif /* !NG_DEBUG_DISABLE */

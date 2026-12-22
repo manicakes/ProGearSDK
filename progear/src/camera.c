@@ -9,6 +9,13 @@
 #include <engine.h>
 #include <ng_rand.h>
 
+#include "sdk_internal.h"
+
+#define DEFAULT_DEADZONE_W   64
+#define DEFAULT_DEADZONE_H   32
+#define DEFAULT_FOLLOW_SPEED FIX(0.15)
+#define DEFAULT_LOOK_SPEED   FIX(0.10)
+
 static struct {
     fixed x;
     fixed y;
@@ -50,10 +57,10 @@ static struct {
     .track.actor = NG_ACTOR_INVALID,
     .track.actor_b = NG_ACTOR_INVALID,
     .track.min_auto_scale = NG_CAM_SCALE_50,
-    .track.deadzone_w = 64,
-    .track.deadzone_h = 32,
-    .track.follow_speed = FIX(0.15),
-    .track.look_speed = FIX(0.10),
+    .track.deadzone_w = DEFAULT_DEADZONE_W,
+    .track.deadzone_h = DEFAULT_DEADZONE_H,
+    .track.follow_speed = DEFAULT_FOLLOW_SPEED,
+    .track.look_speed = DEFAULT_LOOK_SPEED,
 };
 
 static inline u16 clamp_scale(u16 s) {
@@ -63,9 +70,6 @@ static inline u16 clamp_scale(u16 s) {
         return NG_CAM_SCALE_100;
     return s;
 }
-
-fixed NGCameraGetRenderX(void);
-fixed NGCameraGetRenderY(void);
 
 void NGCameraInit(void) {
     camera.x = 0;
@@ -79,6 +83,12 @@ void NGCameraInit(void) {
     camera.track.actor = NG_ACTOR_INVALID;
     camera.track.actor_b = NG_ACTOR_INVALID;
     camera.track.min_auto_scale = NG_CAM_SCALE_50;
+    camera.track.margin_x = 0;
+    camera.track.margin_y = 0;
+    camera.track.deadzone_w = DEFAULT_DEADZONE_W;
+    camera.track.deadzone_h = DEFAULT_DEADZONE_H;
+    camera.track.follow_speed = DEFAULT_FOLLOW_SPEED;
+    camera.track.look_speed = DEFAULT_LOOK_SPEED;
     camera.track.bounds_w = 0;
     camera.track.bounds_h = 0;
     camera.track.offset_x = 0;
@@ -157,12 +167,22 @@ u8 NGCameraGetTargetZoom(void) {
 static void update_shake(void);
 static void update_tracking(void);
 
+/* Smooth look-ahead */
+static fixed approach(fixed current, fixed target) {
+    fixed left = target - current;
+    if (left > -FIX(0.1) && left < FIX(0.1))
+        return target;
+    return current + FIX_MUL(left, camera.track.look_speed);
+}
+
 void NGCameraUpdate(void) {
     /* Freeze camera motion, zoom, and shake while paused */
     if (NGEngineIsPaused())
         return;
 
     if (camera.zoom.scale != camera.zoom.target) {
+        u16 old_w = NGCameraGetVisibleWidth();
+        u16 old_h = NGCameraGetVisibleHeight();
         if (camera.zoom.scale < camera.zoom.target) {
             u16 next = (u16)(camera.zoom.scale + camera.zoom.step);
             camera.zoom.scale = (next > camera.zoom.target) ? camera.zoom.target : next;
@@ -172,17 +192,15 @@ void NGCameraUpdate(void) {
                            : NG_CAM_SCALE_50;
             camera.zoom.scale = (next < camera.zoom.target) ? camera.zoom.target : next;
         }
+        /* What is tracked stays in the middle */
+        if (NGActorIsValid(camera.track.actor)) {
+            camera.x += (fixed)((s16)old_w - (s16)NGCameraGetVisibleWidth()) << (FIX_SHIFT - 1);
+            camera.y += (fixed)((s16)old_h - (s16)NGCameraGetVisibleHeight()) << (FIX_SHIFT - 1);
+        }
     }
 
-    /* Smooth look-ahead interpolation */
-    if (camera.track.look_cur_x != camera.track.look_target_x) {
-        camera.track.look_cur_x +=
-            FIX_MUL(camera.track.look_target_x - camera.track.look_cur_x, camera.track.look_speed);
-    }
-    if (camera.track.look_cur_y != camera.track.look_target_y) {
-        camera.track.look_cur_y +=
-            FIX_MUL(camera.track.look_target_y - camera.track.look_cur_y, camera.track.look_speed);
-    }
+    camera.track.look_cur_x = approach(camera.track.look_cur_x, camera.track.look_target_x);
+    camera.track.look_cur_y = approach(camera.track.look_cur_y, camera.track.look_target_y);
 
     update_tracking();
     update_shake();
@@ -206,54 +224,52 @@ u16 NGCameraGetVisibleHeight(void) {
     return q;
 }
 
+/* Keep a view of the given size between 0 and limit (0 = unlimited) */
+static fixed clamp_axis(fixed position, u16 visible, u16 limit) {
+    if (limit == 0)
+        return position;
+    u16 last = (limit > visible) ? (u16)(limit - visible) : 0;
+    if (position > 0 && (u16)FIX_INT(position) >= last)
+        position = (last < 0x8000u) ? FIX((s16)last) : position;
+    return (position < 0) ? 0 : position;
+}
+
 void NGCameraClampToBounds(u16 world_width, u16 world_height) {
-    u16 vis_w = NGCameraGetVisibleWidth();
-    u16 vis_h = NGCameraGetVisibleHeight();
-
-    if (camera.x < 0) {
-        camera.x = 0;
-    }
-
-    s32 max_x = (s32)world_width - (s32)vis_w;
-    if (max_x < 0)
-        max_x = 0;
-
-    if (camera.x > FIX(max_x)) {
-        camera.x = FIX(max_x);
-    }
-
-    if (camera.y < 0) {
-        camera.y = 0;
-    }
-
-    s32 max_y = (s32)world_height - (s32)vis_h;
-    if (max_y < 0)
-        max_y = 0;
-
-    if (camera.y > FIX(max_y)) {
-        camera.y = FIX(max_y);
-    }
+    camera.x = clamp_axis(camera.x, NGCameraGetVisibleWidth(), world_width);
+    camera.y = clamp_axis(camera.y, NGCameraGetVisibleHeight(), world_height);
 }
 
 void NGCameraWorldToScreen(fixed world_x, fixed world_y, s16 *screen_x, s16 *screen_y) {
-    s16 rel_x = FIX_INT(world_x - NGCameraGetRenderX());
-    s16 rel_y = FIX_INT(world_y - NGCameraGetRenderY());
+    NGCameraView view;
+    _NGCameraGetView(&view);
+    *screen_x = _NGScalePixels((s16)(FIX_INT(world_x) - view.x), view.scale);
+    *screen_y = _NGScalePixels((s16)(FIX_INT(world_y) - view.y), view.scale);
+}
 
-    if (camera.zoom.scale == NG_CAM_SCALE_100) {
-        *screen_x = rel_x;
-        *screen_y = rel_y;
-        return;
+void _NGCameraGetView(NGCameraView *view) {
+    s16 x = FIX_INT(camera.x);
+    s16 y = FIX_INT(camera.y);
+    view->x = x;
+    view->y = y;
+    if (camera.shake.offset_x | camera.shake.offset_y) {
+        /* Shaking must not show what is beyond the edge of the world */
+        view->x = FIX_INT(clamp_axis(camera.x + FIX(camera.shake.offset_x),
+                                     NGCameraGetVisibleWidth(), camera.track.bounds_w));
+        view->y = FIX_INT(clamp_axis(camera.y + FIX(camera.shake.offset_y),
+                                     NGCameraGetVisibleHeight(), camera.track.bounds_h));
     }
-
-    s16 s = (s16)camera.zoom.scale;
-    *screen_x = (s16)(NGMuls16(rel_x, s) >> 8);
-    *screen_y = (s16)(NGMuls16(rel_y, s) >> 8);
+    view->shake_x = (s16)(view->x - x);
+    view->shake_y = (s16)(view->y - y);
+    view->scale = camera.zoom.scale;
+    view->plan_scale = (u16)NG_MIN(camera.zoom.scale, camera.zoom.target);
 }
 
 void NGCameraScreenToWorld(s16 screen_x, s16 screen_y, fixed *world_x, fixed *world_y) {
-    if (camera.zoom.scale == NG_CAM_SCALE_100) {
-        *world_x = FIX(screen_x) + camera.x;
-        *world_y = FIX(screen_y) + camera.y;
+    NGCameraView view;
+    _NGCameraGetView(&view);
+    if (view.scale == NG_CAM_SCALE_100) {
+        *world_x = FIX((s16)(screen_x + view.x));
+        *world_y = FIX((s16)(screen_y + view.y));
         return;
     }
 
@@ -264,12 +280,12 @@ void NGCameraScreenToWorld(s16 screen_x, s16 screen_y, fixed *world_x, fixed *wo
     s16 unscaled_x = (s16)(NGMuls16(screen_x, (s16)inv) >> 8);
     s16 unscaled_y = (s16)(NGMuls16(screen_y, (s16)inv) >> 8);
 
-    *world_x = FIX(unscaled_x) + camera.x;
-    *world_y = FIX(unscaled_y) + camera.y;
+    *world_x = FIX((s16)(unscaled_x + view.x));
+    *world_y = FIX((s16)(unscaled_y + view.y));
 }
 
 void NGCameraShake(u8 intensity, u8 duration) {
-    camera.shake.intensity = intensity;
+    camera.shake.intensity = (intensity > 127) ? 127 : intensity;
     camera.shake.duration = duration;
     camera.shake.timer = duration;
 }
@@ -306,14 +322,6 @@ static void update_shake(void) {
         camera.shake.offset_x = 0;
         camera.shake.offset_y = 0;
     }
-}
-
-fixed NGCameraGetRenderX(void) {
-    return camera.x + FIX(camera.shake.offset_x);
-}
-
-fixed NGCameraGetRenderY(void) {
-    return camera.y + FIX(camera.shake.offset_y);
 }
 
 static void update_tracking(void) {

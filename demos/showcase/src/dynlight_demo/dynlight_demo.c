@@ -161,7 +161,6 @@ void DynLightDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_CLIP,
         .layer = NG_GRAPHIC_LAYER_BACKGROUND,
         .z_order = 0,
-        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->vista = NGGraphicCreate(&vista_cfg);
     NGGraphicSetSource(state->vista, &NGVisualAsset_highcolor_vista, NG_PAL_PER_TILE);

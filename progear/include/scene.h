@@ -39,13 +39,15 @@ void NGSceneInit(void);
 
 /**
  * Update camera, actor animations, and sync all scene objects to graphics.
- * Pure computation (no VRAM writes); called from NGEngineFrameEnd().
+ * Called from NGEngineFrameEnd().
  */
 void NGSceneUpdate(void);
 
 /**
- * Commit all synced graphics and sprite batches to hardware sprite VRAM.
- * Must run during VBlank; called from NGEngineFrameStart().
+ * Draw the scene now: queue what changed and upload it.
+ *
+ * The engine does this in two steps, so this is only for programs that run the
+ * scene without NGEngineFrameStart() and NGEngineFrameEnd(). Call it in VBlank.
  */
 void NGSceneDraw(void);
 

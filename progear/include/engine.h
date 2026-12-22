@@ -47,21 +47,16 @@ void NGEngineInit(void);
 
 /**
  * Call at the start of each frame (top of main loop).
- * Waits for VBlank, then commits the previous frame's rendering while VRAM is
- * safe to write: draws the active menu (if set) and the scene sprites. Then
- * resets the frame arena and polls input.
- *
- * Rendering is deliberately committed here rather than at frame end so that all
- * VRAM writes land during VBlank. This means a frame's gameplay changes become
- * visible on the following frame.
+ * Waits for VBlank, then uploads what the previous frame queued (palettes and
+ * sprites) and draws the active menu (if set). Then resets the frame arena and
+ * polls input.
  */
 void NGEngineFrameStart(void);
 
 /**
  * Call at the end of each frame (bottom of main loop).
- * Advances lighting and the scene (camera, animation, graphic sync). This is
- * pure computation; the resulting frame is committed to VRAM by the next
- * NGEngineFrameStart() during VBlank.
+ * Advances lighting and the scene (camera, animation) and queues the changes for
+ * the next NGEngineFrameStart(), so they are visible on the following frame.
  */
 void NGEngineFrameEnd(void);
 

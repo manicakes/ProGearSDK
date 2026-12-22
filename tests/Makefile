@@ -31,13 +31,17 @@ $(BUILD_DIR)/test_phase3: test_phase3.c ../core/src/ng_rand.c ../hal/src/ng_inpu
 $(BUILD_DIR)/test_phase4: test_phase4.c ../core/src/ng_math.c ../hal/src/ng_copper.c ../progear/src/dynlight.c ../progear/src/rig.c ../progear/src/scaler3d.c ../progear/src/flipbook.c | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -D__CPPCHECK__ test_phase4.c ../core/src/ng_math.c ../hal/src/ng_copper.c ../progear/src/dynlight.c ../progear/src/rig.c ../progear/src/scaler3d.c ../progear/src/flipbook.c -o $@
 
-test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3 $(BUILD_DIR)/test_phase4
+$(BUILD_DIR)/test_slots: test_slots.c ../progear/src/graphic_slots.c | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -I../progear/src test_slots.c ../progear/src/graphic_slots.c -o $@
+
+test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3 $(BUILD_DIR)/test_phase4 $(BUILD_DIR)/test_slots
 	@echo "=== Running Host Unit Tests ==="
 	@./$(BUILD_DIR)/test_hal
 	@./$(BUILD_DIR)/test_math
 	@./$(BUILD_DIR)/test_terrain
 	@./$(BUILD_DIR)/test_phase3
 	@./$(BUILD_DIR)/test_phase4
+	@./$(BUILD_DIR)/test_slots
 	@python3 -m unittest discover -s . -p "test_*.py" -v
 
 clean:

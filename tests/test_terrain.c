@@ -8,6 +8,7 @@
  * Host-compiled unit tests for dynamic RAM arenas and terrain collision/mutability.
  */
 
+#include "../progear/src/sdk_internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -92,6 +93,13 @@ void NGGraphicSetScale(NGGraphic *g, u16 scale) {
     (void)g;
     (void)scale;
 }
+void _NGGraphicPlanScale(NGGraphic *g, u16 scale) {
+    (void)g;
+    (void)scale;
+}
+void _NGCameraGetView(NGCameraView *view) {
+    *view = (NGCameraView){.x = FIX_INT(g_cam_x), .scale = 256, .plan_scale = 256};
+}
 void NGGraphicDirtyTile(NGGraphic *g, u16 tile_x, u16 tile_y) {
     (void)g;
     g_dirty_tile_calls++;
@@ -151,12 +159,6 @@ void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
         g_pal_queue_ids[g_pal_queue_calls] = palette;
     }
     g_pal_queue_calls++;
-}
-fixed NGCameraGetRenderX(void) {
-    return g_cam_x;
-}
-fixed NGCameraGetRenderY(void) {
-    return 0;
 }
 u16 NGCameraGetScale(void) {
     return 256;

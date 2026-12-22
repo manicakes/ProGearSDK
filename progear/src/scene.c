@@ -10,6 +10,7 @@
 #include <tilemap.h>
 #include <camera.h>
 #include <graphic.h>
+#include <ng_vramq.h>
 
 #include "sdk_internal.h"
 
@@ -41,6 +42,7 @@ void NGSceneDraw(void) {
         return;
 
     NGGraphicSystemDraw();
+    NGVramQFlush();
 }
 
 void NGSceneReset(void) {

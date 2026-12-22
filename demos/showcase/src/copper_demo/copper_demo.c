@@ -545,7 +545,6 @@ void CopperDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_REPEAT,
         .layer = NG_GRAPHIC_LAYER_WORLD,
         .z_order = 10,
-        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->floor_strip = NGGraphicCreate(&floor_cfg);
     NGGraphicSetVisible(state->floor_strip, 1);

@@ -125,9 +125,9 @@ static void raster_fx_handler(void) {
             if (raster_band < HEAT_BANDS) {
                 s16 off = heat_wave_offset(raster_band);
                 for (u8 i = 0; i < heat_target_count; i++) {
-                    NGSpriteXSetSpaced(heat_targets[i].first_sprite, heat_targets[i].count,
-                                       (s16)(heat_targets[i].base_x + off),
-                                       heat_targets[i].spacing);
+                    for (u8 j = 0; j < heat_targets[i].count; j++) {
+                        NGSpriteXSet(heat_targets[i].sprite[j], (s16)(heat_targets[i].x[j] + off));
+                    }
                 }
                 raster_band++;
                 if (raster_band < HEAT_BANDS) {
@@ -203,10 +203,7 @@ static void update_raster_fx(void) {
             NGGraphicRasterXInfo info;
             for (u8 i = 0; i < HEAT_TARGETS_MAX; i++) {
                 if (NGGraphicGetRasterXInfo(targets[i], &info)) {
-                    heat_targets[n].first_sprite = info.first_sprite;
-                    heat_targets[n].count = info.count;
-                    heat_targets[n].base_x = info.base_x;
-                    heat_targets[n].spacing = info.spacing;
+                    heat_targets[n] = info;
                     n++;
                 }
             }
@@ -343,7 +340,6 @@ void BallDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_REPEAT,
         .layer = NG_GRAPHIC_LAYER_FOREGROUND,
         .z_order = 255,
-        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->rain_overlay = NGGraphicCreate(&rain_cfg);
     NGGraphicSetSource(state->rain_overlay, &NGVisualAsset_rain_streaks, NGPAL_RAIN_STREAKS);

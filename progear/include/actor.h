@@ -167,7 +167,7 @@ void NGActorSetFrameCallback(NGActorHandle actor, NGActorFrameCallback cb, void 
 /** Set a specific visual frame directly and pause automatic animation playback. */
 void NGActorSetFrame(NGActorHandle actor, u16 frame);
 
-/** Check if non-looping animation has reached its final frame. */
+/** Check if a non-looping animation has been shown to the end of its last frame. */
 u8 NGActorAnimDone(NGActorHandle actor);
 /** @} */
 

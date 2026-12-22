@@ -17,6 +17,7 @@
 #include <lighting.h>
 #include <ng_interrupt.h>
 #include <ng_copper.h>
+#include <ng_vramq.h>
 #include "sdk_internal.h"
 
 static NGMenuHandle g_active_menu = 0;
@@ -120,26 +121,23 @@ void NGEngineFrameStart(void) {
     _NGDebugFrameStart();
     NGWatchdogKick();
 
-    // VBlank is the only safe window to touch VRAM or Palette RAM: the LSPC
-    // is not scanning sprite, fix-layer, or palette memory. Commit queued
-    // palettes, UI, and sprites now, before any game logic runs.
+    // Upload during VBlank, before any game logic runs. Palettes go first:
+    // writing them while the picture is drawn shows as dots on the screen.
     NGPalFlushVBlank();
+    NGVramQFlush();
     if (g_active_menu && NGMenuNeedsDraw(g_active_menu)) {
         NGMenuDraw(g_active_menu);
     }
-    NGSceneDraw();
 
     NGArenaReset(&ng_arena_frame);
     NGInputUpdate();
 }
 
 void NGEngineFrameEnd(void) {
-    // Advance the simulation and fold the result into the scene graphics. This
-    // is all computation - the sprite VRAM commit happens at the next
-    // NGEngineFrameStart() during VBlank, trading one frame of latency for
-    // tear-free output.
+    // Advance the simulation and queue what changed on screen
     NGLightingUpdate();
     NGSceneUpdate();
+    NGGraphicSystemDraw();
 
     _NGDebugFrameEnd();
 }

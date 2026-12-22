@@ -10,19 +10,20 @@
  *
  * NGGraphic owns a rectangular group of NeoGeo hardware sprites and presents it
  * in pixel terms instead of tiles and Sprite Control Block indices. It handles
- * allocating the hardware sprites, packing tile data into VRAM, scaling via the
- * hardware shrink registers, and dirty-tracking so only changed registers are
- * rewritten each frame.
+ * allocating the hardware sprites, uploading tiles, and scaling with the
+ * hardware shrink registers. Only what changed is written.
  *
  * Actors, backdrops, terrain, and UI panels are all built on top of NGGraphic,
  * so sprite allocation and the SCB write patterns live in one place.
  *
  * Design notes:
  * - Dimensions are in pixels; the tile/SCB layout is internal.
- * - Hardware sprite allocation is automatic; callers never see sprite indices.
- * - The layer selects how columns are positioned: entity columns are chained
- *   with the hardware sticky bit, others are placed independently.
- * - Dirty tracking minimizes per-frame VRAM writes.
+ * - Hardware sprites are assigned automatically, and only to graphics that are
+ *   visible and on screen. Each layer has its own share, see NGSpriteBands.
+ * - The columns are chained in hardware, so moving a graphic of any width costs
+ *   two register writes.
+ * - Graphics wider than 512 pixels only use sprites for the part on screen.
+ * - A graphic that does not change costs no time.
  *
  * @section usage Basic Usage
  * @code
@@ -42,9 +43,8 @@
  * NGGraphicSetPosition(g, screen_x, screen_y);
  * @endcode
  *
- * Graphics are automatically rendered by NGGraphicSystemDraw() which is
- * called by the engine. Manual NGGraphicCommit() is only needed for
- * immediate updates.
+ * NGEngineFrameEnd() works out what changed and queues it (see ng_vramq.h). The
+ * next NGEngineFrameStart() uploads it in VBlank.
  */
 
 #ifndef NG_GRAPHIC_H
@@ -97,16 +97,14 @@ typedef enum {
 } NGGraphicFlip;
 
 /**
- * Render layer.
- * Determines rendering order and how columns are positioned.
- * Lower layers render first (behind higher layers).
+ * Render layer. Lower layers are behind higher layers.
  */
 typedef enum {
-    /** Background layer - renders first, independent columns */
+    /** Background layer - renders first */
     NG_GRAPHIC_LAYER_BACKGROUND = 0,
     /** World layer - game terrain and objects */
     NG_GRAPHIC_LAYER_WORLD = 1,
-    /** Entity layer - game actors, chained columns for smooth movement */
+    /** Entity layer - game actors */
     NG_GRAPHIC_LAYER_ENTITY = 2,
     /** Foreground layer - overlays, effects */
     NG_GRAPHIC_LAYER_FOREGROUND = 3,
@@ -126,14 +124,11 @@ typedef enum {
 } NGGraphicPauseBehavior;
 
 /**
- * Hardware sticky-chain mode for multi-column graphics.
+ * @deprecated The columns of every graphic are chained. This has no effect.
  */
 typedef enum {
-    /** Default: chain ENTITY layer columns, unchained on other layers */
     NG_GRAPHIC_CHAIN_AUTO = 0,
-    /** Force hardware sticky chaining (1-write SCB4 X scroll, ideal for raster strips/UI) */
     NG_GRAPHIC_CHAIN_ON = 1,
-    /** Force independent column X positioning */
     NG_GRAPHIC_CHAIN_OFF = 2
 } NGGraphicChainMode;
 
@@ -147,8 +142,46 @@ typedef struct {
     NGGraphicTileMode tile_mode;   /**< How to handle source vs display size */
     NGGraphicLayer layer;          /**< Render layer */
     u8 z_order;                    /**< Sort order within layer (0=back, 255=front) */
-    NGGraphicChainMode chain_mode; /**< Optional sticky-chain override (0 = AUTO) */
+    NGGraphicChainMode chain_mode; /**< Deprecated, has no effect */
 } NGGraphicConfig;
+/** @} */
+
+/** @name Sprite Bands
+ *
+ * The hardware draws sprites in order of their number, so each layer has a band
+ * of sprites to itself. Together they can have 380. When the graphics of a
+ * layer need more than its band has, the ones that came last are not drawn.
+ */
+/** @{ */
+
+/** Hardware sprites of each layer. A 64 pixel wide actor needs 4. */
+typedef struct {
+    u16 background; /**< Default 116: five parallax layers */
+    u16 world;      /**< Default 64: three tilemaps */
+    u16 entity;     /**< Default 116 */
+    u16 batch;      /**< Default 36: particles, at most NG_SPRITE_BATCH_MAX are used */
+    u16 foreground; /**< Default 26 */
+    u16 ui;         /**< Default 22 */
+} NGSpriteBands;
+
+/**
+ * Divide the hardware sprites between the layers. Uploads everything on screen
+ * again, so call it while a scene is being set up. Stays in effect until
+ * changed, also across NGSceneReset().
+ *
+ * @param bands Sprites per layer, or NULL for the defaults
+ * @return 1 if set, 0 if they add up to more than 380
+ */
+u8 NGGraphicSetBands(const NGSpriteBands *bands);
+
+/** Get the current division. */
+void NGGraphicGetBands(NGSpriteBands *bands);
+
+/**
+ * Graphics that are visible and on screen but not drawn, because the band of
+ * their layer is full. The debug HUD shows this too.
+ */
+u8 NGGraphicGetDropped(void);
 /** @} */
 
 /** @name Lifecycle */
@@ -250,7 +283,18 @@ void NGGraphicSetZoneSplitRow(NGGraphic *g, u8 split_row);
 void NGGraphicSetSourceOffset(NGGraphic *g, s16 x, s16 y);
 
 /**
+ * Change the palette. The animation frame stays the same.
+ *
+ * @param g       Graphic
+ * @param palette Palette index, or NG_PAL_PER_TILE for the ones in the asset
+ */
+void NGGraphicSetPalette(NGGraphic *g, u8 palette);
+
+/**
  * Set animation frame.
+ *
+ * When many graphics change frame at once, some show the new one a frame later
+ * so that all uploads fit in VBlank.
  *
  * @param g Graphic
  * @param frame Frame index (0-based)
@@ -327,11 +371,7 @@ void NGGraphicSetZOrder(NGGraphic *g, u8 z);
  */
 void NGGraphicSetLayer(NGGraphic *g, NGGraphicLayer layer);
 
-/**
- * Override sticky-chain mode for a graphic.
- * @param g Graphic
- * @param chain_mode NG_GRAPHIC_CHAIN_AUTO, _ON, or _OFF
- */
+/** @deprecated The columns of every graphic are chained. Does nothing. */
 void NGGraphicSetChainMode(NGGraphic *g, NGGraphicChainMode chain_mode);
 /** @} */
 
@@ -393,9 +433,8 @@ void NGGraphicSetPauseBehavior(NGGraphic *g, u8 behavior);
 /** @{ */
 
 /**
- * Commit pending changes to sprite hardware immediately.
- * Normally not needed - NGGraphicSystemDraw() handles this automatically.
- * Use only when immediate visual update is required.
+ * Queue the pending changes of a graphic now instead of at the end of the frame.
+ * Normally not needed.
  *
  * @param g Graphic
  */
@@ -407,9 +446,7 @@ void NGGraphicCommit(NGGraphic *g);
 void NGGraphicInvalidate(NGGraphic *g);
 
 /**
- * Mark a single tile in a scrolling tilemap graphic as modified.
- * Updates only that 2-word SCB1 slot on the next commit (falls back to a full
- * reload if more than 8 tiles are modified in a single frame).
+ * Upload a single tile of a scrolling tilemap graphic that was modified.
  *
  * @param g      Tilemap graphic
  * @param tile_x Tile column in map coordinates
@@ -460,9 +497,11 @@ s16 NGGraphicGetY(const NGGraphic *g);
  * rewrite the SCB registers of these sprites mid-frame (e.g. per-scanline
  * X displacement for heat-haze or water effects).
  *
- * The range is only valid until the next NGGraphicSystemDraw() — sprites
- * are reallocated whenever the set of visible graphics changes, so query
- * the range every frame rather than caching it.
+ * The columns are chained: the first sprite positions all of them, unless the
+ * graphic scrolls through a map (see NGGraphicGetRasterXInfo()).
+ *
+ * The range changes when the graphic leaves the screen or others in its layer
+ * need room, so query it every frame rather than caching it.
  *
  * @param g Graphic
  * @param first_sprite Out: first hardware sprite index (may be NULL)
@@ -472,30 +511,21 @@ s16 NGGraphicGetY(const NGGraphic *g);
 u8 NGGraphicGetSpriteRange(const NGGraphic *g, u16 *first_sprite, u8 *count);
 
 /**
- * Snapshot of the SCB4 X layout a graphic last flushed to hardware.
+ * The X registers that position a graphic, for raster effects.
  *
- * A raster interrupt can re-create the graphic's column X positions with
- * NGSpriteXSetSpaced(first_sprite, count, base_x + offset, spacing) to
- * displace it per scanline band.
+ * Writing x[i] + offset to each sprite[i] moves the graphic by offset. An actor
+ * has one, a scrolling layer or tilemap has up to two.
  */
 typedef struct {
-    u16 first_sprite; /**< First hardware sprite index */
-    u8 count;         /**< X values to write (1 for chained entity strips) */
-    s16 base_x;       /**< Screen X of the first column */
-    s16 spacing;      /**< X spacing between columns (scaled tile width) */
+    u8 count;      /**< Registers to write: 1 or 2 */
+    u16 sprite[2]; /**< Hardware sprites */
+    s16 x[2];      /**< Their screen X */
 } NGGraphicRasterXInfo;
 
 /**
- * Get the info needed to displace a graphic's columns mid-frame.
+ * Get the registers to write to displace a graphic mid-frame.
  *
- * Advanced accessor for raster effects on scene-managed graphics (actors,
- * backdrops). Mirrors the X layout the flush path writes: chained entity
- * strips need a single head write, other layers one write per column at the
- * scaled tile spacing.
- *
- * The values reflect the graphic's last committed state and are refreshed
- * by NGGraphicSystemDraw(), so query every frame and expect them to lag a
- * frame behind mid-update positions.
+ * The values are those of the last NGEngineFrameEnd(). Query them every frame.
  *
  * @param g Graphic
  * @param info Out: raster displacement info
@@ -507,8 +537,8 @@ u8 NGGraphicGetRasterXInfo(const NGGraphic *g, NGGraphicRasterXInfo *info);
 /** @name Fast Sprite Batch (Particles & Projectiles) */
 /** @{ */
 
-/** Maximum immediate-mode 16x16 batch sprites per frame (dedicated hardware band) */
-#define NG_SPRITE_BATCH_MAX 36
+/** Most batch sprites per frame. The band has 36 unless NGGraphicSetBands() gave it more. */
+#define NG_SPRITE_BATCH_MAX 96
 
 /**
  * Clear all queued batch sprites.
@@ -546,7 +576,7 @@ u8 NGSpriteBatchPushScaled(s16 screen_x, s16 screen_y, u32 scb1_entry, u8 palett
 
 /**
  * Get number of sprites currently queued in the fast batch.
- * @return Count (0..NG_SPRITE_BATCH_MAX)
+ * @return Count
  */
 u8 NGSpriteBatchCount(void);
 /** @} */

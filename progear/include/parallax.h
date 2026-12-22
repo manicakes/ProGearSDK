@@ -56,6 +56,10 @@ typedef enum {
 /**
  * Create a parallax layer from a visual asset.
  * @param asset      Visual asset
+ *
+ * A layer at least as wide as the screen takes 21 hardware sprites, more while
+ * the camera is zoomed out.
+ *
  * @param width      Display width in pixels (0 = asset width, NG_PARALLAX_WIDTH_INFINITE = wrap)
  * @param height     Display height in pixels (0 = asset height, max 512)
  * @param parallax_x Horizontal parallax factor (FIX_ONE = 1:1 with camera, FIX(0.25) = distant)
@@ -101,6 +105,15 @@ void NGParallaxSetAutoScroll(NGParallaxHandle parallax, fixed vel_x, fixed vel_y
  * Pass 0 for distant skies that stay calm during impacts, FIX_ONE for full shake.
  */
 void NGParallaxSetShakeScale(NGParallaxHandle parallax, fixed shake_scale);
+
+/**
+ * Set how strongly the camera's zoom affects this layer (default FIX_ONE).
+ *
+ * A layer as high as the screen no longer fills it when it shrinks with the
+ * camera. Pass 0 to keep a sky at full size, or a small factor to make it zoom
+ * less than what is in front of it.
+ */
+void NGParallaxSetZoomScale(NGParallaxHandle parallax, fixed zoom_scale);
 
 /** Set visibility (1 = visible, 0 = hidden). */
 void NGParallaxSetVisible(NGParallaxHandle parallax, u8 visible);

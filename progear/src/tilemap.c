@@ -103,33 +103,14 @@ void _NGTilemapDestroyAll(void) {
     }
 }
 
-static void sync_tilemap_graphic(Tilemap *tm) {
+static void sync_tilemap_graphic(Tilemap *tm, const NGCameraView *view) {
     if (!tm->graphic || !tm->asset || !tm->visible)
         return;
 
-    fixed cam_x = NGCameraGetRenderX();
-    fixed cam_y = NGCameraGetRenderY();
-    u16 cam_scale = NGCameraGetScale();
-
-    /* Calculate view bounds in world space */
-    s16 view_left = FIX_INT(cam_x - tm->world_x);
-    s16 view_top = FIX_INT(cam_y - tm->world_y);
-
-    /* Floor-snap to tile boundaries for source offset */
-    s16 tile_offset_x = (s16)(px_to_tile(view_left) * NG_TILE_SIZE);
-    s16 tile_offset_y = (s16)(px_to_tile(view_top) * NG_TILE_SIZE);
-
-    /* Calculate screen position (where first visible tile appears) */
-    s16 sub_x = (s16)(tile_offset_x - view_left);
-    s16 sub_y = (s16)(tile_offset_y - view_top);
-    s16 screen_x =
-        (cam_scale == NG_GRAPHIC_SCALE_ONE) ? sub_x : (s16)(NGMuls16(sub_x, (s16)cam_scale) >> 8);
-    s16 screen_y =
-        (cam_scale == NG_GRAPHIC_SCALE_ONE) ? sub_y : (s16)(NGMuls16(sub_y, (s16)cam_scale) >> 8);
-
-    NGGraphicSetPosition(tm->graphic, screen_x, screen_y);
-    NGGraphicSetSourceOffset(tm->graphic, tile_offset_x, tile_offset_y);
-    NGGraphicSetScale(tm->graphic, cam_scale);
+    NGGraphicSetSourceOffset(tm->graphic, (s16)(view->x - FIX_INT(tm->world_x)),
+                             (s16)(view->y - FIX_INT(tm->world_y)));
+    NGGraphicSetScale(tm->graphic, view->scale);
+    _NGGraphicPlanScale(tm->graphic, view->plan_scale);
 }
 
 NGTilemapHandle NGTilemapCreate(const NGTilemapAsset *asset) {
@@ -203,7 +184,9 @@ void NGTilemapAddToScene(NGTilemapHandle handle, fixed world_x, fixed world_y, u
     if (tm->graphic) {
         NGGraphicSetZOrder(tm->graphic, z);
         NGGraphicSetVisible(tm->graphic, tm->visible);
-        sync_tilemap_graphic(tm);
+        NGCameraView view;
+        _NGCameraGetView(&view);
+        sync_tilemap_graphic(tm, &view);
     }
 }
 
@@ -1055,7 +1038,9 @@ void NGTilemapApplyDynLight(NGTilemapHandle handle, const NGDynLightWorld *world
         return;
 
     s16 tm_wx = FIX_INT(tm->world_x);
-    s16 view_left = FIX_INT(NGCameraGetRenderX() - tm->world_x);
+    NGCameraView view;
+    _NGCameraGetView(&view);
+    s16 view_left = (s16)(view.x - FIX_INT(tm->world_x));
     s16 first_col = px_to_tile(view_left);
     u8 force_amb = refresh_cached_ambient(tm, world, mat);
 
@@ -1071,7 +1056,9 @@ void NGTilemapApplyDynLight2DSlice(NGTilemapHandle handle, const NGDynLightWorld
         return;
 
     s16 tm_wx = FIX_INT(tm->world_x);
-    s16 view_left = FIX_INT(NGCameraGetRenderX() - tm->world_x);
+    NGCameraView view;
+    _NGCameraGetView(&view);
+    s16 view_left = (s16)(view.x - FIX_INT(tm->world_x));
     s16 first_col = px_to_tile(view_left);
     u8 force_amb = refresh_cached_ambient(tm, world, mat);
 
@@ -1089,10 +1076,12 @@ void NGTilemapApplyDynLight2D(NGTilemapHandle handle, const NGDynLightWorld *wor
 }
 
 void _NGTilemapSyncGraphics(void) {
+    NGCameraView view;
+    _NGCameraGetView(&view);
     for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
         Tilemap *tm = &tilemaps[i];
         if (tm->active && tm->in_scene) {
-            sync_tilemap_graphic(tm);
+            sync_tilemap_graphic(tm, &view);
         }
     }
 }

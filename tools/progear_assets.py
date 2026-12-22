@@ -791,6 +791,23 @@ def pack_scb1_entry(tile_idx, h_flip=0, v_flip=0, auto_anim=0, palette=0):
     return ((tile_idx & 0xFFFF) << 16) | ((palette & 0xFF) << 8) | attr_lo
 
 
+def pack_columns(tilemap, width, height, palette=None):
+    """Reorder the row-major frames of a tilemap by columns, and put the palette in.
+
+    Entries of assets with a palette per tile already have theirs (palette=None).
+    """
+    per_frame = width * height
+    out = []
+    for frame in range(0, len(tilemap), per_frame):
+        for col in range(width):
+            for row in range(height):
+                entry = tilemap[frame + row * width + col]
+                if palette is not None:
+                    entry = (entry & 0xFFFF00FF) | (palette << 8)
+                out.append(entry)
+    return out
+
+
 class TilePool:
     """Global C-ROM tile pool with exact, H/V/HV-flip, and empty-tile deduplication."""
 
@@ -2395,8 +2412,12 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append("};")
             c_lines.append("")
 
-        # Pre-packed 32-bit SCB1 tilemap for ALL frames in .c
-        tilemap = asset['tilemap']
+        # Pre-packed 32-bit SCB1 tilemap for ALL frames in .c. Sprites hold columns
+        # of tiles, so in this order VBlank can copy them to VRAM as they are.
+        palette_index = (palette_registry[palette_name]['index']
+                         if palette_name is not None else None)
+        tilemap = pack_columns(asset['tilemap'], asset['width_tiles'], asset['height_tiles'],
+                               palette_index)
         c_lines.append(f"static const u32 _{name}_tilemap[] = {{")
         for i in range(0, len(tilemap), 8):
             chunk = tilemap[i:i + 8]

@@ -237,7 +237,6 @@ void Scaler3DDemoInit(void) {
         .tile_mode = NG_GRAPHIC_TILE_CLIP,
         .layer = NG_GRAPHIC_LAYER_BACKGROUND,
         .z_order = 10,
-        .chain_mode = NG_GRAPHIC_CHAIN_ON,
     };
     state->portal_gfx = NGGraphicCreate(&pcfg);
     NGGraphicSetSource(state->portal_gfx, &NGVisualAsset_portal_flipbook,

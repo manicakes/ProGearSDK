@@ -78,6 +78,7 @@ The codebase is split into three libraries:
 - `ng_color.h` - 16-bit color format manipulation
 - `ng_palette.h` - Palette RAM management
 - `ng_sprite.h` - Sprite Control Block operations
+- `ng_vramq.h` - VRAM command queue, uploaded in VBlank
 - `ng_fix.h` - Fix layer (text) rendering
 - `ng_input.h` - Controller input with edge detection
 - `ng_audio.h` - ADPCM-A/B audio playback
@@ -104,6 +105,14 @@ The codebase is split into three libraries:
 - **Scene**: Infinite canvas with X (right+), Y (down+, max 512px), Z (render order) coordinates
 - **Actor**: Visual objects created from assets, positioned with fixed-point coordinates
 - **Camera**: 320x224 viewport into the scene
+
+### Rendering
+
+Setters only record what changed. `NGEngineFrameEnd()` works out the VRAM writes
+and queues them (`ng_vramq.h`); the next `NGEngineFrameStart()` uploads the queue
+in VBlank. Do not write VRAM directly from engine code. Tile maps of visual
+assets are stored column by column so that VBlank can copy them from ROM.
+`progear/src/graphic_internal.h` describes how graphics get their sprites.
 
 ### Fixed-Point Math
 

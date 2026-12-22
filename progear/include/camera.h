@@ -45,6 +45,7 @@
 /** @name Core Functions */
 /** @{ */
 
+/** Reset everything, including tracking options, to the defaults. */
 void NGCameraInit(void);
 void NGCameraSetPos(fixed x, fixed y);
 void NGCameraMove(fixed dx, fixed dy);
@@ -88,7 +89,11 @@ void NGCameraShakeStop(void);
 
 u16 NGCameraGetVisibleWidth(void);
 u16 NGCameraGetVisibleHeight(void);
+
+/** Move the camera into the world if it is outside (0 = no limit on that axis). */
 void NGCameraClampToBounds(u16 world_width, u16 world_height);
+
+/** Convert between scene and screen positions, as the scene is drawn (including shake). */
 void NGCameraWorldToScreen(fixed world_x, fixed world_y, s16 *screen_x, s16 *screen_y);
 void NGCameraScreenToWorld(s16 screen_x, s16 screen_y, fixed *world_x, fixed *world_y);
 /** @} */
@@ -117,7 +122,10 @@ void NGCameraStopTracking(void);
 
 void NGCameraSetDeadzone(u16 width, u16 height);
 void NGCameraSetFollowSpeed(fixed speed);
+
+/** Keep the view inside the world while tracking and shaking (0 = no limit on that axis). */
 void NGCameraSetBounds(u16 world_width, u16 world_height);
+
 void NGCameraSetTrackOffset(s16 offset_x, s16 offset_y);
 
 /**

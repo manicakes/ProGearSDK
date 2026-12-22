@@ -19,7 +19,9 @@
 #define NG_SDK_INTERNAL_H
 
 #include <ng_types.h>
+#include <ng_math.h>
 #include "actor.h"
+#include "graphic.h"
 #include "parallax.h"
 #include "tilemap.h"
 
@@ -36,11 +38,32 @@ static inline void _NGPaletteMaskSet(u8 *mask, u8 palette) {
 /* Camera internals                                                         */
 /* ------------------------------------------------------------------------ */
 
-/** Get camera X position with shake offset applied (for rendering) */
-fixed NGCameraGetRenderX(void);
+/**
+ * What the camera shows, in whole pixels and with shake applied.
+ *
+ * Everything in the scene is placed relative to this. Rounding the camera once
+ * keeps actors, terrain and backdrops from moving against each other by a pixel.
+ */
+typedef struct {
+    s16 x;
+    s16 y;
+    s16 shake_x;
+    s16 shake_y;
+    u16 scale;
+    u16 plan_scale; /**< Lowest scale until the current zoom ends */
+} NGCameraView;
 
-/** Get camera Y position with shake offset applied (for rendering) */
-fixed NGCameraGetRenderY(void);
+void _NGCameraGetView(NGCameraView *view);
+
+static inline u8 _NGCameraViewEqual(const NGCameraView *a, const NGCameraView *b) {
+    return a->x == b->x && a->y == b->y && a->shake_x == b->shake_x && a->shake_y == b->shake_y &&
+           a->scale == b->scale && a->plan_scale == b->plan_scale;
+}
+
+/** A distance in the scene as a distance on screen */
+static inline s16 _NGScalePixels(s16 pixels, u16 scale) {
+    return (scale == 256) ? pixels : (s16)(NGMuls16(pixels, (s16)scale) >> 8);
+}
 
 /* ------------------------------------------------------------------------ */
 /* Graphic system internals                                                 */
@@ -49,8 +72,14 @@ fixed NGCameraGetRenderY(void);
 /** Initialize graphics system (called by scene init) */
 void NGGraphicSystemInit(void);
 
-/** Draw all active graphics in layer/z-order (called by scene draw) */
+/** Queue the VRAM writes for all graphics that changed */
 void NGGraphicSystemDraw(void);
+
+/** Set position and scale, in 1/256 */
+void _NGGraphicPlace(NGGraphic *g, s16 x, s16 y, u16 scale_x, u16 scale_y);
+
+/** Expect the graphic to be scaled down this far, so it gets enough sprites at once */
+void _NGGraphicPlanScale(NGGraphic *g, u16 scale);
 
 /** Reset graphics system, destroying all graphics (called on scene reset) */
 void NGGraphicSystemReset(void);

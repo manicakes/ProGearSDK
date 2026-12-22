@@ -226,7 +226,7 @@ static inline u8 NGCopperSetVRAM(NGCopperList *list, u16 vram_addr, u16 val) {
 
 /**
  * Set a sprite's X position (SCB4) on the current scanline.
- * For sticky-chained strips (NG_GRAPHIC_CHAIN_ON), updating the head sprite
+ * For chained strips, updating the head sprite
  * shifts the entire multi-column strip in 1 single VRAM write.
  */
 static inline u8 NGCopperSetSpriteX(NGCopperList *list, u16 sprite_idx, s16 screen_x) {

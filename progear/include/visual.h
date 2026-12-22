@@ -112,7 +112,7 @@ typedef struct {
     u16 height_pixels;       /**< Natural height in pixels */
     u8 width_tiles;          /**< Width in 16x16 tiles */
     u8 height_tiles;         /**< Height in 16x16 tiles */
-    const u32 *tilemap;      /**< Pre-packed SCB1 entries (all frames, row-major) */
+    const u32 *tilemap;      /**< Pre-packed SCB1 entries: all frames, each column by column */
     u8 palette;              /**< Default palette index */
     const u16 *palette_data; /**< Palette colors (16 entries), or NULL */
 
@@ -145,7 +145,7 @@ typedef struct {
 
 /* Pre-packed 32-bit SCB1 entry layout (used by NGVisualAsset::tilemap):
  *   bits 31..16: tile index low 16 bits (SCB1 word 0)
- *   bits 15.. 8: optional per-tile palette index (when asset->palette == NG_PAL_PER_TILE)
+ *   bits 15.. 8: palette index
  *   bits  7.. 4: tile index high 4 bits (bits 19..16)
  *   bits  3.. 2: hardware auto-animation (0x04 = 4-frame, 0x08 = 8-frame)
  *   bit       1: hardware V-flip (0x02)
