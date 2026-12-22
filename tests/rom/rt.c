@@ -99,13 +99,13 @@ void rt_watch(u32 address) {
     rt_print("\n");
 }
 
-void rt_watch_drift(const char *label, u16 first, u16 last, u16 max_pixels) {
-    rt_print("@drift ");
+void rt_watch_beam(const char *label, s16 line, u16 first, u16 tolerance) {
+    rt_print("@beam ");
+    rt_print_int(line);
+    rt_print(" ");
     rt_print_int(first);
     rt_print(" ");
-    rt_print_int(last);
-    rt_print(" ");
-    rt_print_int(max_pixels);
+    rt_print_int(tolerance);
     rt_print(" ");
     rt_print(label);
     rt_print("\n");

@@ -49,12 +49,13 @@ void rt_time_begin(void);
 void rt_time_end(const char *label, u32 max_cycles);
 
 /**
- * Record the beam position of each write to a palette or VRAM data address.
- * rt_watch_drift() then checks writes of the values first..last: value v must
- * land (v - first) scanlines after value first, within max_pixels.
+ * Record the beam position of the writes to a palette or work RAM address that
+ * are not zero. rt_watch_beam() checks the last one: it must have been in this
+ * line, pixel first..first+tolerance (0..383, the picture is 30..349, and what
+ * comes after it is before the next line).
  */
 void rt_watch(u32 address);
-void rt_watch_drift(const char *label, u16 first, u16 last, u16 max_pixels);
+void rt_watch_beam(const char *label, s16 line, u16 first, u16 tolerance);
 
 /** Run whole engine frames. */
 void rt_frames(u16 count);

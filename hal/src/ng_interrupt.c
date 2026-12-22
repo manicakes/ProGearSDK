@@ -18,15 +18,13 @@ NGInterruptHandler ng_timer_handler = 0;
 volatile u32 ng_frame_count = 0;
 volatile u32 ng_lag_count = 0;
 volatile u8 ng_vblank_flag = 0;
+volatile u8 ng_unattended_frames = 0;
 
 /* Software shadow of write-only REG_LSPCMODE (0x3C0006), shared with crt0.s.
  * Reading 0x3C0006 returns the raster beam counter, NOT mode bits, so all
  * mode writes MUST go through this shadow to avoid clobbering auto-anim or
  * timer configuration bits. */
 volatile u16 ng_lspcmode_shadow = 0;
-
-/* Timer state */
-static u8 timer_enabled = 0;
 
 /* ============================================================================
  * VBlank Interrupt
@@ -83,7 +81,6 @@ void NGTimerEnableMode(u8 mode_flags) {
     ng_lspcmode_shadow =
         (u16)((ng_lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK) | (mode_flags & NG_LSPC_TIMER_MASK));
     NG_REG_LSPCMODE = ng_lspcmode_shadow;
-    timer_enabled = (mode_flags & NG_LSPC_TIMER_ENABLE) ? 1 : 0;
     NGInterruptRestore(sr);
 }
 
@@ -99,12 +96,15 @@ void NGTimerDisable(void) {
     ng_lspcmode_shadow = (u16)(ng_lspcmode_shadow & (u16)~NG_LSPC_TIMER_MASK);
     NG_REG_LSPCMODE = ng_lspcmode_shadow;
     NG_REG_IRQACK = 0x0002;
-    timer_enabled = 0;
     NGInterruptRestore(sr);
 }
 
 u8 NGTimerIsEnabled(void) {
-    return timer_enabled;
+    return (ng_lspcmode_shadow & NG_LSPC_TIMER_ENABLE) ? 1 : 0;
+}
+
+u8 NGTimerGetMode(void) {
+    return (u8)(ng_lspcmode_shadow & NG_LSPC_TIMER_MASK);
 }
 
 /* ============================================================================

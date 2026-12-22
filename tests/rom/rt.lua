@@ -9,10 +9,10 @@ local max_frames = tonumber(os.getenv("RT_FRAMES") or "6000")
 local press = os.getenv("RT_PRESS")      -- "frame:button,..." scripted input
 local snap = os.getenv("RT_SNAP")
 
-local CPU_HZ, PIXEL_HZ, LINE_PIXELS = 12e6, 6e6, 384
+local CPU_HZ, PIXEL_HZ, LINE_PIXELS, LINES, FIRST_LINE = 12e6, 6e6, 384, 264, 16
 local line, frame, failed, finished = "", 0, false, false
 local mark_start, mark_end = 0, 0
-local watch_tap, watched = nil, {}
+local watch_tap, watched = nil, nil
 taps = {}                                -- global: a collected tap stops firing
 
 local function out(text) print("RT " .. text) end
@@ -23,6 +23,12 @@ local function finish(result)
     if snap then machine.video:snapshot() end
     out("@result " .. result)
     machine:exit()
+end
+
+-- Pixels since the frame began
+local screen = machine.screens[":screen"]
+local function beam()
+    return LINES * LINE_PIXELS - math.floor(screen:time_until_pos(0, 0) * PIXEL_HZ + 0.5)
 end
 
 local function command(text)
@@ -38,29 +44,21 @@ local function command(text)
     end
     local address = text:match("^@watch (%d+)$")
     if address then
-        watched = {}
         address = tonumber(address)
         watch_tap = mem:install_write_tap(address, address + 1, "watch", function(_, data)
-            watched[data] = machine.time:as_double()
+            if data ~= 0 then watched = beam() end
         end)
         return
     end
-    local first, last, limit, name = text:match("^@drift (%d+) (%d+) (%d+) (.+)$")
-    if first then
-        first, last, limit = tonumber(first), tonumber(last), tonumber(limit)
-        local worst, missing = 0, 0
-        for v = first, last do
-            if watched[v] and watched[first] then
-                local px = (watched[v] - watched[first]) * PIXEL_HZ - (v - first) * LINE_PIXELS
-                if math.abs(px) > math.abs(worst) then worst = px end
-            else
-                missing = missing + 1
-            end
-        end
-        local bad = math.abs(worst) > limit or missing > 0
-        out(string.format("  drift %-33s %8.1f pixels, %d missing%s", name, worst, missing,
-            bad and string.format("  FAIL limit %d", limit) or ""))
+    local at, first, tolerance, name = text:match("^@beam (-?%d+) (%d+) (%d+) (.+)$")
+    if at then
+        local px = watched and watched - ((tonumber(at) + FIRST_LINE) * LINE_PIXELS + tonumber(first))
+        local bad = not px or px < 0 or px > tonumber(tolerance)
+        out(string.format("  beam %-34s line %s + %s%s", name, at,
+            px and string.format("%d pixels", px + tonumber(first)) or "(no write)",
+            bad and string.format("  FAIL not within %s..%d", first, first + tolerance) or ""))
         failed = failed or bad
+        watched = nil
         return
     end
     out("unknown command: " .. text)

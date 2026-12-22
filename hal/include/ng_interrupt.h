@@ -55,7 +55,7 @@ typedef void (*NGInterruptHandler)(void);
 /**
  * Set custom VBlank handler
  * Called once per frame at the start of vertical blank.
- * The default handler sets the BIOS vblank flag and kicks the watchdog.
+ * The SDK's own handler has already counted the frame when it is called.
  *
  * @param handler Function to call on VBlank, or NULL to restore default
  */
@@ -94,16 +94,16 @@ NGInterruptHandler NGInterruptGetTimerHandler(void);
 
 /**
  * Timer reload register address
- * The timer counts down and fires when it reaches zero.
- * Value represents "ticks" where each tick is ~3.13 microseconds.
+ * The timer counts down once per pixel (6 MHz, 384 per scanline).
  */
 #define NG_REG_TIMER_HIGH (*(vu16 *)0x3C0008) /**< Timer reload high 16 bits */
 #define NG_REG_TIMER_LOW  (*(vu16 *)0x3C000A) /**< Timer reload low 16 bits */
 
 /**
  * Set timer reload value (32-bit)
- * The timer counts down at 6MHz (pixel clock) and fires at zero.
- * Each scanline is 384 pixel-clock ticks (use NGTimerScanlineToReload()).
+ * The timer counts down at 6MHz (pixel clock) and fires one tick after it has
+ * reached zero, that is after value + 1 ticks. Each scanline is 384 ticks (use
+ * NGTimerScanlineToReload()).
  *
  * Value must be > 4 or CPU gets flooded with interrupts.
  *
@@ -141,16 +141,21 @@ void NGTimerDisable(void);
 u8 NGTimerIsEnabled(void);
 
 /**
- * Convert scanline count to timer reload value
- * Timer runs at 6MHz pixel clock.
- * Each scanline is 384 pixels = 384 ticks.
+ * Get the timer mode, to hand to NGTimerEnableMode() later
  *
- * @param scanlines Number of scanlines to wait
+ * @return NG_LSPC_TIMER_* flags, 0 if the timer is disabled
+ */
+u8 NGTimerGetMode(void);
+
+/**
+ * Convert scanline count to timer reload value
+ * With NG_LSPC_TIMER_RELOAD_ZERO the timer then keeps step with the scanlines.
+ *
+ * @param scanlines Number of scanlines to wait (at least 1)
  * @return Timer reload value (32-bit)
  */
 static inline u32 NGTimerScanlineToReload(u16 scanlines) {
-    /* 384 pixels per scanline at 6MHz pixel clock */
-    return (u32)scanlines * 384;
+    return (u32)scanlines * 384 - 1;
 }
 
 /**

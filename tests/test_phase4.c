@@ -22,17 +22,9 @@
 #include <flipbook.h>
 
 /* Stubs for HAL timer & palette queue calls referenced by ng_copper.c / dynlight.c */
-static u8 stub_timer_enabled = 0;
-u8 NGTimerIsEnabled(void) {
-    return stub_timer_enabled;
-}
-void NGTimerEnableMode(u8 mode_flags) {
-    (void)mode_flags;
-    stub_timer_enabled = 1;
-}
-void NGTimerDisable(void) {
-    stub_timer_enabled = 0;
-}
+void NGTimerDisable(void) {}
+extern volatile const NGCopperCmd *ng_copper_pending;
+extern const u16 ng_copper_intro;
 static u8 stub_queued_pal_id = 0;
 static NGColor stub_queued_pal[NG_PAL_SIZE];
 NGColor *NGPalQueueAlloc(u8 palette) {
@@ -93,6 +85,36 @@ static int g_failures = 0;
         }                                                                                          \
     } while (0)
 
+/* What _timer in crt0.s does with a list */
+typedef struct {
+    u32 target;
+    u16 val;
+    u16 line;
+} CopperEvent;
+
+static u8 run_copper(const NGCopperCmd *cmd, CopperEvent *events, u8 max) {
+    u32 latch = (u32)ng_copper_intro + 1; /* Loaded by the LSPC when VBlank starts */
+    u32 now = 0;
+    u32 next = latch;
+    u8 count = 0;
+
+    for (;;) {
+        now += next;
+        next = latch;
+        do {
+            if (cmd->op == NG_COPPER_OP_END && cmd->addr == 0)
+                return count;
+            if (cmd->op != NG_COPPER_OP_WAIT && count < max) {
+                CopperEvent *e = &events[count++];
+                e->target = ((u32)cmd->op << 16) | cmd->addr;
+                e->val = cmd->val;
+                e->line = (u16)((now + 30) / NG_COPPER_TICKS_PER_LINE - 39);
+            }
+        } while ((cmd++)->wait == 0);
+        latch = (u32)cmd[-1].wait + 1;
+    }
+}
+
 static void test_copper_abi_and_builder(void) {
     /* Verify exact 8-byte struct layout expected by crt0.s _timer ISR */
     ASSERT_EQ(sizeof(NGCopperCmd), 8, "NGCopperCmd must be 8 bytes");
@@ -101,13 +123,12 @@ static void test_copper_abi_and_builder(void) {
     ASSERT_EQ(offsetof(NGCopperCmd, val), 4, "val at offset 4");
     ASSERT_EQ(offsetof(NGCopperCmd, wait), 6, "wait at offset 6");
 
-    NGCopperCmd b0[16];
-    NGCopperCmd b1[16];
+    NGCopperCmd b0[24];
+    NGCopperCmd b1[24];
     NGCopperList list;
-    NGCopperListInit(&list, b0, b1, 16);
+    NGCopperListInit(&list, b0, b1, 24);
     NGCopperBegin(&list, 10, NG_COPPER_RESET_PALBANK | NG_COPPER_RESET_SHADOW);
 
-    /* Multi-op same scanline chaining (wait = 0 until NGCopperAdvanceLines) */
     ASSERT_EQ(NGCopperSetBackdrop(&list, 0x0123), 1, "emit backdrop");
     ASSERT_EQ(NGCopperSetPalBank(&list, 1), 1, "emit palbank");
     ASSERT_EQ(NGCopperSetShadow(&list, 1), 1, "emit shadow");
@@ -115,52 +136,65 @@ static void test_copper_abi_and_builder(void) {
     ASSERT_EQ(NGCopperSetSpriteY(&list, 120, 104, 8), 1, "emit sprite Y");
     ASSERT_EQ(NGCopperSetSpriteShrink(&list, 120, 15, 128), 1, "emit sprite shrink");
     ASSERT_EQ(NGCopperAdvanceLines(&list, 2), 1, "advance 2 lines");
-
-    ASSERT_EQ(list.write_idx, 6, "6 commands emitted before split wait");
-    ASSERT_EQ(b0[0].op, NG_COPPER_OP_PAL, "cmd 0 is OP_PAL");
-    ASSERT_EQ(b0[0].addr, 0x1FFE, "backdrop addr == 0x1FFE");
-    ASSERT_EQ(b0[0].val, 0x0123, "backdrop val");
-    ASSERT_EQ(b0[0].wait, 0, "cmd 0 chains to cmd 1 on same scanline");
-
-    ASSERT_EQ(b0[1].op, NG_COPPER_OP_PALBANK, "cmd 1 is OP_PALBANK");
-    ASSERT_EQ(b0[1].val, 1, "palbank 1");
-    ASSERT_EQ(b0[1].wait, 0, "cmd 1 chains on same scanline");
-
-    ASSERT_EQ(b0[2].op, NG_COPPER_OP_SHADOW, "cmd 2 is OP_SHADOW");
-    ASSERT_EQ(b0[2].val, 1, "shadow on");
-
-    ASSERT_EQ(b0[3].op, NG_COPPER_OP_VRAM, "cmd 3 is OP_VRAM");
-    ASSERT_EQ(b0[3].addr, NG_SCB4_BASE + 120, "SCB4 addr");
-    ASSERT_EQ(b0[3].val, NGSpriteSCB4(-32), "SCB4 value for -32");
-
-    ASSERT_EQ(b0[4].addr, NG_SCB3_BASE + 120, "SCB3 addr");
-    ASSERT_EQ(b0[4].val, NGSpriteSCB3(104, 8), "SCB3 value");
-
-    ASSERT_EQ(b0[5].addr, NG_SCB2_BASE + 120, "SCB2 addr");
-    ASSERT_EQ(b0[5].val, 0x0F80, "SCB2 shrink (15, 128)");
-    ASSERT_EQ(b0[5].wait, 2 * NG_COPPER_TICKS_PER_LINE, "cmd 5 carries 2-line wait");
-
-    /* Wait splitting > NG_COPPER_MAX_WAIT_LINES (160): e.g. 200 lines -> 160 + 40 */
     ASSERT_EQ(NGCopperSetPalColor(&list, 17, 3, 0x7FFF), 1, "emit pal color");
-    ASSERT_EQ(b0[6].addr, (((17 << 4) | 3) << 1), "palette 17 color 3 byte offset");
-    ASSERT_EQ(NGCopperAdvanceLines(&list, 200), 1, "advance 200 lines splits cleanly");
-    ASSERT_EQ(list.write_idx, 8, "split wait added 1 extra OP_WAIT hop");
-    ASSERT_EQ(b0[6].wait, 160 * NG_COPPER_TICKS_PER_LINE, "first hop == 160 lines");
-    ASSERT_EQ(b0[7].op, NG_COPPER_OP_WAIT, "second hop is OP_WAIT");
-    ASSERT_EQ(b0[7].wait, 40 * NG_COPPER_TICKS_PER_LINE, "second hop == 40 lines");
+    ASSERT_EQ(NGCopperAdvanceLines(&list, 200), 1, "advance 200 lines");
+    ASSERT_EQ(NGCopperAdvanceLines(&list, 5), 1, "advance 5 more lines");
+    ASSERT_EQ(NGCopperSetPalBank(&list, 0), 1, "emit palbank 0");
+    ASSERT_EQ(NGCopperSetShadow(&list, 0), 1, "emit shadow off");
+    ASSERT_EQ(NGCopperAdvanceLines(&list, 7), 0, "line 224 is below the picture");
+    ASSERT_EQ(NGCopperSetBackdrop(&list, 1), 0, "nothing below the picture");
+    NGCopperCommit(&list);
+    ASSERT_EQ(ng_copper_pending == b0, 1, "Commit hands the list over");
+    ASSERT_EQ(list.back_buf, 1, "Commit flips back_buf 0 -> 1");
 
-    /* Buffer overflow guard reserves final OP_END slot */
-    NGCopperCmd small0[3], small1[3];
+    const struct {
+        u32 target;
+        u16 val;
+        u16 line;
+    } expected[] = {
+        {0x00401FFE, 0x0123, 10},
+        {0x003A000E, 0, 10},
+        {0x003A0010, 0, 10},
+        {0x80000000u + NG_SCB4_BASE + 120, NGSpriteSCB4(-32), 10},
+        {0x80000000u + NG_SCB3_BASE + 120, NGSpriteSCB3(104, 8), 10},
+        {0x80000000u + NG_SCB2_BASE + 120, 0x0F80, 10},
+        {0x00400000 + (((17 << 4) | 3) << 1), 0x7FFF, 12},
+        {0x003A001E, 0, 217},
+        {0x003A0000, 0, 217},
+    };
+    CopperEvent events[24];
+    u8 count = run_copper(b0, events, 24);
+    ASSERT_EQ(count, 9, "9 writes");
+    for (u8 i = 0; i < count && i < 9; i++) {
+        ASSERT_EQ(events[i].target, expected[i].target, "bus address");
+        ASSERT_EQ(events[i].val, expected[i].val, "value");
+        ASSERT_EQ(events[i].line, expected[i].line, "line");
+    }
+
+    /* Two lists between VBlanks: the one that is shown must not be touched */
+    const NGCopperCmd *shown = b0;
+    ng_copper_pending = 0; /* As _vblank does */
+    NGCopperBegin(&list, 0, NG_COPPER_RESET_NONE);
+    NGCopperCommit(&list);
+    ASSERT_EQ(ng_copper_pending == b1, 1, "second list is in the other buffer");
+    NGCopperBegin(&list, 0, NG_COPPER_RESET_NONE);
+    ASSERT_EQ(list.buf[list.back_buf] == shown, 0, "third list replaces the second");
+    ASSERT_EQ(ng_copper_pending == 0, 1, "which will not be shown");
+
+    /* Room for exactly the commands asked for, whatever the first line */
+    NGCopperCmd small0[NG_COPPER_OVERHEAD + 2], small1[NG_COPPER_OVERHEAD + 2];
     NGCopperList slist;
-    NGCopperListInit(&slist, small0, small1, 3);
-    NGCopperBegin(&slist, 0, NG_COPPER_RESET_NONE);
-    ASSERT_EQ(NGCopperSetBackdrop(&slist, 1), 1, "slot 0 OK");
-    ASSERT_EQ(NGCopperSetBackdrop(&slist, 2), 1, "slot 1 OK");
-    ASSERT_EQ(NGCopperSetBackdrop(&slist, 3), 0, "slot 2 reserved for OP_END");
-    NGCopperCommit(&slist);
-    ASSERT_EQ(small0[2].op, NG_COPPER_OP_END, "Commit writes OP_END at slot 2");
-    ASSERT_EQ(slist.back_buf, 1, "Commit flips back_buf 0 -> 1");
-    ASSERT_EQ(stub_timer_enabled, 1, "Commit enables timer");
+    for (u16 start = 0; start < 224; start = (u16)(start + 223)) {
+        NGCopperListInit(&slist, small0, small1, NG_COPPER_OVERHEAD + 2);
+        NGCopperBegin(&slist, (u8)start, NG_COPPER_RESET_NONE);
+        ASSERT_EQ(NGCopperSetBackdrop(&slist, 1), 1, "command 0 OK");
+        ASSERT_EQ(NGCopperSetBackdrop(&slist, 2), 1, "command 1 OK");
+        while (NGCopperSetBackdrop(&slist, 3)) {}
+        NGCopperCommit(&slist);
+        count = run_copper(small0, events, 24);
+        ASSERT_EQ(count >= 2, 1, "both commands run");
+        ASSERT_EQ(events[1].line, start, "in the first line");
+    }
 }
 
 static void test_dynlight_normal_shading(void) {

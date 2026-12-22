@@ -9,13 +9,31 @@
 #include <ng_interrupt.h>
 #include <ng_sprite.h>
 
+/* From the timer's reload at the start of VBlank to the first line (39 lines and
+ * a bit less), minus the time from the interrupt to the first write */
+#define LATENCY_TICKS 30u
+
+/* The first two waits are the same in every list, as the timer is loaded with
+ * the first one before the list for the next picture is known. They only have to
+ * be long enough for the VBlank interrupt to come first. */
+#define INTRO_LINES 12u
+#define INTRO_TICKS ((2u * INTRO_LINES * NG_COPPER_TICKS_PER_LINE - LATENCY_TICKS) / 2u)
+
 /* Shared with crt0.s _vblank and _timer bare-metal ASM handlers */
-volatile const NGCopperCmd *ng_copper_ptr = 0;
-const NGCopperCmd *ng_copper_front = 0;
-volatile const NGCopperCmd *ng_copper_pending = 0;
-volatile u32 ng_copper_start_ticks = (u32)NG_COPPER_VBLANK_LINES * NG_COPPER_TICKS_PER_LINE;
+volatile const NGCopperCmd *ng_copper_ptr = 0;     /* Next command, NULL if the list has ended */
+const NGCopperCmd *ng_copper_front = 0;            /* List that runs in every picture */
+volatile const NGCopperCmd *ng_copper_pending = 0; /* List to take over at the next VBlank */
+volatile u8 ng_copper_primed = 0; /* The timer will be loaded with the first wait by itself */
 volatile u8 ng_copper_vb_flags = 0;
 volatile u8 ng_copper_paused = 0;
+const u16 ng_copper_intro = INTRO_TICKS - 1u;
+
+/* No commands until the next NGCopperBegin() */
+static void close_list(NGCopperList *list) {
+    list->next = 0;
+    list->limit = 0;
+    list->line = SCREEN_HEIGHT;
+}
 
 void NGCopperListInit(NGCopperList *list, NGCopperCmd *buf0, NGCopperCmd *buf1, u16 capacity) {
     if (!list) {
@@ -23,97 +41,95 @@ void NGCopperListInit(NGCopperList *list, NGCopperCmd *buf0, NGCopperCmd *buf1, 
     }
     list->buf[0] = buf0;
     list->buf[1] = buf1;
-    list->capacity = capacity;
-    list->write_idx = 0;
+    list->capacity = (buf0 && buf1 && capacity > NG_COPPER_OVERHEAD) ? capacity : 0;
     list->back_buf = 0;
-    list->start_line = 0;
     list->vb_reset_flags = NG_COPPER_RESET_NONE;
+    close_list(list);
 }
 
 void NGCopperBegin(NGCopperList *list, u8 start_line, u8 vb_reset_flags) {
-    if (!list) {
+    if (!list || list->capacity == 0) {
         return;
     }
-    list->write_idx = 0;
-    list->start_line = start_line;
+
+    /* A list that has not been shown yet is replaced. The other one is in use. */
+    u16 sr = NGInterruptDisable();
+    if (ng_copper_pending && ng_copper_pending == list->buf[list->back_buf ^ 1u]) {
+        ng_copper_pending = 0;
+        list->back_buf ^= 1u;
+    }
+    NGInterruptRestore(sr);
+
     list->vb_reset_flags = vb_reset_flags;
+    list->next = list->buf[list->back_buf];
+    list->limit = &list->next[list->capacity - 1u]; /* Leaves room for the end */
+    list->group_end = list->next;
+
+    NGCopperEmit(list, NG_COPPER_OP_WAIT, 0, 0);
+    list->group_end->wait = 0xFFFF;
+    NGCopperEmit(list, NG_COPPER_OP_WAIT, 0, 0);
+
+    u16 lines = (u16)(39u - 2u * INTRO_LINES + start_line);
+    if (lines > NG_COPPER_MAX_WAIT_LINES) {
+        _NGCopperHop(list, NG_COPPER_MAX_WAIT_LINES);
+        lines = (u16)(lines - NG_COPPER_MAX_WAIT_LINES);
+    }
+    _NGCopperHop(list, lines);
+    list->line = start_line;
 }
 
 void NGCopperCommit(NGCopperList *list) {
-    if (!list || !list->buf[list->back_buf] || list->capacity < 2) {
+    if (!list || !list->next) {
         return;
     }
 
-    NGCopperCmd *buf = list->buf[list->back_buf];
-    NGCopperCmd *end = &buf[list->write_idx];
+    NGCopperCmd *end = list->next;
     end->op = NG_COPPER_OP_END;
     end->addr = 0;
     end->val = 0;
     end->wait = 0;
 
-    u32 start_ticks =
-        (u32)((u16)NG_COPPER_VBLANK_LINES + (u16)list->start_line) * NG_COPPER_TICKS_PER_LINE;
-
+    /* _vblank takes the list over and starts the timer */
     u16 sr = NGInterruptDisable();
-    ng_copper_start_ticks = start_ticks;
     ng_copper_vb_flags = list->vb_reset_flags;
-    ng_copper_pending = buf;
-    if (!NGTimerIsEnabled() && !ng_copper_paused) {
-        /* Enable timer with RELOAD_WRITE only; _vblank arms the exact start countdown */
-        NGTimerEnableMode(NG_LSPC_TIMER_ENABLE | NG_LSPC_TIMER_RELOAD_WRITE);
-    }
+    ng_copper_pending = list->buf[list->back_buf];
     NGInterruptRestore(sr);
 
     /* Flip back buffer for next frame's build */
     list->back_buf ^= 1u;
-    list->write_idx = 0;
+    close_list(list);
+}
+
+static void stop(void) {
+    if (NGCopperIsActive()) {
+        NGTimerDisable();
+    }
+    ng_copper_ptr = 0;
+    ng_copper_primed = 0;
+    if (ng_copper_vb_flags & NG_COPPER_RESET_PALBANK) {
+        NG_REG_PALBANK0 = 0;
+    }
+    if (ng_copper_vb_flags & NG_COPPER_RESET_SHADOW) {
+        NG_REG_NOSHADOW = 0;
+    }
 }
 
 void NGCopperDisable(void) {
     u16 sr = NGInterruptDisable();
-    u8 flags = ng_copper_vb_flags;
-    u8 was_active = (ng_copper_front != 0 || ng_copper_pending != 0 || ng_copper_ptr != 0) ? 1 : 0;
-
-    ng_copper_ptr = 0;
+    stop();
     ng_copper_front = 0;
     ng_copper_pending = 0;
     ng_copper_vb_flags = 0;
     ng_copper_paused = 0;
-
-    if (was_active) {
-        NGTimerDisable();
-    }
-    if (flags & NG_COPPER_RESET_PALBANK) {
-        NG_REG_PALBANK0 = 0;
-    }
-    if (flags & NG_COPPER_RESET_SHADOW) {
-        NG_REG_NOSHADOW = 0;
-    }
     NGInterruptRestore(sr);
 }
 
 void NGCopperSetPaused(u8 paused) {
     u16 sr = NGInterruptDisable();
-    if (paused) {
-        u8 was_active =
-            (ng_copper_front != 0 || ng_copper_pending != 0 || ng_copper_ptr != 0) ? 1 : 0;
-        ng_copper_paused = 1;
-        ng_copper_ptr = 0;
-        if (was_active) {
-            NGTimerDisable();
-        }
-        if (ng_copper_vb_flags & NG_COPPER_RESET_PALBANK) {
-            NG_REG_PALBANK0 = 0;
-        }
-        if (ng_copper_vb_flags & NG_COPPER_RESET_SHADOW) {
-            NG_REG_NOSHADOW = 0;
-        }
-    } else {
-        ng_copper_paused = 0;
-        if (ng_copper_front != 0 || ng_copper_pending != 0) {
-            NGTimerEnableMode(NG_LSPC_TIMER_ENABLE | NG_LSPC_TIMER_RELOAD_WRITE);
-        }
+    if (paused && !ng_copper_paused) {
+        stop();
     }
+    ng_copper_paused = paused ? 1 : 0; /* _vblank starts the list again */
     NGInterruptRestore(sr);
 }
 

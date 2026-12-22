@@ -22,7 +22,7 @@
 
 static NGMenuHandle g_active_menu = 0;
 static u8 g_paused = 0;
-static u8 g_paused_timer_was_enabled = 0;
+static u8 g_paused_timer_mode = 0;
 static u8 g_frame_interval = 1;
 static u32 g_last_frame_start = 0;
 
@@ -43,7 +43,7 @@ void NGEngineInit(void) {
     NGPalSetBackdrop(NG_COLOR_BLACK);
     g_active_menu = 0;
     g_paused = 0;
-    g_paused_timer_was_enabled = 0;
+    g_paused_timer_mode = 0;
     g_frame_interval = 1;
     g_last_frame_start = NGGetFrameCount();
 }
@@ -64,8 +64,8 @@ void NGEnginePause(void) {
     /* Stop raster effects. Their handlers reprogram VRAMADDR/VRAMMOD, so
      * leaving them armed would corrupt the menu's fix-layer and sprite writes
      * as well as keeping the effect animating. */
-    g_paused_timer_was_enabled = NGTimerIsEnabled();
-    if (g_paused_timer_was_enabled) {
+    g_paused_timer_mode = NGTimerGetMode();
+    if (g_paused_timer_mode) {
         NGTimerDisable();
     }
     if (NGCopperIsActive()) {
@@ -84,10 +84,9 @@ void NGEngineResume(void) {
 
     if (NGCopperIsActive()) {
         NGCopperSetPaused(0);
-    } else if (g_paused_timer_was_enabled) {
-        NGTimerEnable();
+    } else if (g_paused_timer_mode) {
+        NGTimerEnableMode(g_paused_timer_mode);
     }
-    g_paused_timer_was_enabled = 0;
 }
 
 u8 NGEngineIsPaused(void) {

@@ -271,11 +271,18 @@ static inline u32 NGGetFrameCount(void) {
     return ng_frame_count;
 }
 
+/** VBlanks since the program last showed that it is still running */
+extern volatile u8 ng_unattended_frames;
+
 /**
- * Kick the watchdog timer.
- * Must be called regularly to prevent system reset.
+ * Kick the watchdog timer, which resets the console if the program hangs.
+ *
+ * NGWaitVBlank() does it, and the VBlank interrupt goes on for about 4 seconds
+ * after that. Only code that runs longer without waiting for a VBlank, such as a
+ * long calculation while loading, must call this now and then.
  */
 static inline void NGWatchdogKick(void) {
+    ng_unattended_frames = 0;
     NG_REG_WATCHDOG = 0;
 }
 
