@@ -2727,6 +2727,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         c_lines.append("void NGPalInitAssets(void) {")
         for pal_name, _ in palette_items:
             const_name = f"NGPAL_{pal_name.upper()}"
+            c_lines.append(f"    NGPalReserve({const_name}, 1);")
             c_lines.append(f"    NGPalSet({const_name}, NGPal_{pal_name});")
         c_lines.append("}")
         c_lines.append("")

@@ -229,6 +229,9 @@ void _NGSpriteBatchSetBand(u16 first, u16 count);
 void _NGSpriteBatchReset(void);
 void _NGSpriteBatchDraw(void);
 
+/** Mark the palettes of the batch in a bitmask. */
+void _NGSpriteBatchCollectPalettes(u8 *mask);
+
 /** Count batch sprites per scanline into a difference array. */
 void _NGSpriteBatchAddLoad(s16 *delta);
 

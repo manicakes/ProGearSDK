@@ -28,6 +28,50 @@ static PalQueueEntry *pal_queue_end = pal_queue;
 static u8 pal_backdrop_dirty;
 static NGColor pal_backdrop_pending;
 
+/* Palettes that NGPalAlloc() must not hand out, 32 to a word, the lowest first */
+#define PAL_WORDS (NG_PAL_COUNT / 32)
+static u32 pal_taken[PAL_WORDS] = {(1u << NG_PAL_BANK_SPR) - 1};
+
+static inline u8 is_taken(u8 palette) {
+    return (pal_taken[palette >> 5] & (1u << (palette & 31))) ? 1 : 0;
+}
+
+void NGPalReserve(u8 first, u8 count) {
+    for (u16 p = first; count > 0 && p < NG_PAL_COUNT; p++, count--)
+        pal_taken[p >> 5] |= 1u << (p & 31);
+}
+
+void NGPalFree(u8 first, u8 count) {
+    for (u16 p = first; count > 0 && p < NG_PAL_COUNT; p++, count--) {
+        if (p >= NG_PAL_BANK_SPR)
+            pal_taken[p >> 5] &= ~(1u << (p & 31));
+    }
+}
+
+u8 NGPalAlloc(u8 count) {
+    if (count == 0)
+        return 0;
+    u8 run = 0;
+    for (u16 p = NG_PAL_BANK_SPR; p < NG_PAL_COUNT; p++) {
+        run = is_taken((u8)p) ? 0 : (u8)(run + 1);
+        if (run == count) {
+            u8 first = (u8)(p + 1 - count);
+            NGPalReserve(first, count);
+            return first;
+        }
+    }
+    return 0;
+}
+
+u8 NGPalFreeCount(void) {
+    u8 count = 0;
+    for (u16 p = NG_PAL_BANK_SPR; p < NG_PAL_COUNT; p++) {
+        if (!is_taken((u8)p))
+            count++;
+    }
+    return count;
+}
+
 /* Where the newest colors of a palette are: 0 = only in palette RAM, 1 and up =
  * queue entry + 1, NG_PAL_SHADOWED + n = shadow n */
 u8 ng_pal_where[NG_PAL_COUNT];

@@ -1138,6 +1138,7 @@ void _NGGraphicCollectPalettes(u8 *mask) {
         if (graphics[i].active && graphics[i].layer != NG_GRAPHIC_LAYER_UI)
             collect_palettes(&graphics[i], mask);
     }
+    _NGSpriteBatchCollectPalettes(mask);
 }
 
 /* Lighting has to know the palettes on screen */

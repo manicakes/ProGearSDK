@@ -48,8 +48,11 @@
  * Lighting only changes what is shown. The colors that you set with the NGPal
  * functions stay as they are, and you can go on changing them while effects
  * run: the changes are lit as well, and so are the palettes of actors that
- * appear later. It covers every palette that a graphic of the scene uses, up to
- * NG_LIGHTING_MAX_PALETTES, except those of the UI layer.
+ * appear later. It covers every palette that something in the scene uses, up to
+ * NG_LIGHTING_MAX_PALETTES: actors, levels, parallax layers, and what is drawn with
+ * the sprite batch, such as particles, rigs and 3D objects. The UI layer is left
+ * out, and so is what you name to NGLightingExcludePalette(), for example the
+ * palette of an explosion that should shine at night.
  */
 
 #ifndef NG_LIGHTING_H

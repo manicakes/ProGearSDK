@@ -14,6 +14,7 @@
 #include <engine.h>
 
 #include "graphic_internal.h"
+#include "sdk_internal.h"
 
 static u16 batch_first; /* Hardware sprites, set by the band layout */
 static u16 batch_capacity;
@@ -59,7 +60,13 @@ u8 NGSpriteBatchPushScaled(s16 screen_x, s16 screen_y, u32 scb1_entry, u8 palett
     }
 
     u8 i = batch_count++;
-    batch_scb1[i] = (scb1_entry & 0xFFFF00FFu) | ((u32)palette << 8);
+    u32 tile = (scb1_entry & 0xFFFF00FFu) | ((u32)palette << 8);
+    batch_scb1[i] = tile;
+    if (!_NGPalIsShadowed(palette) && (i >= loaded_count || tile != loaded_scb1[i])) {
+        /* Lighting has to know the palettes on screen */
+        _NGPaletteMaskSet(_ng_lighting_new_palettes, palette);
+        _ng_lighting_new = 1;
+    }
     batch_scb2[i] = (u16)(((u16)(shrink_h & 0x0Fu) << 8) | shrink_v);
     batch_scb3[i] = NGSpriteSCB3(screen_y, 1);
     batch_scb4[i] = NGSpriteSCB4(screen_x);
@@ -107,6 +114,12 @@ void _NGSpriteBatchDraw(void) {
     /* Games push the batch again every frame, but not while paused */
     if (!NGEngineIsPaused())
         batch_count = 0;
+}
+
+void _NGSpriteBatchCollectPalettes(u8 *mask) {
+    u8 count = (batch_count > drawn_count) ? batch_count : drawn_count;
+    for (u8 i = 0; i < count; i++)
+        _NGPaletteMaskSet(mask, (u8)(batch_scb1[i] >> 8));
 }
 
 void _NGSpriteBatchAddLoad(s16 *delta) {

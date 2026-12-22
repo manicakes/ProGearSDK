@@ -96,6 +96,14 @@ static void test_layers(void) {
     RT_CHECK_EQ(shown(21, 1), DIM);
     RT_CHECK_EQ(shown(22, 1), DIM);
 
+    rt_case("particles, too");
+    fill(23, GRAY);
+    for (u8 i = 0; i < 4; i++) {
+        NGSpriteBatchPush(50, 50, 0x01000000u, 23);
+        rt_frames(1);
+    }
+    RT_CHECK_EQ(shown(23, 1), DIM);
+
     rt_case("colors set while lit");
     fill(20, WHITE);
     NGPalSetColor(20, 2, NG_RGB(0, 20, 0));
@@ -305,8 +313,34 @@ static void test_many(void) {
     RT_TIME("idle", 3000, NGLightingUpdate());
 }
 
+static void test_alloc(void) {
+    rt_case("free palettes");
+    u8 all = NGPalFreeCount();
+    RT_CHECK(all > 100 && all < 240); /* Assets have theirs */
+    u8 a = NGPalAlloc(1), b = NGPalAlloc(4), c = NGPalAlloc(1);
+    RT_CHECK(a >= NG_PAL_BANK_SPR && b > a && c == b + 4);
+    RT_CHECK(a != NGVisualAsset_fighter.palette && a != NGVisualAsset_ball.palette);
+    RT_CHECK_EQ(NGPalFreeCount(), all - 6);
+    NGPalFree(b, 4);
+    RT_CHECK_EQ(NGPalAlloc(5), c + 1); /* The gap is too small */
+    RT_CHECK_EQ(NGPalAlloc(2), b);
+    RT_CHECK_EQ(NGPalAlloc(all), 0); /* Not in one piece */
+    RT_CHECK_EQ(NGPalAlloc(0), 0);
+    NGPalReserve(250, 20); /* 14 of them do not exist */
+    NGPalFree(0, 255);
+    RT_CHECK_EQ(NGPalFreeCount(), 255 - NG_PAL_BANK_SPR);
+    u8 last = 0;
+    for (u8 p = NGPalAlloc(1); p; p = NGPalAlloc(1)) {
+        RT_CHECK(p > last || last == 0);
+        last = p;
+    }
+    RT_CHECK_EQ(NGPalFreeCount(), 0);
+    RT_CHECK_EQ(last, 254);
+}
+
 int main(void) {
     NGEngineInit();
+    test_alloc();
     test_queue();
     test_layers();
     test_presets();

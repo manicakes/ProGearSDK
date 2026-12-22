@@ -47,6 +47,48 @@
 #define NG_PAL_FIX      0  /**< Default fix layer palette */
 /** @} */
 
+/** @name Free Palettes */
+/** @{ */
+
+/**
+ * Take palettes that nothing uses, for colors that the game makes at run time: a
+ * second player, one enemy that flashes, lighting zones.
+ *
+ * ```c
+ * u8 mine = NGPalAlloc(1);
+ * if (mine) {
+ *     NGPalCopy(mine, NGPAL_SOLDIER);
+ *     NGActorSetPalette(soldier, mine);
+ * }
+ * ```
+ *
+ * Palettes 0-15, which text can use, and those of the assets are never handed out
+ * (NGPalInitAssets() reserves the latter). They keep their old colors until you
+ * set new ones.
+ *
+ * @param count How many, one after the other
+ * @return The first one, or 0 if there are not enough
+ */
+u8 NGPalAlloc(u8 count);
+
+/**
+ * Give back palettes from NGPalAlloc().
+ * @param first First palette. 0 does nothing
+ * @param count How many
+ */
+void NGPalFree(u8 first, u8 count);
+
+/**
+ * Keep NGPalAlloc() from handing out palettes that the game uses by number.
+ * @param first First palette
+ * @param count How many
+ */
+void NGPalReserve(u8 first, u8 count);
+
+/** @return Palettes that NGPalAlloc() still has */
+u8 NGPalFreeCount(void);
+/** @} */
+
 /** @name Single Color Operations */
 /** @{ */
 
