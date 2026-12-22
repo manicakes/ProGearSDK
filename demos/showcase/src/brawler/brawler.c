@@ -53,7 +53,7 @@
 #define STANDOFF       FIX(52) /* where a closing enemy stops: bodies + reach */
 #define CHEST_Y        FIX(64) /* above the feet; where impacts read from */
 #define HIT_PUSHBACK   FIX(12)
-#define PUNCH_DEPTH    FIX(12) /* floor depth two fighters must share to trade */
+#define PUNCH_DEPTH    12 /* floor depth in pixels two fighters must share to trade */
 
 #define WALK_SPEED   FIX(1.6)
 #define ENEMY_SPEED  FIX(0.45)
