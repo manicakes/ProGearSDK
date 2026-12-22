@@ -93,7 +93,8 @@ static struct {
     NGPalShadow shadows[NG_LIGHTING_MAX_PALETTES];
     const NGColor *baked[NG_LIGHTING_MAX_PALETTES]; /* From the preset, or NULL */
     u8 count;
-    u8 next; /* First one to show, so that all get their turn */
+    u8 next;    /* First one to show, so that all get their turn */
+    u8 waiting; /* There is no room for some of the new palettes */
 
     Transform transform;
     u8 neutral;
@@ -173,9 +174,10 @@ static u8 is_full(void) {
     return (g_lighting.count + g_lighting.wanted_count >= NG_LIGHTING_MAX_PALETTES) ? 1 : 0;
 }
 
-/* Forget the palettes that no graphic uses any more */
-static void make_room(void) {
-    u8 used[NG_PAL_COUNT / 8] = {0};
+/* Forget the palettes that no graphic uses any more. Looks at all tiles of the scene */
+static void make_room(u8 used[NG_PAL_COUNT / 8]) {
+    for (u8 i = 0; i < NG_PAL_COUNT / 8; i++)
+        used[i] = 0;
     _NGGraphicCollectPalettes(used);
     for (u8 i = g_lighting.count; i-- > 0;) {
         if (!g_lighting.baked[i] && !has_bit(used, g_lighting.shadows[i].palette))
@@ -183,23 +185,32 @@ static void make_room(void) {
     }
 }
 
-/* Look after the palettes that came into use */
+/* Look after the palettes that came into use. When there are too many, the others stay in the
+ * mask until some light needs them: most games with that many palettes use none. */
 static void take_new_palettes(void) {
+    u8 used[NG_PAL_COUNT / 8];
     u8 room_made = 0;
     _ng_lighting_new = 0;
+    g_lighting.waiting = 0;
     for (u8 byte = 0; byte < NG_PAL_COUNT / 8; byte++) {
         u8 bits = _ng_lighting_new_palettes[byte];
         _ng_lighting_new_palettes[byte] = 0;
-        for (u8 palette = (u8)(byte << 3); bits; bits >>= 1, palette++) {
-            if (!(bits & 1) || palette == 0 || _NGPalIsShadowed(palette) ||
+        u8 bit = 1;
+        for (u8 palette = (u8)(byte << 3); bit <= bits && bit; bit = (u8)(bit << 1), palette++) {
+            if (!(bits & bit) || palette == 0 || _NGPalIsShadowed(palette) ||
                 has_bit(g_lighting.excluded, palette))
                 continue;
 
+            if (is_full() && !is_lit()) {
+                _ng_lighting_new_palettes[byte] = (u8)(bits & (u8)-bit);
+                g_lighting.waiting = 1;
+                return;
+            }
             if (is_full() && !room_made) {
-                make_room();
+                make_room(used);
                 room_made = 1;
             }
-            if (is_full())
+            if (is_full() || (room_made && !has_bit(used, palette)))
                 continue;
 
             /* Reading palette RAM now shows as a few dots, which is still better
@@ -315,6 +326,7 @@ void NGLightingInit(void) {
     g_lighting.wanted_count = 0;
     g_lighting.count = 0;
     g_lighting.next = 0;
+    g_lighting.waiting = 0;
     _NGPalSetShadows(g_lighting.shadows);
     _NGGraphicCollectPalettes(_ng_lighting_new_palettes);
     _ng_lighting_new = 1;
@@ -880,7 +892,7 @@ void NGLightingUpdate(void) {
         g_lighting.dirty = 0;
     }
 
-    if (_ng_lighting_new)
+    if (_ng_lighting_new || (g_lighting.waiting && is_lit()))
         take_new_palettes();
     update_preset();
     show_palettes();

@@ -167,7 +167,7 @@ static void open_gap(NGSlot *slots, u8 count, u8 from, u8 to, u16 begin, u16 end
     push_right(slots, to, count, *hi);
 }
 
-u8 _NGSlotsAssign(NGSlot *slots, u8 count, u16 begin, u16 end) {
+u8 _NGSlotsAssign(NGSlot *slots, u8 count, u16 begin, u16 end, u8 at_start) {
     u16 capacity = (u16)(end - begin);
     u16 total = 0;
     u8 dropped = 0;
@@ -226,7 +226,7 @@ u8 _NGSlotsAssign(NGSlot *slots, u8 count, u16 begin, u16 end) {
         u16 spare = (u16)(hi - lo - width);
         u16 at = lo;
         if (has_left == has_right)
-            at = (u16)(lo + (spare >> 1));
+            at = (at_start && !has_left) ? lo : (u16)(lo + (spare >> 1));
         else if (has_right)
             at = (u16)(lo + spare);
 

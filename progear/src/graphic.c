@@ -300,7 +300,9 @@ static u8 slip_in(NGGraphic *g, u8 wanted) {
         return 0;
 
     /* Leave room where the next ones may need it, like _NGSlotsAssign() */
-    if ((at != order) == (at != last))
+    if (order == last)
+        lo = (index == NG_GRAPHIC_LAYER_BACKGROUND) ? lo : (u16)(lo + (spare >> 1));
+    else if ((at != order) == (at != last))
         lo = (u16)(lo + (spare >> 1));
     else if (at == order)
         lo = (u16)(lo + spare);
@@ -347,7 +349,8 @@ static void assign_sprites(u8 index) {
         slot->first = (g->wanted <= g->hw_cols) ? g->hw_first : 0;
     }
 
-    band->dropped = _NGSlotsAssign(slots, band->count, band->first, band->end);
+    band->dropped = _NGSlotsAssign(slots, band->count, band->first, band->end,
+                                   index == NG_GRAPHIC_LAYER_BACKGROUND);
 #if NG_DEBUG
     if (band->dropped > band->reported) {
         NG_LOG("%d graphics of layer %d hidden: it has %d sprites, see NGGraphicSetBands()",

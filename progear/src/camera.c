@@ -22,6 +22,7 @@ static struct {
     struct {
         u16 scale;  /* 128..256 (256 = 100%) */
         u16 target; /* 128..256 */
+        u16 plan;   /* 128..256. Layers have enough sprites for this one as well */
         u8 step;    /* Scale units per frame */
     } zoom;
     struct {
@@ -53,6 +54,7 @@ static struct {
 } camera = {
     .zoom.scale = NG_CAM_SCALE_100,
     .zoom.target = NG_CAM_SCALE_100,
+    .zoom.plan = NG_CAM_SCALE_100,
     .zoom.step = 2,
     .track.actor = NG_ACTOR_INVALID,
     .track.actor_b = NG_ACTOR_INVALID,
@@ -76,6 +78,7 @@ void NGCameraInit(void) {
     camera.y = 0;
     camera.zoom.scale = NG_CAM_SCALE_100;
     camera.zoom.target = NG_CAM_SCALE_100;
+    camera.zoom.plan = NG_CAM_SCALE_100;
     camera.zoom.step = 2;
     camera.shake.timer = 0;
     camera.shake.offset_x = 0;
@@ -125,6 +128,10 @@ void NGCameraSetScale(u16 scale) {
 
 void NGCameraSetTargetScale(u16 scale) {
     camera.zoom.target = clamp_scale(scale);
+}
+
+void NGCameraPlanScale(u16 scale) {
+    camera.zoom.plan = clamp_scale(scale);
 }
 
 u16 NGCameraGetScale(void) {
@@ -261,7 +268,8 @@ void _NGCameraGetView(NGCameraView *view) {
     view->shake_x = (s16)(view->x - x);
     view->shake_y = (s16)(view->y - y);
     view->scale = camera.zoom.scale;
-    view->plan_scale = (u16)NG_MIN(camera.zoom.scale, camera.zoom.target);
+    u16 plan = (u16)NG_MIN(camera.zoom.scale, camera.zoom.target);
+    view->plan_scale = (u16)NG_MIN(plan, camera.zoom.plan);
 }
 
 void NGCameraScreenToWorld(s16 screen_x, s16 screen_y, fixed *world_x, fixed *world_y) {

@@ -58,6 +58,18 @@ void NGCameraSetScale(u16 scale);
 /** Set target smooth scale for animated zoom (128..256). */
 void NGCameraSetTargetScale(u16 scale);
 
+/**
+ * Keep sprites ready for a view down to this scale (128..256, 256 = none extra).
+ *
+ * A smaller scale shows more of the scene, so tilemaps and layers that are wider than the
+ * screen need more sprites. Writing all of them together with everything else that a new
+ * scale changes can be more than one VBlank uploads, and then a layer is missing for a
+ * frame. NGCameraSetTargetScale() has them ready before it begins. A game that steps through
+ * the scales itself, with NGCameraSetScale(), calls this before the first step, or once at
+ * the beginning. The additional sprites do not count on any line until they show something.
+ */
+void NGCameraPlanScale(u16 scale);
+
 /** Get current smooth camera scale (128..256). */
 u16 NGCameraGetScale(void);
 

@@ -18,11 +18,13 @@ static int g_failures = 0;
         }                                                                     \
     } while (0)
 
+static u8 at_start;
+
 /* Assign and check what must always hold. Returns the sprites that moved. */
 static int assign(NGSlot *s, int n, int begin, int end, int expect_dropped) {
     NGSlot before[NG_SLOTS_MAX];
     memcpy(before, s, sizeof(before[0]) * (size_t)n);
-    int dropped = _NGSlotsAssign(s, (u8)n, (u16)begin, (u16)end);
+    int dropped = _NGSlotsAssign(s, (u8)n, (u16)begin, (u16)end, at_start);
     if (expect_dropped >= 0)
         CHECK(dropped == expect_dropped);
 
@@ -71,6 +73,21 @@ static void test_simple_cases(void) {
     /* The front graphic goes to the back: only it moves */
     NGSlot jump[3] = {s[2], s[0], s[1]};
     CHECK(assign(jump, 3, 100, 200, 0) == 4);
+}
+
+/* The far layers of a background never move, whatever comes and goes in front of them */
+static void test_background(void) {
+    at_start = 1;
+    NGSlot s[5] = {{0, 21}, {0, 21}, {0, 29}};
+    CHECK(assign(s, 3, 1, 125, 0) == 0);
+    CHECK(s[0].first == 1 && s[2].first + 29 == 72);
+
+    s[3] = (NGSlot){0, 29}; /* a train */
+    CHECK(assign(s, 4, 1, 125, 0) == 0);
+    NGSlot lot[5] = {s[0], s[1], s[2], {0, 24}, s[3]};
+    CHECK(assign(lot, 5, 1, 125, 0) == 29); /* only the train makes room */
+    CHECK(lot[0].first == 1 && lot[4].first + 29 == 125);
+    at_start = 0;
 }
 
 static void test_full_band(void) {
@@ -150,6 +167,7 @@ static void test_random(void) {
 
 int main(void) {
     test_simple_cases();
+    test_background();
     test_full_band();
     test_random();
     if (g_failures) {

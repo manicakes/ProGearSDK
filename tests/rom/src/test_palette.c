@@ -313,6 +313,41 @@ static void test_many(void) {
     RT_TIME("idle", 3000, NGLightingUpdate());
 }
 
+/* Games with many palettes and no light on them must not pay for it */
+static void test_waiting(void) {
+    rt_case("more palettes than fit, before there is light");
+    rt_reset();
+    for (u8 p = 0; p < 90; p++) {
+        fill((u8)(20 + p), GRAY);
+        rt_frames((p & 7) == 7);
+    }
+    NGGraphic *g = use(20);
+    for (u8 p = 1; p < 90; p++) {
+        NGGraphicSetSourceRaw(g, 256, 16, 16, (u8)(20 + p));
+        rt_frames(1);
+    }
+    /* All have been on screen, and these three are now */
+    NGGraphicSetSourceRaw(g, 256, 16, 16, 24);
+    use(105);
+    rt_frames(3);
+    use(107);
+    RT_TIME("one more palette", 3000, NGLightingUpdate());
+    rt_frames(1);
+    NGLightingLayerHandle night = NGLightingPush(NG_LIGHTING_PRIORITY_AMBIENT);
+    NGLightingSetBrightness(night, FIX(0.5));
+    rt_frames(3);
+    RT_CHECK_EQ(shown(24, 9), DIM);
+    RT_CHECK_EQ(shown(105, 9), DIM);
+    RT_CHECK_EQ(shown(107, 9), DIM);
+    /* Now there is room */
+    use(100);
+    rt_frames(3);
+    RT_CHECK_EQ(shown(100, 9), DIM);
+    NGLightingPop(night);
+    rt_frames(3);
+    RT_CHECK_EQ(shown(107, 9), GRAY);
+}
+
 static void test_alloc(void) {
     rt_case("free palettes");
     u8 all = NGPalFreeCount();
@@ -345,5 +380,6 @@ int main(void) {
     test_layers();
     test_presets();
     test_many();
+    test_waiting();
     rt_done();
 }

@@ -33,8 +33,11 @@ typedef struct {
  *
  * If they do not all fit, those without sprites go without first, starting at
  * the back.
+ * @param at_start The first graphics in an empty band get its first sprites, for a background:
+ *                 its farthest layers stay, and everything else appears in front of them.
+ *                 0 = those in the middle, as others may appear on both sides
  * @return Number of graphics that got no sprites
  */
-u8 _NGSlotsAssign(NGSlot *slots, u8 count, u16 begin, u16 end);
+u8 _NGSlotsAssign(NGSlot *slots, u8 count, u16 begin, u16 end, u8 at_start);
 
 #endif /* GRAPHIC_SLOTS_H */

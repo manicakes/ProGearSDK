@@ -142,6 +142,48 @@ static void test_zoom(void) {
     RT_CHECK_EQ(wrong, 0);
 }
 
+static u16 sprites_of(NGParallaxHandle p) {
+    u16 first = 0;
+    u8 count = 0;
+    NGGraphicGetSpriteRange(NGParallaxGetGraphic(p), &first, &count);
+    return count;
+}
+
+/* What the first step of a zoom has to upload, in words */
+static u16 step_words(u16 plan) {
+    rt_reset();
+    NGParallaxHandle p =
+        NGParallaxCreate(&NGVisualAsset_vista, NG_PARALLAX_WIDTH_INFINITE, 0, FIX_ONE, FIX_ONE);
+    NGParallaxAddToScene(p, 0, 0, 0);
+    show();
+    u16 before = sprites_of(p);
+    NGCameraPlanScale(plan);
+    show();
+    RT_CHECK_EQ(NGCameraGetScale(), NG_CAM_SCALE_100);
+    RT_CHECK_EQ(sprites_of(p) > before, plan < NG_CAM_SCALE_100);
+    u16 planned = sprites_of(p);
+
+    NGCameraSetScale(NG_CAM_SCALE_75);
+    NGEngineFrameStart();
+    NGEngineFrameEnd();
+    u16 words = (u16)(NG_VRAMQ_WORDS - NGVramQFree());
+    show();
+    if (plan < NG_CAM_SCALE_100)
+        RT_CHECK_EQ(sprites_of(p), planned);
+    NGParallaxDestroy(p);
+    return words;
+}
+
+/* A game that steps through the scales itself gets the sprites before the first step, which
+ * then only loads the columns that come into the picture */
+static void test_plan(void) {
+    rt_case("planning a zoom");
+    u16 planned = step_words(NG_CAM_SCALE_75);
+    u16 unplanned = step_words(NG_CAM_SCALE_100);
+    RT_CHECK(planned > 0);
+    RT_CHECK(planned < unplanned >> 1);
+}
+
 static void test_two(void) {
     rt_case("two tilemaps");
     rt_reset();
@@ -420,6 +462,7 @@ int main(void) {
     NGEngineInit();
     test_scroll();
     test_zoom();
+    test_plan();
     test_two();
     test_mutate();
     test_camera();
