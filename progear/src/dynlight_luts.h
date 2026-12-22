@@ -3,6 +3,8 @@
 #define NG_DYNLIGHT_LUTS_H
 #include <ng_types.h>
 
+/* clang-format off */
+
 /* Fast integer sqrt tables: round(sqrt(i)) and round(sqrt(i*16)) */
 static const u8 DL_ISQRT_LO[256] = {
        0,    1,    1,    2,    2,    2,    2,    3,    3,    3,    3,    3,    3,    4,    4,    4,
@@ -626,5 +628,7 @@ static const u16 DL_PACK_RGB[6144] = {
     0x0000u, 0x1000u, 0x1001u, 0x1002u, 0x1003u, 0x1004u, 0x1005u, 0x1006u, 0x1007u, 0x1008u, 0x1009u, 0x100Au, 0x100Bu, 0x100Cu, 0x100Du, 0x100Eu,
     0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu, 0x100Fu,
 };
+
+/* clang-format on */
 
 #endif /* NG_DYNLIGHT_LUTS_H */

@@ -95,7 +95,7 @@ static u8 menu_str_len(const char *s) {
     if (!s)
         return 0;
     u8 n = 0;
-    while (s[n] && n < NG_FIX_WIDTH)
+    while (n < NG_FIX_WIDTH && s[n])
         n++;
     return n;
 }

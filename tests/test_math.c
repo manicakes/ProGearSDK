@@ -33,24 +33,24 @@ u8 NGTilemapResolveAABB(NGTilemapHandle tilemap, fixed *x, fixed *y, fixed half_
 
 static int g_failures = 0;
 
-#define ASSERT_TRUE(cond, msg)                                                      \
-    do {                                                                            \
-        if (!(cond)) {                                                              \
-            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, msg);         \
-            g_failures++;                                                           \
-        }                                                                           \
+#define ASSERT_TRUE(cond, msg)                                              \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, msg); \
+            g_failures++;                                                   \
+        }                                                                   \
     } while (0)
 
-#define ASSERT_NEAR(actual, expected, tol, msg)                                                 \
-    do {                                                                                        \
-        long _a = (long)(actual);                                                               \
-        long _e = (long)(expected);                                                             \
-        long _d = (_a > _e) ? (_a - _e) : (_e - _a);                                            \
-        if (_d > (long)(tol)) {                                                                 \
-            fprintf(stderr, "FAIL [%s:%d]: %s (got %ld, expected %ld +/- %ld)\n", __FILE__,     \
-                    __LINE__, msg, _a, _e, (long)(tol));                                        \
-            g_failures++;                                                                       \
-        }                                                                                       \
+#define ASSERT_NEAR(actual, expected, tol, msg)                                             \
+    do {                                                                                    \
+        long _a = (long)(actual);                                                           \
+        long _e = (long)(expected);                                                         \
+        long _d = (_a > _e) ? (_a - _e) : (_e - _a);                                        \
+        if (_d > (long)(tol)) {                                                             \
+            fprintf(stderr, "FAIL [%s:%d]: %s (got %ld, expected %ld +/- %ld)\n", __FILE__, \
+                    __LINE__, msg, _a, _e, (long)(tol));                                    \
+            g_failures++;                                                                   \
+        }                                                                                   \
     } while (0)
 
 static void test_fix_mul(void) {

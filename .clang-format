@@ -2,7 +2,6 @@
 # Run: clang-format -i <file> to format
 # Run: clang-format --dry-run -Werror <file> to check
 
-Language: C
 BasedOnStyle: LLVM
 
 # Indentation

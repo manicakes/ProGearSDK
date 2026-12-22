@@ -18,10 +18,14 @@ int main(void) {
     for (;;) {
         NGEngineFrameStart();
 
-        if (NGInputHeld(NG_PLAYER_1, NG_BTN_LEFT))  NGActorMove(sprite, -FIX(2), 0);
-        if (NGInputHeld(NG_PLAYER_1, NG_BTN_RIGHT)) NGActorMove(sprite, FIX(2), 0);
-        if (NGInputHeld(NG_PLAYER_1, NG_BTN_UP))    NGActorMove(sprite, 0, -FIX(2));
-        if (NGInputHeld(NG_PLAYER_1, NG_BTN_DOWN))  NGActorMove(sprite, 0, FIX(2));
+        if (NGInputHeld(NG_PLAYER_1, NG_BTN_LEFT))
+            NGActorMove(sprite, -FIX(2), 0);
+        if (NGInputHeld(NG_PLAYER_1, NG_BTN_RIGHT))
+            NGActorMove(sprite, FIX(2), 0);
+        if (NGInputHeld(NG_PLAYER_1, NG_BTN_UP))
+            NGActorMove(sprite, 0, -FIX(2));
+        if (NGInputHeld(NG_PLAYER_1, NG_BTN_DOWN))
+            NGActorMove(sprite, 0, FIX(2));
 
         NGEngineFrameEnd();
     }

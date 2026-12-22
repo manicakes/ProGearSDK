@@ -352,7 +352,8 @@ static void test_terrain_collision_and_slopes(void) {
     /* Directional light (radius=0) hits every visible zone */
     lworld.lights[0].active = 1;
     lworld.lights[0].radius = 0;
-    g_cam_x = FIX(500); /* first_col = 31 -> first_zone = 10 -> slot = 2, world_x = 10*48 + 24 = 504 */
+    g_cam_x =
+        FIX(500); /* first_col = 31 -> first_zone = 10 -> slot = 2, world_x = 10*48 + 24 = 504 */
     g_dynlight_calls = 0;
     g_ambient_calls = 0;
     g_pal_queue_calls = 0;
@@ -390,7 +391,8 @@ static void test_terrain_collision_and_slopes(void) {
     g_cam_x = 0;
     lworld.lights[0].x = 128;
     lworld.lights[0].y = 152;
-    lworld.lights[0].radius = 64; /* eff_rad=56: hits lower band (dy=0), misses upper band (dy=76) */
+    lworld.lights[0].radius =
+        64; /* eff_rad=56: hits lower band (dy=0), misses upper band (dy=76) */
     g_dynlight_calls = 0;
     g_blend_calls = 0;
     NGTilemapApplyDynLight2D(tm, &lworld, &lmat, 76, 152);

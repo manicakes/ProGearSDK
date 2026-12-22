@@ -32,12 +32,12 @@ static int g_failures = 0;
         }                                                                                          \
     } while (0)
 
-#define ASSERT_TRUE(cond, msg)                                                      \
-    do {                                                                            \
-        if (!(cond)) {                                                              \
-            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, msg);         \
-            g_failures++;                                                           \
-        }                                                                           \
+#define ASSERT_TRUE(cond, msg)                                              \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, msg); \
+            g_failures++;                                                   \
+        }                                                                   \
     } while (0)
 
 static void test_handles(void) {
@@ -164,8 +164,10 @@ static void test_input_queries_and_timers(void) {
 
     /* Frames 4 & 5: idle controller fast path clears release_frames */
     NGInputInject(NG_PLAYER_1, 0);
-    ASSERT_EQ(NGInputReleasedFrames(NG_PLAYER_1, NG_BTN_A), 0, "A release_frames cleared next idle");
-    ASSERT_EQ(NGInputReleasedFrames(NG_PLAYER_1, NG_BTN_B), 0, "B release_frames cleared next idle");
+    ASSERT_EQ(NGInputReleasedFrames(NG_PLAYER_1, NG_BTN_A), 0,
+              "A release_frames cleared next idle");
+    ASSERT_EQ(NGInputReleasedFrames(NG_PLAYER_1, NG_BTN_B), 0,
+              "B release_frames cleared next idle");
     NGInputInject(NG_PLAYER_1, 0);
     ASSERT_EQ(NGInputReleasedFrames(NG_PLAYER_1, NG_BTN_A), 0, "Idle skip keeps timers clean");
 }
@@ -175,7 +177,8 @@ static void test_input_buffer_and_history(void) {
 
     /* Press B on frame 0, then 5 neutral frames */
     NGInputInject(NG_PLAYER_1, NG_BTN_B | NG_BTN_A);
-    ASSERT_EQ(NGInputBufferedPress(NG_PLAYER_1, NG_BTN_B, 6), 1, "Buffered press true on press frame");
+    ASSERT_EQ(NGInputBufferedPress(NG_PLAYER_1, NG_BTN_B, 6), 1,
+              "Buffered press true on press frame");
 
     for (int i = 0; i < 5; i++) {
         NGInputInject(NG_PLAYER_1, 0);
@@ -215,10 +218,12 @@ static void test_input_motions(void) {
         const u16 seq[] = {NG_BTN_DOWN, NG_BTN_DOWN | NG_BTN_RIGHT, NG_BTN_RIGHT | NG_BTN_A};
         feed_seq(NG_PLAYER_1, seq, 3);
         ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 1, "QCF facing right");
-        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 0, 12), 0, "QCF rejects wrong facing");
+        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 0, 12), 0,
+                  "QCF rejects wrong facing");
         ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCB, 0, 12), 1,
                   "Right QCF is QCB when facing left");
-        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_DP, 1, 12), 0, "QCF does not trigger DP");
+        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_DP, 1, 12), 0,
+                  "QCF does not trigger DP");
     }
 
     /* QCF facing left: D -> DL -> L */
@@ -246,7 +251,8 @@ static void test_input_motions(void) {
         const u16 seq[] = {NG_BTN_RIGHT, NG_BTN_RIGHT, NG_BTN_DOWN, NG_BTN_DOWN | NG_BTN_RIGHT};
         feed_seq(NG_PLAYER_1, seq, 4);
         ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_DP, 1, 12), 1, "DP facing right");
-        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_DP, 0, 12), 0, "DP rejects wrong facing");
+        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_DP, 0, 12), 0,
+                  "DP rejects wrong facing");
     }
 
     /* DP facing left: L -> D -> DL */
@@ -326,9 +332,11 @@ static void test_input_motions(void) {
     {
         const u16 qcf[] = {NG_BTN_DOWN, NG_BTN_DOWN | NG_BTN_RIGHT, NG_BTN_RIGHT};
         feed_seq(NG_PLAYER_1, qcf, 3);
-        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 1, "QCF active before clear");
+        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 1,
+                  "QCF active before clear");
         NGInputClearHistory(NG_PLAYER_1);
-        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 0, "QCF cleared after ClearHistory");
+        ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 0,
+                  "QCF cleared after ClearHistory");
     }
 }
 
