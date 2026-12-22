@@ -1,0 +1,123 @@
+# "Leviathan" - the fight with the boss.
+#
+# E phrygian, 172 BPM: a low riff that never rests, a siren of a lead, 8 bars.
+
+name: leviathan
+tempo: 172
+ticks_per_beat: 24
+
+instruments: &instruments
+  bass:
+    alg: 4
+    fb: 6
+    ops:
+      - {mul: 1, tl: 22, ar: 31, dr: 13, sr: 5, sl: 4, rr: 9}
+      - {mul: 1, tl: 0, ar: 31, dr: 9, sr: 5, sl: 2, rr: 9}
+      - {mul: 3, tl: 36, ar: 31, dr: 16, sr: 6, sl: 5, rr: 9}
+      - {mul: 1, tl: 2, ar: 31, dr: 10, sr: 5, sl: 2, rr: 9}
+  lead:
+    alg: 4
+    fb: 5
+    ops:
+      - {mul: 2, tl: 26, ar: 31, dr: 7, sr: 1, sl: 2, rr: 6, dt: 3}
+      - {mul: 2, tl: 0, ar: 28, dr: 4, sr: 1, sl: 1, rr: 7}
+      - {mul: 4, tl: 34, ar: 31, dr: 8, sr: 2, sl: 2, rr: 6, dt: 7}
+      - {mul: 2, tl: 4, ar: 27, dr: 5, sr: 1, sl: 1, rr: 7}
+  pad:
+    alg: 5
+    fb: 3
+    ops:
+      - {mul: 1, tl: 34, ar: 18, dr: 4, sr: 0, sl: 1, rr: 5, dt: 1}
+      - {mul: 1, tl: 8, ar: 16, dr: 3, sr: 0, sl: 1, rr: 5, dt: 3}
+      - {mul: 2, tl: 14, ar: 16, dr: 3, sr: 0, sl: 1, rr: 5, dt: 5}
+      - {mul: 1, tl: 8, ar: 15, dr: 3, sr: 0, sl: 1, rr: 5, dt: 7}
+  bell:
+    alg: 4
+    fb: 2
+    ops:
+      - {mul: 7, tl: 36, ar: 31, dr: 14, sr: 6, sl: 5, rr: 7}
+      - {mul: 2, tl: 4, ar: 31, dr: 12, sr: 7, sl: 4, rr: 7}
+      - {mul: 3, tl: 38, ar: 31, dr: 15, sr: 6, sl: 6, rr: 7}
+      - {mul: 1, tl: 6, ar: 31, dr: 11, sr: 7, sl: 4, rr: 7}
+
+drums:
+  k: kick
+  s: snare
+  h: hat
+  o: hat_open
+  t: tom
+  c: crash
+
+tracks:
+  - name: bass
+    channel: fm0
+    instrument: bass
+    volume: 10
+    octave: 2
+    mml: |
+      [e16 e16 >e16 <e16 e16 e16 f16 e16 e16 e16 >d16 <e16 g16 g16 f16 f16]4
+      [f16 f16 >f16 <f16 f16 f16 g16 f16 f16 f16 >e16 <f16 a16 a16 g16 g16]2
+      e16 e16 >e16 <e16 e16 e16 f16 e16 e16 e16 >d16 <e16 g16 g16 f16 f16
+      e8 e8 g8 g8 a+8 a+8 b8 b8
+
+  - name: lead
+    channel: fm1
+    instrument: lead
+    volume: 10
+    octave: 4
+    mml: |
+      e2 f4 e8 d8 e4. b8 a+4 g4
+      e2 g4 f8 e8 b2 a+8 a8 g8 f8
+      >c4. <b8 a4 g4 f8 g8 a8 >c8 f4 e4
+      e2 <b4 g4 a+8 b8 a+8 g8 f4 d+4
+
+  - name: stab
+    channel: fm2
+    instrument: bass
+    volume: 16
+    octave: 3
+    pan: left
+    mml: |
+      [r8 e8 r8 e16 e16 r8 e8 r8 f8]4
+      [r8 f8 r8 f16 f16 r8 f8 r8 g8]2
+      r8 e8 r8 e16 e16 r8 e8 r8 f8
+      e8 e8 g8 g8 a+8 a+8 b8 b8
+
+  - name: bell
+    channel: fm3
+    instrument: bell
+    volume: 24
+    octave: 4
+    pan: right
+    mml: |
+      [[e16 b16 >e16 <b16 g16 b16 f16 b16]2]4
+      [[f16 >c16 f16 c16 <a16 >c16 <g16 >c16 <]2]2
+      [e16 b16 >e16 <b16 g16 b16 f16 b16]2
+      [e16 a+16 >e16 <a+16 g16 a+16 f16 a+16]2
+
+  - name: siren
+    channel: ssg0
+    mode: tone
+    volume: 8
+    octave: 5
+    mml: |
+      [e8 f8 e8 f8 e8 f8 e8 f8]4
+      [f8 g8 f8 g8 f8 g8 f8 g8]2
+      e8 f8 e8 f8 e8 f8 e8 f8
+      g8 a+8 g8 a+8 b8 a+8 g8 f8
+
+  - name: kick
+    channel: drum0
+    mml: |
+      [k8 k8 r8 k8 k8 k8 r8 k8]7 k8 k8 k8 k8 k8 k8 k8 k8
+
+  - name: snare
+    channel: drum1
+    mml: |
+      [r4 s4 r4 s4]3 r4 s4 r8 s8 s8 t8
+      [r4 s4 r4 s4]3 s8 s8 t8 t8 s16 s16 s16 s16 s16 s16 s16 s16
+
+  - name: hat
+    channel: drum2
+    mml: |
+      c4 [h16 h16 o8]3 [[h16 h16 o8]4]7

@@ -19,7 +19,8 @@ TESTS = $(patsubst src/%.c,%,$(sort $(wildcard src/test_*.c)))
 RUN = python3 run.py --bios $(BUILD)/bios
 
 .DEFAULT_GOAL := all
-.PHONY: all clean smoke format format-check $(TESTS) smoke-template smoke-hal smoke-showcase
+.PHONY: all clean smoke format format-check $(TESTS) smoke-template smoke-hal smoke-tidebreaker \
+	smoke-showcase
 
 all: $(TESTS) smoke
 	@echo "All ROM tests passed."
@@ -43,7 +44,7 @@ $(BIOS): bios/bios.s bios/mkbios.py
 # === Demos ===
 DEMOS = ../../demos
 
-smoke: smoke-template smoke-hal smoke-showcase
+smoke: smoke-template smoke-hal smoke-tidebreaker smoke-showcase
 
 smoke-template: progear $(BIOS)
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/template mame-files
@@ -52,6 +53,13 @@ smoke-template: progear $(BIOS)
 smoke-hal: progear $(BIOS)
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/hal-template mame-files
 	@$(RUN) --cart $(DEMOS)/hal-template/build/mame --smoke 300 --press 60:A haltemplate
+
+# Coin, start, skip the dialog, shoot and jump. Then the fight with the boss from the menu
+TIDEBREAKER_KEYS = 60:N,100:S,150:S,190:A,200:B,230:R,260:A,280:C,300:B,310:B,400:S,425:J,440:J,455:J,475:A,600:A,620:A,640:B,650:A,700:C,760:A,780:B,790:A,900:D
+
+smoke-tidebreaker: progear $(BIOS)
+	+@$(MAKE) --no-print-directory -C $(DEMOS)/tidebreaker mame-files
+	@$(RUN) --cart $(DEMOS)/tidebreaker/build/mame --smoke 1100 --press $(TIDEBREAKER_KEYS) tidebreaker
 
 # One run per scene, so a crash names its scene and -j can spread them out
 SCENES := $(shell sed -n 's/^\#define DEMO_ID_\([A-Z0-9_]*\).*/\1/p' $(DEMOS)/showcase/src/demo_ids.h)

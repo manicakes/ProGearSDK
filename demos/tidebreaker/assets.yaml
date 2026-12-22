@@ -1,0 +1,284 @@
+# Tidebreaker: everything here is drawn and synthesized by art/make_art.py
+
+game:
+  title: "TIDEBREAKER"
+  soft_dips:
+    - { name: "LIFE", count: 6 }
+    - { name: "DIFFICULTY", choices: ["EASY", "NORMAL", "HARD"], default: 1 }
+
+visual_assets:
+  # --- Hero: 96x80 cells, the feet are at (40, 72) ---
+  - name: hero
+    source: assets/hero.png
+    frame_size: [96, 80]
+    palette: hero
+    trim: true
+    animations:
+      idle:       { frames: [0-5], speed: 7, loop: true }
+      idle_shoot: { frames: [6], speed: 1, loop: true }
+      run:        { frames: [7-18], speed: 3, loop: true }
+      run_shoot:  { frames: [19-30], speed: 3, loop: true }
+      jump:       { frames: [31, 32, 33], speed: 1, loop: false }
+      jump_shoot: { frames: [34, 34, 35], speed: 1, loop: false }
+      dash:       { frames: [36, 37], speed: 3, loop: true }
+      hurt:       { frames: [38], speed: 1, loop: true }
+      win:        { frames: [39, 40], speed: 12, loop: true }
+    boxes:
+      default:
+        hurt: [30, 22, 22, 48]
+  - name: scarf
+    source: assets/scarf.png
+    frame_size: [16, 16]
+    palette: hero
+
+  # --- Leviathan. The head looks left, its neck joint is at (60, 58) ---
+  - name: boss_head
+    source: assets/boss_head.png
+    frame_size: [128, 112]
+    palette: boss
+    trim: true
+    boxes:
+      default:
+        hurt: [22, 40, 72, 40]
+        hit: [18, 44, 60, 34]
+  - name: boss_body
+    source: assets/boss_body.png
+    frame_size: [64, 64]
+    palette: boss
+    trim: true
+  - name: boss_tail
+    source: assets/boss_tail.png
+    frame_size: [64, 64]
+    palette: boss
+    trim: true
+
+  # --- Drones: 4 rotor frames, flying left, straight and right ---
+  - name: drone
+    source: assets/drone.png
+    frame_size: [48, 48]
+    palette: drone
+    trim: true
+    animations:
+      left:  { frames: [0-3], speed: 2, loop: true }
+      front: { frames: [4-7], speed: 2, loop: true }
+      right: { frames: [8-11], speed: 2, loop: true }
+    boxes:
+      default:
+        hurt: [8, 12, 32, 26]
+        hit: [12, 14, 24, 22]
+  - name: crate
+    source: assets/crate.png
+    frame_size: [48, 48]
+    palette: crate
+    trim: true
+    boxes:
+      default:
+        hurt: [8, 8, 32, 32]
+  - name: pickup
+    source: assets/pickup.png
+    frame_size: [32, 32]
+    palette: crate
+    trim: true
+    animations:
+      turn: { frames: [0-5], speed: 5, loop: true }
+
+  # --- Shots and effects ---
+  - name: shots
+    source: assets/shots.png
+    frame_size: [32, 16]
+    palette: fire
+    trim: true
+    animations:
+      player: { frames: [0, 1], speed: 2, loop: true }
+      enemy:  { frames: [2, 3], speed: 4, loop: true }
+    boxes:
+      default:
+        hit: [4, 3, 24, 10]
+  - name: ball
+    source: assets/ball.png
+    frame_size: [32, 32]
+    palette: fire
+    animations:
+      spin: { frames: [0-3], speed: 2, loop: true }
+    boxes:
+      default:
+        hit: [5, 5, 22, 22]
+  - name: flash
+    source: assets/flash.png
+    frame_size: [32, 32]
+    palette: fire
+    trim: true
+    animations:
+      fire: { frames: [0-2], speed: 1, loop: false }
+  - name: explosion
+    source: assets/explosion.png
+    frame_size: [96, 96]
+    palette: fire
+    trim: true
+    animations:
+      burst: { frames: [0-12], speed: 3, loop: false }
+  - name: flame
+    source: assets/flame.png
+    frame_size: [80, 80]
+    palette: fire
+    trim: true
+  - name: ring
+    source: assets/ring.png
+    frame_size: [64, 64]
+    palette: fire
+    trim: true
+    animations:
+      grow: { frames: [0-5], speed: 2, loop: false }
+  - name: smoke
+    source: assets/smoke.png
+    frame_size: [32, 32]
+    palette: fire
+    trim: true
+    animations:
+      rise: { frames: [0-5], speed: 5, loop: false }
+  - name: splash
+    source: assets/splash.png
+    frame_size: [80, 96]
+    palette: splash
+    trim: true
+    animations:
+      rise: { frames: [0-10], speed: 4, loop: false }
+  - name: sparks
+    source: assets/sparks.png
+    frame_size: [16, 16]
+    palette: fire
+
+  # --- What passes by ---
+  - name: cloud_near
+    source: assets/cloud_near.png
+    palette: cloud
+  - name: cloud_far
+    source: assets/cloud_far.png
+    palette: cloud_far
+  - name: city_far
+    source: assets/city_far.png
+    palette: city_far
+  - name: city
+    source: assets/city.png
+    palette: city
+  - name: sea
+    source: assets/sea.png
+    palette: sea
+  - name: sun
+    source: assets/sun.png
+    palette: sun
+  - name: moon
+    source: assets/moon.png
+    palette: moon
+  - name: beam
+    source: assets/beam.png
+    palette: train
+  - name: mast
+    source: assets/mast.png
+    palette: train
+  - name: rain
+    source: assets/rain.png
+    frame_size: [64, 64]
+    palette: rain
+  - name: bolt
+    source: assets/bolt.png
+    frame_size: [64, 128]
+    palette: bolt
+
+  # --- The train ---
+  - name: train
+    source: assets/train.png
+    palette: train
+  - name: containers
+    source: assets/containers.png
+    frame_size: [96, 64]
+    palette: train
+    trim: true
+
+  # --- Lettering ---
+  - name: title
+    source: assets/title.png
+    palette: title
+  - name: letters
+    source: assets/letters.png
+    frame_size: [16, 32]
+    palette: letters
+  - name: letters_hot
+    source: assets/letters_hot.png
+    frame_size: [16, 32]
+    palette: letters
+
+tilemaps:
+  - name: train
+    source: assets/train.tmx
+    layer: "Train"
+    tileset: train
+  - name: train_solid
+    source: assets/train_solid.tmx
+    layer: "Solid"
+    tileset: train
+
+fix_tiles:
+  # The same letters with a shadow, and with a background for text boxes
+  - name: font
+    source: assets/font.png
+    font: true
+    indexed: true
+  - name: font_box
+    source: assets/font_box.png
+    font: true
+    indexed: true
+  - name: portrait_hero
+    source: assets/portrait_hero.png
+  - name: portrait_boss
+    source: assets/portrait_boss.png
+
+# How the light changes in the course of the game
+lighting_presets:
+  dusk:
+    brightness: 0.85
+    tint: [1, -3, 5]
+    saturation: 0.95
+    fade_steps: 16
+  storm:
+    brightness: 0.8
+    tint: [-3, -1, 4]
+    saturation: 0.8
+    fade_steps: 16
+  dawn:
+    brightness: 1.05
+    tint: [3, 1, 4]
+    saturation: 0.9
+    fade_steps: 16
+
+sound_effects:
+  - { name: kick, source: assets/kick.wav }
+  - { name: snare, source: assets/snare.wav }
+  - { name: hat, source: assets/hat.wav }
+  - { name: hat_open, source: assets/hat_open.wav }
+  - { name: tom, source: assets/tom.wav }
+  - { name: crash, source: assets/crash.wav }
+  - { name: shot, source: assets/shot.wav }
+  - { name: blast, source: assets/blast.wav }
+  - { name: charge, source: assets/charge.wav }
+  - { name: boom, source: assets/boom.wav }
+  - { name: big_boom, source: assets/big_boom.wav }
+  - { name: clang, source: assets/clang.wav }
+  - { name: hurt, source: assets/hurt.wav }
+  - { name: jump, source: assets/jump.wav }
+  - { name: land, source: assets/land.wav }
+  - { name: dash, source: assets/dash.wav }
+  - { name: pickup, source: assets/pickup.wav }
+  - { name: roar, source: assets/roar.wav }
+  - { name: splash, source: assets/splash.wav }
+  - { name: thunder, source: assets/thunder.wav }
+  - { name: alarm, source: assets/alarm.wav }
+  - { name: beam, source: assets/beam.wav }
+  - { name: tick, source: assets/tick.wav }
+  - { name: select, source: assets/select.wav }
+
+songs:
+  - name: tidebreaker
+    source: assets/tidebreaker.yaml
+  - name: leviathan
+    source: assets/leviathan.yaml

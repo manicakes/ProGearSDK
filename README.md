@@ -65,6 +65,7 @@ make core         # Build Core only (core/build/libneogeo_core.a)
 make hal          # Build Core + HAL (hal/build/libneogeo.a)
 make progear      # Build Core + HAL + ProGear (progear/build/libprogearsdk.a)
 make showcase     # Build the showcase demo
+make tidebreaker  # Build Tidebreaker, a small game that uses everything at once
 make docs         # Generate API documentation (requires Doxygen)
 make check        # Formatting, static analysis and host unit tests
 make test-rom     # Run test cartridges and the demos in headless MAME
@@ -86,8 +87,8 @@ include $(SDK_ROOT)/mk/game.mk
 ### Running Demos
 
 ```bash
-cd demos/showcase
-make mame         # Build and run in MAME emulator
+cd demos/tidebreaker   # Or showcase, with a scene for every feature
+make mame              # Build and run in MAME emulator
 ```
 
 `make mame` needs a NeoGeo BIOS (`neogeo.zip`) in `bios/` at the top of this
@@ -111,7 +112,8 @@ ProGearSDK/
 │   ├── include/      # SDK headers
 │   └── src/          # SDK implementation
 ├── demos/
-│   ├── showcase/     # Feature demonstration
+│   ├── tidebreaker/  # Everything at once: a small action game in one scene
+│   ├── showcase/     # Feature demonstration, one scene per topic
 │   ├── template/     # Starter template
 │   └── hal-template/ # Starter template without the engine
 ├── mk/               # Shared build rules

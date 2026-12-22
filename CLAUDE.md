@@ -167,6 +167,7 @@ ProGearSDK/
 │   └── build/            # Output: libprogearsdk.a
 ├── demos/
 │   ├── showcase/         # Feature demo
+│   ├── tidebreaker/      # One-scene game that uses every feature; art/ draws its assets
 │   ├── template/         # Starter template
 │   └── hal-template/     # Starter template without the engine
 ├── mk/                   # Shared build rules

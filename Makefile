@@ -8,6 +8,7 @@
 #   hal          - Build Core and HAL library (libneogeo.a)
 #   progear      - Build Core, HAL, and ProGear library (libprogearsdk.a)
 #   showcase     - Build ProGear and showcase demo
+#   tidebreaker  - Build ProGear and Tidebreaker, the one-scene demo
 #   template     - Build ProGear and template demo
 #   hal-template - Build HAL and hal-template demo (HAL-only example)
 #   clean        - Clean all build artifacts
@@ -20,12 +21,12 @@
 #   check        - Run all checks that need no 68000 toolchain
 #                  (format-check + lint + test)
 
-.PHONY: all core hal progear showcase template hal-template clean docs format format-check lint check test test-rom help
+.PHONY: all core hal progear showcase tidebreaker template hal-template clean docs format format-check lint check test test-rom help
 
 MAKEFLAGS += --no-print-directory
 
 # Default target
-all: progear showcase template hal-template
+all: progear showcase tidebreaker template hal-template
 	@echo ""
 	@echo "All builds complete!"
 
@@ -49,6 +50,11 @@ showcase: progear
 	@echo "=== Building Showcase Demo ==="
 	@$(MAKE) -C demos/showcase all
 
+# Build Tidebreaker (depends on ProGear which depends on HAL)
+tidebreaker: progear
+	@echo "=== Building Tidebreaker ==="
+	@$(MAKE) -C demos/tidebreaker all
+
 # Build template demo (depends on ProGear which depends on HAL)
 template: progear
 	@echo "=== Building Template Demo ==="
@@ -66,6 +72,7 @@ clean:
 	@$(MAKE) -C hal clean
 	@$(MAKE) -C progear clean
 	@$(MAKE) -C demos/showcase clean
+	@$(MAKE) -C demos/tidebreaker clean
 	@$(MAKE) -C demos/template clean
 	@$(MAKE) -C demos/hal-template clean
 	@$(MAKE) -C tests clean
@@ -90,6 +97,7 @@ format:
 	@$(MAKE) -C hal format
 	@$(MAKE) -C progear format
 	@$(MAKE) -C demos/showcase format
+	@$(MAKE) -C demos/tidebreaker format
 	@$(MAKE) -C demos/template format
 	@$(MAKE) -C demos/hal-template format
 	@$(MAKE) -C tests format
@@ -103,6 +111,7 @@ format-check:
 	@$(MAKE) -C hal format-check
 	@$(MAKE) -C progear format-check
 	@$(MAKE) -C demos/showcase format-check
+	@$(MAKE) -C demos/tidebreaker format-check
 	@$(MAKE) -C demos/template format-check
 	@$(MAKE) -C demos/hal-template format-check
 	@$(MAKE) -C tests format-check
@@ -116,6 +125,7 @@ lint:
 	@$(MAKE) -C hal lint
 	@$(MAKE) -C progear lint
 	@$(MAKE) -C demos/showcase lint
+	@$(MAKE) -C demos/tidebreaker lint
 	@$(MAKE) -C demos/template lint
 	@$(MAKE) -C demos/hal-template lint
 	@echo "All static analysis passed."
@@ -143,6 +153,7 @@ help:
 	@echo "  hal          - Build Core and HAL library (libneogeo.a)"
 	@echo "  progear      - Build Core, HAL, and ProGear library (libprogearsdk.a)"
 	@echo "  showcase     - Build ProGear and showcase demo"
+	@echo "  tidebreaker  - Build ProGear and Tidebreaker, the one-scene demo"
 	@echo "  template     - Build ProGear and template demo"
 	@echo "  hal-template - Build HAL-only template (no ProGear)"
 	@echo "  clean        - Clean all build artifacts"
@@ -158,5 +169,6 @@ help:
 	@echo ""
 	@echo "Run demos in MAME:"
 	@echo "  cd demos/showcase && make mame"
+	@echo "  cd demos/tidebreaker && make mame"
 	@echo "  cd demos/template && make mame"
 	@echo "  cd demos/hal-template && make mame"
