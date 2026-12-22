@@ -103,6 +103,24 @@ lighting_presets:
 
 Pre-baked presets are automatically initialized by `NGEngineInit()`.
 
+### Title and Soft DIPs
+
+The `game:` section fills in the settings block of the cartridge header. The
+system ROM shows the title in its menus, and lets the operator of an arcade cabinet
+change the soft DIPs. Without it the title is `NEO_NAME` from the Makefile.
+
+```yaml
+game:
+  title: "MY GAME"                                  # Up to 16 characters
+  soft_dips:                                        # Names and choices: up to 12
+    - { name: "TIME LIMIT", time: "1:30" }          # Up to 2 times, below 30:00
+    - { name: "LIVES", count: 3 }                   # One number from 1 to 99
+    - { name: "CONTINUES", times: 5 }               # One from 0 ("WITHOUT") to 100 ("INFINITE")
+    - { name: "DIFFICULTY", choices: ["EASY", "NORMAL", "HARD"], default: 1 }   # Up to 10
+```
+
+Read them with `NGSoftDipGet(NG_SOFT_DIP_TIME_LIMIT)` and so on.
+
 ### Terrain Workflow
 
 1. **Create tileset**: Design 16x16 tiles in your image editor, define as a visual asset

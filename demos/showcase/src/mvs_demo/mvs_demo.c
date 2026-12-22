@@ -13,6 +13,7 @@
  * - MVS coin counters
  * - MVS real-time clock (if available)
  * - AES vs MVS detection
+ * - Credits that the system ROM counts
  */
 
 #include "mvs_demo.h"
@@ -24,6 +25,7 @@
 #include <ng_arena.h>
 #include <ng_palette.h>
 #include <ng_system.h>
+#include <ng_arcade.h>
 #include <engine.h>
 #include <ui.h>
 #include <progear_assets.h>
@@ -66,8 +68,8 @@ static void draw_static_labels(void) {
     NGTextPrint(NGFixLayoutXY(INFO_X, DIP_Y + 2), 0, "Raw Value:");
     NGTextPrint(NGFixLayoutXY(INFO_X, DIP_Y + 3), 0, "Test Mode:");
     NGTextPrint(NGFixLayoutXY(INFO_X, DIP_Y + 4), 0, "Free Play:");
-    NGTextPrint(NGFixLayoutXY(INFO_X, DIP_Y + 5), 0, "Cabinet:");
-    NGTextPrint(NGFixLayoutXY(INFO_X, DIP_Y + 6), 0, "Multiplay:");
+    NGTextPrint(NGFixLayoutXY(INFO_X, DIP_Y + 5), 0, "Coin Setting:");
+    NGTextPrint(NGFixLayoutXY(INFO_X, DIP_Y + 6), 0, "Linked:");
 
     /* RTC section (MVS only) */
     NGTextPrint(NGFixLayoutXY(INFO_X, RTC_Y), 0, "REAL-TIME CLOCK");
@@ -114,8 +116,11 @@ static void update_dynamic_values(void) {
     NGTextPrint(NGFixLayoutXY(VALUE_X, DIP_Y + 3), 0, NGDipTestMode() ? "ON " : "OFF");
     NGTextPrint(NGFixLayoutXY(VALUE_X, DIP_Y + 4), 0, NGDipFreePlay() ? "ON " : "OFF");
     NGTextPrint(NGFixLayoutXY(VALUE_X, DIP_Y + 5), 0,
-                NGDipIsSet(NG_DIP_CABINET) ? "VS/Cocktail" : "Normal     ");
-    NGTextPrint(NGFixLayoutXY(VALUE_X, DIP_Y + 6), 0, NGDipIsSet(NG_DIP_MULTIPLAY) ? "ON " : "OFF");
+                NGDipIsSet(NG_DIP_COIN_CHUTE) ? "ON " : "OFF");
+    NGTextPrint(NGFixLayoutXY(VALUE_X, DIP_Y + 6), 0, NGDipIsSet(NG_DIP_LINK) ? "ON " : "OFF");
+
+    /* Credits. This demo never starts a game with them, so they pile up. */
+    NGTextPrintf(NGFixLayoutXY(VALUE_X, COIN_Y), 0, "CREDITS %02d", NGArcadeGetCredits(0));
 
     /* RTC (update every second = 60 frames) */
     if (state->frame_counter % 60 == 0) {

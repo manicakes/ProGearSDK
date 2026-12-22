@@ -51,7 +51,7 @@ u8 NGSramReadByte(u16 offset) {
 }
 
 void NGSramWriteByte(u16 offset, u8 value) {
-    if (!sram_unlocked)
+    if (!sram_unlocked || !NG_BIOS_MVS_FLAG || offset < NG_SRAM_GAMES_START)
         return;
     SRAM_BASE[offset] = value;
 }

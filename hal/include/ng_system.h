@@ -46,22 +46,20 @@ u8 NGSystemIsMVS(void);
 u8 NGSystemGetCountry(void);
 
 /* ============================================================================
- * DIP Switches (Directly readable on both AES and MVS)
+ * DIP Switches (MVS only, a home console has none)
  * ========================================================================== */
 
 /**
- * DIP switch bit definitions (directly from hardware manual)
- * Active-low on hardware, but these functions return active-high for convenience
+ * The switches of an arcade board, in the bits of the DIP switch register
  */
 typedef enum {
-    NG_DIP_SETTING_MODE = 0x01,   /**< Test mode: 0=normal, 1=test mode */
-    NG_DIP_COIN_CHUTE = 0x02,     /**< Coin chute mode: 0=A+B, 1=A+A */
-    NG_DIP_AUTOFIRE = 0x04,       /**< Autofire: 0=enabled, 1=disabled */
-    NG_DIP_FREE_PLAY = 0x08,      /**< Free play: 0=disabled, 1=enabled */
-    NG_DIP_FREEZE = 0x10,         /**< Freeze: 0=normal, 1=freeze */
-    NG_DIP_SYSTEM_DISPLAY = 0x20, /**< System: 0=normal, 1=show memory card */
-    NG_DIP_MULTIPLAY = 0x40,      /**< Multiplay: 0=disabled, 1=enabled */
-    NG_DIP_CABINET = 0x80,        /**< Cabinet: 0=normal, 1=VS mode/cocktail */
+    NG_DIP_SETTING_MODE = 0x01, /**< 1: The system ROM's menu comes up at boot */
+    NG_DIP_COIN_CHUTE = 0x02,   /**< 2: Number of coin chutes */
+    NG_DIP_MAHJONG = 0x04,      /**< 3: A mahjong controller is connected */
+    NG_DIP_LINK_ID = 0x18,      /**< 4-5: Number of this cabinet among linked ones */
+    NG_DIP_LINK = 0x20,         /**< 6: Cabinets are linked */
+    NG_DIP_FREE_PLAY = 0x40,    /**< 7: No coins needed */
+    NG_DIP_FREEZE = 0x80,       /**< 8: The system ROM pauses the game */
 } NGDipBit;
 
 /**
@@ -73,11 +71,10 @@ typedef enum {
 u8 NGDipReadRaw(void);
 
 /**
- * Check if a specific DIP switch setting is enabled
- * Handles active-low to active-high conversion
+ * Check if a specific DIP switch is on
  *
  * @param bit DIP switch bit to check (NGDipBit)
- * @return 1 if enabled, 0 if disabled
+ * @return 1 if on, 0 if off or on a home console
  */
 u8 NGDipIsSet(NGDipBit bit);
 
@@ -103,13 +100,14 @@ u8 NGDipFreePlay(void);
  * Pulse coin counter for player 1
  * Increments the mechanical coin counter on MVS cabinets.
  * No-op on AES.
+ *
+ * The system ROM counts coins by itself. This is for testing a cabinet, and
+ * waits 3 frames, because the counter is a slow mechanical part.
  */
 void NGCoinCounterP1(void);
 
 /**
- * Pulse coin counter for player 2
- * Increments the mechanical coin counter on MVS cabinets.
- * No-op on AES.
+ * Pulse coin counter for player 2, see NGCoinCounterP1()
  */
 void NGCoinCounterP2(void);
 
@@ -147,6 +145,7 @@ typedef struct {
 
 /**
  * Read current date/time from MVS real-time clock
+ * The clock is a serial chip: this takes too long to do it in every frame.
  *
  * @param time Pointer to structure to fill with current time
  * @return 1 on success, 0 if RTC not available (AES or read error)

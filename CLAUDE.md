@@ -82,6 +82,8 @@ The codebase is split into three libraries:
 - `ng_fix.h` - Fix layer (text) rendering
 - `ng_input.h` - Controller input with edge detection
 - `ng_audio.h` - ADPCM-A/B audio playback
+- `ng_arcade.h` - Coins, start buttons, attract mode, soft DIPs
+- `ng_save.h` - Save data in backup RAM and on memory cards
 - `neogeo_hal.h` - Master header (includes Core + all HAL modules)
 
 ### ProGear Modules (`progear/include/`)
@@ -113,6 +115,13 @@ and queues them (`ng_vramq.h`); the next `NGEngineFrameStart()` uploads the queu
 in VBlank. Do not write VRAM directly from engine code. Tile maps of visual
 assets are stored column by column so that VBlank can copy them from ROM.
 `progear/src/graphic_internal.h` describes how graphics get their sprites.
+
+### System ROM
+
+`crt0.s` has the cartridge header and the entry points for the system ROM.
+`SYSTEM_IO` runs once per frame, after the VRAM upload, and calls `PLAYER_START` and
+`COIN_SOUND`. `tests/rom/bios/bios.s` is a stub of the system ROM that behaves like
+an arcade board; extend it when a test needs more of the real one.
 
 ### Fixed-Point Math
 

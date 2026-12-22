@@ -20,6 +20,8 @@ C_SOURCES = src/ng_color.c \
             src/ng_audio.c \
             src/ng_interrupt.c \
             src/ng_system.c \
+            src/ng_arcade.c \
+            src/ng_save.c \
             src/ng_sram.c \
             src/ng_memcard.c \
             src/ng_bios.c \

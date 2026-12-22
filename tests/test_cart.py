@@ -33,6 +33,31 @@ class PRom(unittest.TestCase):
             neo_cart.build_prom(bytes(neo_cart.P_MAX + 2))
 
 
+class Header(unittest.TestCase):
+    def image(self, ngh=b'\x01\x23'):
+        image = bytearray(0x400)
+        image[0x100:0x108] = b'NEO-GEO\0'
+        image[0x108:0x10A] = ngh
+        image[0x116:0x11A] = (0x300).to_bytes(4, 'big')
+        image[0x300:0x310] = neo_cart.DEFAULT_TITLE
+        return bytes(image)
+
+    def test_size_and_title(self):
+        rom = neo_cart.swap16(neo_cart.build_prom(self.image(), 'My Game'))
+        self.assertEqual(rom[0x10A:0x10E], (128 * KB).to_bytes(4, 'big'))
+        self.assertEqual(rom[0x300:0x310], b'MY GAME         ')
+
+    def test_own_title_stays(self):
+        image = self.image().replace(neo_cart.DEFAULT_TITLE, b'THE REAL TITLE  ')
+        rom = neo_cart.swap16(neo_cart.build_prom(image, 'My Game'))
+        self.assertEqual(rom[0x300:0x310], b'THE REAL TITLE  ')
+
+    def test_impossible_game_numbers(self):
+        for ngh in (b'\0\0', b'\x12\xAB'):
+            with self.assertRaises(neo_cart.CartError):
+                neo_cart.build_prom(self.image(ngh), '')
+
+
 class MRom(unittest.TestCase):
     def test_parts_land_at_their_addresses(self):
         rom = neo_cart.build_mrom(b'\xf3', b'\x01\x02', b'\x03\x04')

@@ -8,24 +8,15 @@
  * @file ng_sram.h
  * @brief NeoGeo backup RAM (SRAM) save/load functionality
  *
- * The NeoGeo MVS has 64KB of 16-bit battery-backed SRAM at 0xD00000-0xD0FFFF.
- * (Note: BIOS bookkeeping occupies the lower region; user save data should use
- * game-allocated offsets or SRAM space above BIOS structures.)
+ * An arcade board (MVS) has 64KB of battery-backed SRAM at 0xD00000-0xD0FFFF. It
+ * belongs to the system ROM, which keeps the cabinet's settings, credits and
+ * income there, and the save data of every game that was ever in it.
  *
- * SRAM is write-protected by default via REG_SRAMLOCK (0x3A000D) /
- * REG_SRAMUNLOCK (0x3A001D). Use NGSramUnlock() before writing and
- * NGSramLock() after to prevent accidental corruption.
+ * Games do not write to it. Use ng_save.h: the system ROM then finds the right
+ * place for the data. This module is for test and repair tools.
  *
- * Usage example:
- * @code
- * // Save high score
- * NGSramUnlock();
- * NGSramWriteWord(0x0000, high_score);
- * NGSramLock();
- *
- * // Load high score
- * high_score = NGSramReadWord(0x0000);
- * @endcode
+ * Writes do nothing on a home console (AES), which has no such RAM, and below
+ * NG_SRAM_GAMES_START, where a mistake would cost the operator the settings.
  */
 
 #ifndef NG_SRAM_H
@@ -44,6 +35,7 @@
 #define NG_SRAM_BASE           0xD00000 /**< SRAM base address */
 #define NG_SRAM_SIZE           0x10000  /**< Total SRAM size (64KB, 16-bit bus) */
 #define NG_SRAM_EFFECTIVE_SIZE 0x10000  /**< Usable bytes (full 64KB on MVS) */
+#define NG_SRAM_GAMES_START    0x0320   /**< Save data of games, 4096 bytes each */
 
 /* ============================================================================
  * SRAM Protection
@@ -76,7 +68,7 @@ u8 NGSramIsUnlocked(void);
 /**
  * Read a byte from SRAM
  *
- * @param offset Offset into SRAM (0 to 0x7FFF)
+ * @param offset Offset into SRAM (0 to 0xFFFF)
  * @return Byte value at that offset
  */
 u8 NGSramReadByte(u16 offset);
@@ -85,7 +77,7 @@ u8 NGSramReadByte(u16 offset);
  * Write a byte to SRAM
  * SRAM must be unlocked first.
  *
- * @param offset Offset into SRAM (0 to 0x7FFF)
+ * @param offset Offset into SRAM (0 to 0xFFFF)
  * @param value Byte value to write
  */
 void NGSramWriteByte(u16 offset, u8 value);
@@ -97,7 +89,7 @@ void NGSramWriteByte(u16 offset, u8 value);
 /**
  * Read a 16-bit word from SRAM
  *
- * @param offset Offset into SRAM (0 to 0x7FFE, must be even)
+ * @param offset Offset into SRAM (0 to 0xFFFE, must be even)
  * @return 16-bit value
  */
 u16 NGSramReadWord(u16 offset);
@@ -106,7 +98,7 @@ u16 NGSramReadWord(u16 offset);
  * Write a 16-bit word to SRAM
  * SRAM must be unlocked first.
  *
- * @param offset Offset into SRAM (0 to 0x7FFE, must be even)
+ * @param offset Offset into SRAM (0 to 0xFFFE, must be even)
  * @param value 16-bit value to write
  */
 void NGSramWriteWord(u16 offset, u16 value);
@@ -114,7 +106,7 @@ void NGSramWriteWord(u16 offset, u16 value);
 /**
  * Read a 32-bit long from SRAM
  *
- * @param offset Offset into SRAM (0 to 0x7FFC, must be even)
+ * @param offset Offset into SRAM (0 to 0xFFFC, must be even)
  * @return 32-bit value
  */
 u32 NGSramReadLong(u16 offset);
@@ -123,7 +115,7 @@ u32 NGSramReadLong(u16 offset);
  * Write a 32-bit long to SRAM
  * SRAM must be unlocked first.
  *
- * @param offset Offset into SRAM (0 to 0x7FFC, must be even)
+ * @param offset Offset into SRAM (0 to 0xFFFC, must be even)
  * @param value 32-bit value to write
  */
 void NGSramWriteLong(u16 offset, u32 value);

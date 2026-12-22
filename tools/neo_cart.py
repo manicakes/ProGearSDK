@@ -77,7 +77,27 @@ def swap16(data):
     return bytes(out)
 
 
-def build_prom(image):
+DEFAULT_TITLE = b'@GAME TITLE HERE'     # hal/src/ng_arcade.c
+
+
+def fill_header(image, title):
+    """Complete the cartridge header with what is known only after linking."""
+    if image[0x100:0x107] != b'NEO-GEO':
+        raise CartError('the program does not begin with the header from crt0.s')
+    ngh = image[0x108:0x10A].hex()
+    if not ngh.isdigit() or ngh == '0000':
+        raise CartError(f'NEO_NGH is {ngh}, it must be 0001 to 9999')
+    size = len(image)
+    image = bytearray(image)
+    image[0x10A:0x10E] = size.to_bytes(4, 'big')
+    settings = int.from_bytes(image[0x116:0x11A], 'big')
+    if image[settings:settings + 16] == DEFAULT_TITLE:
+        name = title.upper().encode('ascii', 'replace')[:16].ljust(16)
+        image[settings:settings + 16] = name
+    return bytes(image)
+
+
+def build_prom(image, title=None):
     """Byte-swap a linked 68000 image and pad it to a P-ROM size."""
     if len(image) & 1:
         image += b'\xff'
@@ -86,6 +106,8 @@ def build_prom(image):
     else:
         banks = pad_pow2(image[P_FIXED:], 1 * MB, P_MAX - P_FIXED, 'Banked P-ROM data')
         image = image[:P_FIXED] + banks
+    if title is not None:
+        image = fill_header(image, title)
     return swap16(image)
 
 
@@ -236,7 +258,8 @@ def main():
                 sub.add_argument(f'--{key}', required=True)
         return sub
 
-    command('prom', True)
+    command('prom', True).add_argument('--title', help='complete the header, with this title '
+                                       'unless the game has its own')
     mrom = command('mrom', True)
     mrom.add_argument('--tables', help='sample tables from progear_assets.py')
     mrom.add_argument('--song', help='song data from ngsong.py')
@@ -254,7 +277,7 @@ def main():
     try:
         data = read(args.input) if getattr(args, 'input', None) else b''
         if args.command == 'prom':
-            write(args.output, build_prom(data))
+            write(args.output, build_prom(data, args.title))
         elif args.command == 'mrom':
             write(args.output, build_mrom(parse_ihex(data.decode('ascii')),
                                           read(args.tables) if args.tables else b'',

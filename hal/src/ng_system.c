@@ -10,6 +10,7 @@
  */
 
 #include <ng_system.h>
+#include <ng_bios.h>
 #include <ng_hardware.h>
 
 /* ============================================================================
@@ -17,7 +18,7 @@
  * ========================================================================== */
 
 u8 NGSystemIsMVS(void) {
-    return NG_BIOS_MVS_FLAG;
+    return NG_BIOS_MVS_FLAG ? 1 : 0;
 }
 
 u8 NGSystemGetCountry(void) {
@@ -33,8 +34,8 @@ u8 NGDipReadRaw(void) {
 }
 
 u8 NGDipIsSet(NGDipBit bit) {
-    /* DIP switches are active-low, invert for convenience */
-    return (NG_REG_DIPSW & bit) ? 0 : 1;
+    /* DIP switches are active-low. A home console has none and reads anything */
+    return (NG_BIOS_MVS_FLAG && !(NG_REG_DIPSW & bit)) ? 1 : 0;
 }
 
 u8 NGDipTestMode(void) {
@@ -49,17 +50,13 @@ u8 NGDipFreePlay(void) {
  * Coin Counters and Lockouts (MVS only, NEO-I0 registers)
  * ========================================================================== */
 
-/* Internal: pulse a coin counter via NEO-I0 SET/RESET register pair */
+/* Mechanical counters need tens of milliseconds to move */
+#define PULSE_FRAMES 3
+
 static void pulse_counter(volatile u8 *set_reg, volatile u8 *reset_reg) {
-    u8 i;
-
     *set_reg = 0;
-
-    /* Brief delay (~50us) for mechanical counter */
-    for (i = 0; i < 50; i++) {
-        __asm__ volatile("nop");
-    }
-
+    for (u8 i = 0; i < PULSE_FRAMES; i++)
+        NGWaitVBlank();
     *reset_reg = 0;
 }
 
@@ -99,13 +96,27 @@ void NGCoinLockoutP2(u8 locked) {
  * Real-Time Clock (MVS only, uPD4990A)
  * ========================================================================== */
 
+/* What the system ROM's READ_CALENDAR leaves in its work RAM, in BCD */
+#define BIOS_CALENDAR ((const vu8 *)0x10FDD2)
+
+static u8 from_bcd(u8 bcd) {
+    return (u8)(bcd - 6 * (bcd >> 4));
+}
+
 u8 NGRtcIsAvailable(void) {
-    /* RTC disabled - hardware access causes issues in some emulators */
-    return 0;
+    return NGSystemIsMVS();
 }
 
 u8 NGRtcRead(NGRtcTime *time) {
-    /* RTC disabled - hardware access causes issues in some emulators */
-    (void)time;
-    return 0;
+    if (!time || !NGRtcIsAvailable())
+        return 0;
+    ng_bios_call(NG_BIOS_READ_CALENDAR);
+    time->year = from_bcd(BIOS_CALENDAR[0]);
+    time->month = from_bcd(BIOS_CALENDAR[1]);
+    time->day = from_bcd(BIOS_CALENDAR[2]);
+    time->weekday = from_bcd(BIOS_CALENDAR[3]);
+    time->hour = from_bcd(BIOS_CALENDAR[4]);
+    time->minute = from_bcd(BIOS_CALENDAR[5]);
+    time->second = from_bcd(BIOS_CALENDAR[6]);
+    return 1;
 }

@@ -29,6 +29,26 @@
     .extern ng_copper_vb_flags
     .extern ng_copper_paused
 
+| System ROM interface (defined in ng_arcade.c, ng_bios.c and ng_save.c)
+    .extern ng_soft_dips
+    .extern ng_start_accept
+    .extern ng_started
+    .extern ng_coins
+    .extern ng_system_io_late
+    .extern ng_system_io_due
+    .extern ng_save_start
+    .extern NGArcadeEnd
+
+| System ROM entry points and work RAM
+    .equ    SYSTEM_INT1,       0xC00438
+    .equ    SYSTEM_RETURN,     0xC00444
+    .equ    SYSTEM_IO,         0xC0044A
+    .equ    BIOS_SYSTEM_MODE,  0x10FD80
+    .equ    BIOS_USER_REQUEST, 0x10FDAE
+    .equ    BIOS_USER_MODE,    0x10FDAF
+    .equ    BIOS_START_FLAG,   0x10FDB4
+    .equ    BIOS_TITLE_MODE,   0x10FEC5
+
 | Data section bounds (defined in link.ld)
     .extern __data_start
     .extern __data_end
@@ -81,25 +101,25 @@ _vectors:
     .byte   0x00                | 0x107: Null terminator
 
     .org    0x000108
-    .word   0x0539              | 0x108: NGH number (must be > 0)
-    .word   0x0010              | 0x10A: Program bank size (16 = 1MB)
-    .long   0x00100000          | 0x10C: Program ROM size
-    .long   0x00000000          | 0x110: Reserved
+    .global ng_header_ngh
+ng_header_ngh:
+    .word   ng_game_ngh         | 0x108: NGH number, NEO_NGH from the Makefile (link option)
+    .long   0x00100000          | 0x10A: P-ROM size, set by neo_cart.py
+    .long   __save_start        | 0x10E: Work RAM that the system ROM keeps (ng_save.c)
+    .word   __save_size         | 0x112: and its size, up to 4096 bytes
 
     .org    0x000114
-    | Eyecatcher config: dd swab swaps these bytes, then MAME unswaps on load,
-    | so BIOS sees exactly what we write here.
-    .byte   0x00                | Eye catcher animation (0=cart, 1=BIOS, 2=skip)
-    .byte   0x01                | Eye catcher sprite bank (bank 1 = tiles 256-319)
-    .long   _ings_name          | 0x116: Pointer to JP soft DIPs
-    .long   _ings_name          | 0x11A: Pointer to US soft DIPs
-    .long   _ings_name          | 0x11E: Pointer to EU soft DIPs
+    .byte   0x00                | 0x114: Boot logo: 0 = system ROM shows it, 1 = game, 2 = none
+    .byte   0x01                | 0x115: Its tiles are 256-511
+    .long   ng_soft_dips        | 0x116: Soft DIPs for Japan
+    .long   ng_soft_dips        | 0x11A: for the USA
+    .long   ng_soft_dips        | 0x11E: for Europe
 
     .org    0x000122
-    jmp     _user_init.l        | 0x122: USER entry point
-    jmp     _dummy_rts.l        | 0x128: PLAYER_START
-    jmp     _dummy_rts.l        | 0x12E: DEMO
-    jmp     _dummy_rts.l        | 0x134: COIN_SOUND
+    jmp     _user.l             | 0x122: USER
+    jmp     _player_start.l     | 0x128: PLAYER_START
+    jmp     _demo_end.l         | 0x12E: DEMO_END
+    jmp     _coin_sound.l       | 0x134: COIN_SOUND
 
 | ============================================================================
 | Security Code Pointer and Code (from wiki minimal example)
@@ -120,34 +140,91 @@ _scode:
     .word   0x4E75
 
 | ============================================================================
-| USER_INIT - Called by BIOS at startup
-| Just call main() directly - it will loop forever
+| USER - The system ROM jumps here with a request:
+|   0  Set up new save data. MVS: once per cabinet, AES: at every start
+|   1  Show the game's own boot logo (only if the header asks for it)
+|   2  Run the attract mode, or simply the game
+|   3  Show the title screen, a coin was inserted (MVS)
+| It gets control back through SYSTEM_RETURN.
 | ============================================================================
-_user_init:
+_user:
+    move.w  #0x2700, %sr
+    lea     0x10F300, %sp
     move.b  %d0, 0x300001       | Kick watchdog
 
     | Copy initialized data from ROM to RAM
     lea     __data_load, %a0    | Source (ROM)
     lea     __data_start, %a1   | Destination (RAM)
     lea     __data_end, %a2     | End marker
-    cmp.l   %a1, %a2
-    beq.s   1f                  | Skip if .data is empty
+    bra.s   1f
 0:  move.l  (%a0)+, (%a1)+
-    cmp.l   %a1, %a2
+1:  cmp.l   %a1, %a2
     bhi.s   0b
-1:
+
     | Clear BSS section (zero-initialized data)
     lea     __bss_start, %a0
     lea     __bss_end, %a1
-    cmp.l   %a0, %a1
-    beq.s   3f                  | Skip if BSS is empty
+    bra.s   3f
 2:  clr.l   (%a0)+
-    cmp.l   %a0, %a1
+3:  cmp.l   %a0, %a1
     bhi.s   2b
-3:
-    bset    #7, 0x10FD80        | Set bit 7 of BIOS_SYSTEM_MODE (game has control)
+
+    cmp.b   #1, BIOS_USER_REQUEST
+    beq.s   _to_system
+    bhi.s   _run
+
+    clr.b   BIOS_USER_MODE
+    pea     1.w                 | New save data
+    jsr     ng_save_start
+_to_system:
+    jmp     SYSTEM_RETURN.l
+
+_run:
+    clr.l   -(%sp)              | Keep the save data if it is valid
+    jsr     ng_save_start
+    addq.l  #4, %sp
+    cmp.b   #3, BIOS_USER_REQUEST
+    bne.s   1f
+    move.b  #1, BIOS_TITLE_MODE | Do not ask for the title twice
+1:  move.b  #2, BIOS_USER_MODE  | No interruptions, unless NGArcadeSetMode() allows them
+    bset    #7, BIOS_SYSTEM_MODE | VBlank is ours
+    move.w  #7, 0x3C000C        | Forget interrupts from before
     move.w  #0x2000, %sr        | Enable interrupts
-    jmp     main                | Jump to main (never returns)
+    jsr     main
+    jmp     NGArcadeEnd         | The game is over
+
+| ============================================================================
+| Subroutines that SYSTEM_IO calls. They only take notes, see ng_arcade.c.
+| ============================================================================
+
+| BIOS_START_FLAG holds the players who pressed start and can pay. Those left in
+| it on return have started: the system ROM takes their credits.
+_player_start:
+    move.w  %d0, -(%sp)
+    move.b  BIOS_START_FLAG, %d0
+    and.b   ng_start_accept, %d0
+    move.b  %d0, BIOS_START_FLAG
+    beq.s   1f
+    or.b    %d0, ng_started
+    move.b  #2, BIOS_USER_MODE  | From now on this is a game
+1:  move.w  (%sp)+, %d0
+    rts
+
+_coin_sound:
+    addq.b  #1, ng_coins
+_demo_end:                      | Everything worth keeping has been committed already
+    rts
+
+| ============================================================================
+| void ng_bios_call(u32 address) - The system ROM does not save any registers
+| ============================================================================
+    .global ng_bios_call
+ng_bios_call:
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    move.l  48(%sp), %a0
+    jsr     (%a0)
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+    rts
 
 | ============================================================================
 | VBlank Interrupt Handler
@@ -155,10 +232,10 @@ _user_init:
 | ============================================================================
 _vblank:
     movem.l %d0-%d1/%a0-%a1, -(%sp)  | Save registers
-    btst    #7, 0x10FD80        | Check bit 7 of BIOS_SYSTEM_MODE
+    btst    #7, BIOS_SYSTEM_MODE
     bne.s   1f                  | If set, handle it ourselves
     movem.l (%sp)+, %d0-%d1/%a0-%a1  | Restore registers
-    jmp     0xC00438.l          | Let BIOS handle VBlank
+    jmp     SYSTEM_INT1.l       | Let BIOS handle VBlank
 1:
     move.w  #4, 0x3C000C        | Acknowledge VBlank interrupt
     addq.l  #1, ng_frame_count  | Increment 32-bit VBlank frame counter
@@ -213,8 +290,25 @@ _vb_copper_done:
     beq.s   2f                  | No custom handler
     jsr     (%a0)               | Call custom handler
 2:
+    | Let the system ROM look at coins and start buttons. The engine wants VBlank
+    | for its uploads: if it waits for them, it calls NGBiosSystemIO() afterwards.
+    tst.b   ng_system_io_late
+    beq.s   3f
+    tst.b   _waiting
+    beq.s   3f
+    tst.b   ng_system_io_due    | Not done since last time: do it here
+    bne.s   3f
+    st      ng_system_io_due
+    bra.s   4f
+3:  clr.b   ng_system_io_due
+    movem.l %d2-%d7/%a2-%a6, -(%sp)
+    jsr     SYSTEM_IO.l
+    movem.l (%sp)+, %d2-%d7/%a2-%a6
+4:
     movem.l (%sp)+, %d0-%d1/%a0-%a1  | Restore registers
     rte
+
+    .lcomm  _waiting, 1         | NGWaitVBlank is waiting
 
 | ============================================================================
 | Timer Interrupt Handler
@@ -293,6 +387,7 @@ NGWaitVBlank:
     beq.s   1f
     addq.l  #1, ng_lag_count
     clr.b   ng_vblank_flag
+1:  st      _waiting
 1:  tst.b   ng_vblank_flag      | Set by _vblank
     bne.s   2f
     tst.b   ng_audio_pending    | Meanwhile, send sound commands
@@ -300,13 +395,8 @@ NGWaitVBlank:
     jsr     NGAudioUpdate
     bra.s   1b
 2:  clr.b   ng_vblank_flag
+    clr.b   _waiting
     rts
-
-| ============================================================================
-| Dummy handler for unused BIOS callbacks - must return via BIOS
-| ============================================================================
-_dummy_rts:
-    jmp     0xC00444.l          | Return to BIOS system
 
 | ============================================================================
 | Startup loop (if reset hits here, just kick watchdog)
@@ -314,17 +404,5 @@ _dummy_rts:
 _start:
 1:  move.b  %d0, 0x300001
     bra.s   1b
-
-| ============================================================================
-| ROM name for soft DIPs (16 bytes + padding)
-| ============================================================================
-_ings_name:
-    .ascii  "PROGEARSDK      "  | 16 chars ROM name
-    .long   0xFFFFFFFF          | Padding
-    .long   0xFFFFFFFF
-    .long   0x00000000
-    .long   0x00000000
-    .long   0x00000000
-    .long   0x00000000
 
     .end

@@ -226,6 +226,36 @@ class TestProgearAssets(unittest.TestCase):
             self.assertEqual(uniq, 2)
             self.assertEqual((ts_info["tilemap"][1] >> 16) & 0xFFFF, start_t + 1)
 
+    def test_soft_dips(self):
+        """The settings block of the cartridge header, as the system ROM reads it."""
+        block, constants = progear_assets.build_game_info({
+            'title': 'My game',
+            'soft_dips': [
+                {'name': 'Lives', 'choices': [1, 2, 3, 4], 'default': 2},
+                {'name': 'Time limit', 'time': '1:30'},
+                {'name': 'Demo sound', 'choices': ['With', 'Without'], 'default': 'Without'},
+                {'name': 'Continues', 'times': 100},
+                {'name': 'Round', 'time': 600},
+            ],
+        })
+        self.assertEqual(block[:16], b'MY GAME         ')
+        self.assertEqual(block[16:22], bytes([0x01, 0x30, 0x10, 0x00, 0xFF, 100]))
+        self.assertEqual(block[22:32], bytes([0x24, 0x12] + [0] * 8))
+        texts = [block[i:i + 12].decode().rstrip() for i in range(32, len(block), 12)]
+        self.assertEqual(texts, ['TIME LIMIT', 'ROUND', 'CONTINUES', 'LIVES', '1', '2', '3', '4',
+                                 'DEMO SOUND', 'WITH', 'WITHOUT'])
+        self.assertEqual(constants, [('LIVES', 4), ('TIME_LIMIT', 0), ('DEMO_SOUND', 5),
+                                     ('CONTINUES', 3), ('ROUND', 1)])
+
+        for bad in ({'title': 'More than 16 characters'},
+                    {'soft_dips': [{'name': 'X'}]},
+                    {'soft_dips': [{'name': 'X', 'time': '40:00'}]},
+                    {'soft_dips': [{'name': 'X', 'count': 0}]},
+                    {'soft_dips': [{'name': 'X', 'choices': ['A']}]},
+                    {'soft_dips': [{'name': 'X', 'count': 1}, {'name': 'Y', 'count': 1}]}):
+            with self.assertRaises(progear_assets.ProgearAssetsError):
+                progear_assets.build_game_info(bad)
+
     def test_parse_tmx_flip_bits_and_empty(self):
         """parse_tmx_file decodes Tiled H/V flip bits and preserves NG_TILE_EMPTY."""
         gid_empty = 0

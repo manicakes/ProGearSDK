@@ -2248,6 +2248,87 @@ def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info, palette_reg
     return tilemap_info
 
 
+SOFT_DIP_KINDS = {'time': (0, 2), 'count': (2, 1), 'times': (3, 1), 'choices': (4, 10)}
+
+
+def _soft_dip_text(text, length, what):
+    """A string for the system ROM's menu: upper case, filled up with spaces."""
+    text = str(text).upper()
+    if not text or len(text) > length or any(not ' ' <= c <= '~' for c in text):
+        raise ProgearAssetsError(f"{what} '{text}' must have 1 to {length} ASCII characters")
+    return text.ljust(length).encode('ascii')
+
+
+def _to_bcd(value):
+    return value // 10 << 4 | value % 10
+
+
+def build_game_info(game):
+    """Build the settings block of the cartridge header from the `game:` section.
+
+    Returns (block, [(constant name, dip number), ...]). The block is the title,
+    two times, two counts, ten choices, and the texts in that order.
+    """
+    unknown = set(game) - {'title', 'soft_dips'}
+    if unknown:
+        raise ProgearAssetsError(f"unknown key(s) in 'game': {', '.join(sorted(unknown))}")
+
+    slots = [None] * 14
+    constants = []
+    for dip in game.get('soft_dips', []):
+        name = str(dip.get('name', ''))
+        what = f"soft DIP '{name}'"
+        kinds = [k for k in SOFT_DIP_KINDS if k in dip]
+        if len(kinds) != 1:
+            raise ProgearAssetsError(f"{what} needs one of: {', '.join(SOFT_DIP_KINDS)}")
+        kind = kinds[0]
+        texts = [_soft_dip_text(name, 12, 'soft DIP name')]
+        value = dip[kind]
+
+        if kind == 'time':
+            # Unquoted, YAML reads 1:30 as a base 60 number
+            if isinstance(value, int):
+                minutes, seconds = divmod(value, 60)
+            else:
+                match = re.fullmatch(r'(\d+):(\d\d)', str(value))
+                if not match:
+                    raise ProgearAssetsError(f"{what}: time must look like \"1:30\"")
+                minutes, seconds = int(match.group(1)), int(match.group(2))
+            if minutes > 29 or seconds > 59:
+                raise ProgearAssetsError(f"{what}: time must be below 30:00")
+            default = bytes([_to_bcd(minutes), _to_bcd(seconds)])
+        elif kind == 'choices':
+            if not isinstance(value, list) or not 2 <= len(value) <= 15:
+                raise ProgearAssetsError(f"{what}: needs 2 to 15 choices")
+            default = dip.get('default', 0)
+            if default in value and not (isinstance(default, int) and default < len(value)):
+                default = value.index(default)
+            if not isinstance(default, int) or not 0 <= default < len(value):
+                raise ProgearAssetsError(f"{what}: default must be 0 to {len(value) - 1}")
+            default = bytes([default << 4 | len(value)])
+            texts += [_soft_dip_text(choice, 12, f'{what}: choice') for choice in value]
+        else:
+            low, high = (1, 99) if kind == 'count' else (0, 100)
+            if not isinstance(value, int) or not low <= value <= high:
+                raise ProgearAssetsError(f"{what}: {kind} must be {low} to {high}")
+            default = bytes([value])
+
+        first, count = SOFT_DIP_KINDS[kind]
+        for number in range(first, first + count):
+            if slots[number] is None:
+                break
+        else:
+            raise ProgearAssetsError(f"{what}: only {count} of kind '{kind}' possible")
+        slots[number] = (default, b''.join(texts))
+        constants.append((re.sub(r'\W+', '_', name).upper(), number))
+
+    unused = [b'\xff\xff'] * 2 + [b'\xff'] * 2 + [b'\x00'] * 10
+    title = _soft_dip_text(game.get('title', 'PROGEAR GAME'), 16, 'game title')
+    block = title + b''.join(slot[0] if slot else empty for slot, empty in zip(slots, unused))
+    block += b''.join(slot[1] for slot in slots if slot)
+    return block, constants
+
+
 def generate_z80_sample_tables(sfx_info_list, music_info_list):
     """
     Generate binary sample tables for Z80 driver (patched at 0x1800 in M1 ROM).
@@ -2286,7 +2367,7 @@ def generate_z80_sample_tables(sfx_info_list, music_info_list):
 
 
 def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, tilemap_info,
-                          lighting_presets, header_path, source_path, songs=None):
+                          lighting_presets, header_path, source_path, songs=None, game=None):
     """Generate split C header (extern declarations) and C source (compiled-once data)."""
     asset_names = {asset['name'] for asset in assets_info}
     sfx_names = {sfx['name'] for sfx in sfx_info}
@@ -2332,6 +2413,21 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         f'#include "{header_name}"',
         "",
     ]
+
+    # === Cartridge header settings ===
+    if game:
+        block, soft_dips = build_game_info(game)
+        c_lines.append("// === Title and soft DIPs, see crt0.s ===")
+        c_lines.append(f"const u8 ng_soft_dips[{len(block)}] = {{")
+        for i in range(0, len(block), 16):
+            c_lines.append("    " + " ".join(f"0x{b:02X}," for b in block[i:i + 16]))
+        c_lines.append("};")
+        c_lines.append("")
+        if soft_dips:
+            h_lines.append("// === Soft DIPs, for NGSoftDipGet() ===")
+            for dip_name, number in soft_dips:
+                h_lines.append(f"#define NG_SOFT_DIP_{dip_name} {number}")
+            h_lines.append("")
 
     # === Palette Index Constants & Externs ===
     if palette_items:
@@ -2790,6 +2886,7 @@ def merge_configs(base_config, additional_config):
         'songs': [],
         'tilemaps': [],
         'lighting_presets': {},
+        'game': {**base_config.get('game', {}), **additional_config.get('game', {})},
     }
 
     # Merge fix palettes
@@ -3143,7 +3240,7 @@ def main():
     source_path = output_dir / source_filename
     generate_assets_files(assets_info, palette_registry, sfx_info_list, music_info_list,
                           tilemap_info_list, lighting_presets, header_path, source_path,
-                          songs=config.get('songs', []))
+                          songs=config.get('songs', []), game=config.get('game'))
 
     palette_count = len([k for k in palette_registry.keys() if not k.startswith('_')])
     saved_tiles = tile_pool.dedup_hits + tile_pool.empty_hits

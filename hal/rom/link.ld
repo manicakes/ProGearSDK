@@ -28,6 +28,22 @@ SECTIONS
         . = ALIGN(4);
     } > ROM
 
+    /* Variables that the system ROM keeps when the power is off (ng_save.h). The
+     * header of the cartridge points here. Nothing may clear them at startup. */
+    .save (NOLOAD) :
+    {
+        __save_start = .;
+        KEEP(*(.save.header))
+        KEEP(*(.save))
+        . = ALIGN(4);
+        __save_end = .;
+    } > RAM
+    __save_size = SIZEOF(.save);
+
+    /* The game's number in the header, NEO_NGH in mk/game.mk */
+    PROVIDE(ng_game_ngh = 0x9999);
+    ASSERT(__save_size <= 4096, "NG_SAVE_DATA variables exceed 4096 bytes")
+
     .data :
     {
         __data_start = .;

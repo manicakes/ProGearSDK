@@ -71,6 +71,8 @@ taps.char = mem:install_write_tap(0x0FFFF0, 0x0FFFF1, "char", function(_, data)
         local text = line
         line = ""
         if text:sub(1, 1) == "@" then command(text) else out(text) end
+        -- The cartridge's own count is lost if the system ROM restarts it
+        failed = failed or text:match("^  FAIL") ~= nil
     else
         line = line .. string.char(data & 0x7F)
     end

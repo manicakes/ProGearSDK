@@ -230,7 +230,7 @@
 /** @{ */
 
 #define NG_BIOS_SYSTEM_MODE (*(vu8 *)0x10FD80) /**< System mode */
-#define NG_BIOS_MVS_FLAG    (*(vu8 *)0x10FD82) /**< 0=AES, 1=MVS */
+#define NG_BIOS_MVS_FLAG    (*(vu8 *)0x10FD82) /**< 0=AES, 0x80=MVS */
 #define NG_BIOS_COUNTRY     (*(vu8 *)0x10FD83) /**< 0=Japan, 1=USA, 2=Europe */
 /** @} */
 

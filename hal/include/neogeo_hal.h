@@ -37,6 +37,8 @@
  * - @ref fix - Fix layer text rendering
  * - @ref input - Controller input handling
  * - @ref audio - ADPCM audio playback
+ * - @ref arcade - Credits, start buttons, attract mode, soft DIPs
+ * - @ref save - Save data in backup RAM and on memory cards
  */
 
 #ifndef NG_NEOGEO_HAL_H
@@ -77,8 +79,10 @@
 /* Memory card */
 #include <ng_memcard.h>
 
-/* BIOS calls */
+/* BIOS calls, arcade features and save data */
 #include <ng_bios.h>
+#include <ng_arcade.h>
+#include <ng_save.h>
 
 /* P-ROM bankswitching */
 #include <ng_bank.h>

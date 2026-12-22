@@ -12,7 +12,9 @@
 #   SONG_YAML     Sequenced songs for the Z80 driver, in the order of `songs` in
 #                 the asset file (default: none)
 #   BUILD_DIR     Output directory (default build)
-#   NEO_NAME, NEO_MANU, NEO_YEAR, NEO_NGH   Metadata for the .neo file
+#   NEO_NGH       The game's number, 4 digits. Save data in arcade cabinets and on
+#                 memory cards belongs to this number, so give each game its own
+#   NEO_NAME, NEO_MANU, NEO_YEAR   Title, publisher and year
 #   MAME, MAME_FLAGS, NEOGEO_BIOS_PATH      How `make mame` runs
 #
 # Targets: all, assets, neo, romzip, mame, mame-files, format, format-check, lint, clean
@@ -113,7 +115,7 @@ endif
 
 # === Compile and link ===
 $(OBJ_DIR)/flags: FORCE | $(OBJ_DIR)
-	@echo '$(CC) $(CFLAGS)' | cmp -s - $@ || echo '$(CC) $(CFLAGS)' > $@
+	@echo '$(CC) $(CFLAGS) $(NEO_NGH)' | cmp -s - $@ || echo '$(CC) $(CFLAGS) $(NEO_NGH)' > $@
 
 $(OBJ_DIR)/%.o: %.c $(OBJ_DIR)/flags | $(GEN_ASSETS_H) $(GEN_SONG)
 	@mkdir -p $(@D)
@@ -130,13 +132,13 @@ $(GAME_OBJECTS): | check-toolchain
 
 $(ELF_FILE): $(GAME_OBJECTS) $(GAME_LIBS) $(HAL_CRT0) $(HAL_LINKER_SCRIPT)
 	$(call say,LD,$@)
-	$(Q)$(CC) $(CFLAGS) $(NG_LDFLAGS) $(HAL_CRT0) $(GAME_OBJECTS) $(GAME_LIBS) -lgcc -o $@
+	$(Q)$(CC) $(CFLAGS) $(NG_LDFLAGS) -Wl,--defsym=ng_game_ngh=0x$(NEO_NGH) $(HAL_CRT0) $(GAME_OBJECTS) $(GAME_LIBS) -lgcc -o $@
 
 # === ROM images ===
 $(P_ROM): $(ELF_FILE) $(TOOLS_PATH)/neo_cart.py
 	$(call say,ROM,$@)
 	$(Q)$(OBJCOPY) -O binary -S --gap-fill 0xFF $< $(ROM_BASE).p68
-	$(Q)$(NEO_CART) prom $(ROM_BASE).p68 -o $@
+	$(Q)$(NEO_CART) prom $(ROM_BASE).p68 --title "$(NEO_NAME)" -o $@
 
 $(M_ROM): $(HAL_Z80_DRIVER) $(GEN_M1_TABLES) $(GEN_SONG) $(TOOLS_PATH)/neo_cart.py | $(BUILD_DIR)
 	$(call say,Z80,$<)

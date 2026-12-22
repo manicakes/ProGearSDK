@@ -13,6 +13,7 @@
 #include <camera.h>
 #include <ng_input.h>
 #include <ng_audio.h>
+#include <ng_bios.h>
 #include <ui.h>
 #include <lighting.h>
 #include <ng_interrupt.h>
@@ -41,6 +42,7 @@ void NGEngineInit(void) {
     NGLightingInit();
     NGPalInitAssets();
     NGPalSetBackdrop(NG_COLOR_BLACK);
+    ng_system_io_late = 1;
     g_active_menu = 0;
     g_paused = 0;
     g_paused_timer_mode = 0;
@@ -125,6 +127,7 @@ void NGEngineFrameStart(void) {
     NGPalFlushVBlank();
     _NGLightingCapture();
     NGVramQFlush();
+    NGBiosSystemIO(); /* Coins and start buttons can wait until after the uploads */
     if (g_active_menu && NGMenuNeedsDraw(g_active_menu)) {
         NGMenuDraw(g_active_menu);
     }

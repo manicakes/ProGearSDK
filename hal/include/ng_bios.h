@@ -6,15 +6,11 @@
 
 /**
  * @file ng_bios.h
- * @brief NeoGeo BIOS call wrappers
+ * @brief NeoGeo system ROM (BIOS) calls
  *
- * The NeoGeo BIOS provides several system functions that games can use.
- * These wrappers provide safe access to BIOS routines.
+ * Most games need only ng_arcade.h, ng_save.h and ng_memcard.h, which use this.
  *
- * IMPORTANT: BIOS calls can change system state. Use with care.
- *
- * BIOS ROM is at 0xC00000-0xC1FFFF (128KB).
- * BIOS RAM is at 0x10F000-0x10FFFF (4KB).
+ * The system ROM is at 0xC00000. The top of work RAM from 0x10F300 on is its own.
  */
 
 #ifndef NG_BIOS_H
@@ -29,138 +25,65 @@
  * @{
  */
 
-/* ============================================================================
- * BIOS Entry Points
- * ========================================================================== */
+/** @name System ROM Entry Points */
+/** @{ */
 
-/** BIOS entry point addresses */
-#define NG_BIOS_SYSTEM_RETURN 0xC00444 /**< Return to system (BIOS takes over) */
+#define NG_BIOS_SYSTEM_RETURN 0xC00444 /**< Give control back (jump) */
+#define NG_BIOS_SYSTEM_IO     0xC0044A /**< Read coins, start buttons and controllers */
+#define NG_BIOS_CREDIT_CHECK  0xC00450 /**< Are there enough credits? */
+#define NG_BIOS_CREDIT_DOWN   0xC00456 /**< Take credits */
+#define NG_BIOS_READ_CALENDAR 0xC0045C /**< Read the clock (MVS) */
+#define NG_BIOS_CARD          0xC00468 /**< Memory card operation */
+#define NG_BIOS_CARD_ERROR    0xC0046E /**< Tell the player about a card error */
+#define NG_BIOS_HOW_TO_PLAY   0xC00474 /**< Show how to play (MVS) */
 #define NG_BIOS_FIX_CLEAR     0xC004C2 /**< Clear fix layer */
-#define NG_BIOS_LSP_1ST       0xC004C8 /**< Initialize LSPC */
-#define NG_BIOS_MESS_OUT      0xC004CE /**< Print message to fix layer */
-#define NG_BIOS_UPLOAD        0xC00546 /**< Upload data to VRAM */
-#define NG_BIOS_CRED_DEC      0xC0054C /**< Decrement credit count */
-#define NG_BIOS_CRED_CHK      0xC00552 /**< Check credit count */
-
-/* ============================================================================
- * System Control
- * ========================================================================== */
+#define NG_BIOS_LSP_1ST       0xC004C8 /**< Clear sprites */
+#define NG_BIOS_MESS_OUT      0xC004CE /**< Run a list of text commands */
+/** @} */
 
 /**
- * Return control to BIOS
- * Game should call this when returning to system menu.
- * Does not return.
+ * Call a system ROM routine. All registers are saved, which the routines do not
+ * do. Parameters are in the system ROM's work RAM.
+ * @param address NG_BIOS_* entry point
+ */
+void ng_bios_call(u32 address);
+
+/** The game's number: NEO_NGH from the Makefile, read as hexadecimal digits */
+#define NG_GAME_NGH ng_header_ngh
+extern const u16 ng_header_ngh;
+
+/**
+ * Give control back to the system ROM at once. Does not return.
+ * Games end with NGArcadeEnd(), which stops the sound first.
  */
 void NGBiosSystemReturn(void) __attribute__((noreturn));
 
-/**
- * Perform soft reset
- * Resets the game without full hardware reset.
- */
-void NGBiosSoftReset(void);
+/** Start the console again as if it was switched on. Does not return. */
+void NGBiosSoftReset(void) __attribute__((noreturn));
 
 /**
- * Request eye-catcher (boot animation)
- * Typically used after cold boot.
- */
-void NGBiosEyecatcher(void);
-
-/* ============================================================================
- * Credit Management (Arcade)
- * ========================================================================== */
-
-/**
- * Get current credit count
+ * Do what the system ROM wants done once per frame: read coins and start buttons.
  *
- * @return Number of credits (0-99)
+ * The VBlank interrupt handler does this by itself. The engine takes it out of
+ * there and calls this after its VRAM uploads, because these need the VBlank.
  */
-u8 NGBiosGetCredits(void);
+void NGBiosSystemIO(void);
+
+/** Set to 1 by a program that calls NGBiosSystemIO() after each NGWaitVBlank() */
+extern volatile u8 ng_system_io_late;
 
 /**
- * Add credits
- * Typically called when coin is inserted.
- *
- * @param count Number of credits to add
- */
-void NGBiosAddCredits(u8 count);
-
-/**
- * Consume a credit
- * Called when player starts a game.
- *
- * @return 1 if credit was available and consumed, 0 if no credits
+ * Take a credit from player 1 without a start button, for example to buy an extra
+ * life. Starting and continuing a game takes credits by itself, see ng_arcade.h.
+ * @return 1 if there was one
  */
 u8 NGBiosUseCredit(void);
 
-/* ============================================================================
- * BIOS Variables
- * ========================================================================== */
-
-/**
- * Get pointer to BIOS game title string
- * Located in BIOS RAM at 0x10F800.
- *
- * @return Pointer to 16-character title string
- */
-const char *NGBiosGetTitle(void);
-
-/**
- * Get BIOS version
- *
- * @return BIOS version byte
- */
-u8 NGBiosGetVersion(void);
-
-/**
- * Check if running from development BIOS
- *
- * @return 1 if dev BIOS, 0 if retail
- */
+/** @return 1 in the developer mode of a development system */
 u8 NGBiosIsDev(void);
 
-/* ============================================================================
- * Fix Layer BIOS Calls
- * ========================================================================== */
-
-/**
- * Clear fix layer using BIOS routine
- * Clears the entire 40x32 fix layer to blank tiles.
- */
+/** Clear the fix layer like the system ROM does, with its opaque border columns. */
 void NGBiosFixClear(void);
-
-/**
- * Print string to fix layer using BIOS
- * Uses BIOS_MESS_OUT for text output.
- *
- * @param x X position (0-39)
- * @param y Y position (0-31)
- * @param str String to print (null-terminated)
- */
-void NGBiosFixPrint(u8 x, u8 y, const char *str);
-
-/* ============================================================================
- * Calendar (Soft DIP equivalent)
- * ========================================================================== */
-
-/**
- * Soft DIP structure (game settings stored in BIOS RAM)
- */
-typedef struct {
-    u8 time_per_credit; /**< Time limit per credit (0=infinite) */
-    u8 difficulty;      /**< Game difficulty (0-3) */
-    u8 lives;           /**< Number of lives (1-5) */
-    u8 bonus_life;      /**< Bonus life score threshold */
-    u8 demo_sound;      /**< Demo sound on/off */
-    u8 reserved[3];     /**< Reserved for future use */
-} NGSoftDip;
-
-/**
- * Get pointer to soft DIP settings
- * These are configurable via the BIOS test menu.
- *
- * @return Pointer to soft DIP structure in BIOS RAM
- */
-const NGSoftDip *NGBiosGetSoftDip(void);
 
 /** @} */ /* end of bios group */
 

@@ -224,6 +224,42 @@ NGSfxSetChannelVolume(channel, volume)  // 0-31
 
 Without the engine, call `NGAudioFrame()` once per frame if you use `NGMusicDuck()`.
 
+### ng_arcade.h - Coins, Start Buttons and Settings
+
+On an arcade board the system ROM counts coins, takes credits and switches between
+games. A program that does nothing about it runs undisturbed. To take part:
+
+```c
+NGArcadeSetMode(NG_ARCADE_DEMO)         // Attract mode: a coin restarts main() for the title
+NGArcadeIsTitle()                       // A coin is in
+NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2)
+NGArcadeGetStarted()                    // Players who pressed start and have paid
+NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE)
+NGArcadeGetCredits(0)
+NGArcadeGetCoins()                      // To play a sound for each
+NGArcadeEnd()                           // Game over, the same as returning from main()
+
+NGSoftDipGet(NG_SOFT_DIP_DIFFICULTY)    // The operator's settings, see tools/README.md
+```
+
+### ng_save.h - Save Data
+
+```c
+NG_SAVE_DATA static u32 high_scores[10];
+void NGSaveDefaults(void) { ... }       // First values, written by the game
+
+NGSaveCommit()                          // Keep the present values (backup RAM of an MVS)
+NGSaveToCard(slot, "MY GAME   STAGE 3") // Memory card, for home consoles
+NGSaveFromCard(slot)
+```
+
+Set `NEO_NGH` in the Makefile to a number of your own (4 digits). The system ROM
+tells games apart by it: two games with the same number share their save data.
+
+`ng_memcard.h` has the memory card routines below this, `ng_bios.h` the system ROM
+calls, `ng_system.h` DIP switches and the clock, and `ng_sram.h` raw backup RAM
+access for test tools.
+
 ## Memory Map
 
 | Address | Size | Description |

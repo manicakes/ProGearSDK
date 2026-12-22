@@ -1,5 +1,14 @@
 # Assets for the ROM tests, borrowed from the showcase demo
 
+game:
+  title: "ROM TEST"
+  soft_dips:
+    - { name: "TIME LIMIT", time: "1:30" }
+    - { name: "LIVES", count: 3 }
+    - { name: "CONTINUES", times: 100 }
+    - { name: "DIFFICULTY", choices: ["EASY", "NORMAL", "HARD"], default: 1 }
+    - { name: "DEMO SOUND", choices: ["WITH", "WITHOUT"], default: "WITHOUT" }
+
 palettes:
   ball_red:
     colors: [0x8000, 0x4F00, 0x2D00, 0x0A00, 0x0000, 0x0000, 0x0000, 0x0000,

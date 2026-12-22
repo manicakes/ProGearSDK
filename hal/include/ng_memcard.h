@@ -6,24 +6,17 @@
 
 /**
  * @file ng_memcard.h
- * @brief NeoGeo memory card support
+ * @brief NeoGeo memory card saves
  *
- * The NeoGeo memory card provides portable save data storage.
- * On AES/MVS cartridge systems, 8-bit JEIDA cards are mapped at 0x800000-0xBFFFFF
- * via 16-bit word accesses (low byte D0-D7, gated by /UDS) with write unlocks via
- * REG_CRDUNLOCK1/2 and presence/write-protect via REG_STATUS_B.
+ * A card holds the saves of many games in one file system, so everything goes
+ * through the system ROM's card routine. For a game's own data use ng_save.h,
+ * which is built on this.
  *
- * Memory cards have limited space (typically 2KB-8KB usable).
- * Each game should claim a small slot for its save data.
+ * Every save is a block of memory that begins with its title: 20 characters,
+ * filled up with spaces, for the system ROM's card menu. A 2 KB card has room for
+ * 27 blocks of 64 bytes, for all games together.
  *
- * Note: Memory card access is slow - avoid during gameplay.
- *
- * Usage example:
- * @code
- * if (NGMemcardIsPresent()) {
- *     NGMemcardRead(0x0000, save_data, sizeof(save_data));
- * }
- * @endcode
+ * These calls take several frames. Use them in menus, not during the game.
  */
 
 #ifndef NG_MEMCARD_H
@@ -39,94 +32,61 @@
  */
 
 /* Memory card constants */
-#define NG_MEMCARD_BASE     0x800000 /**< Memory card base address */
-#define NG_MEMCARD_MAX_SIZE 0x2000   /**< Maximum card size (8KB) */
+#define NG_MEMCARD_BASE    0x800000 /**< Memory card base address */
+#define NG_CARD_TITLE_LEN  20       /**< Length of the title at the start of a save */
+#define NG_CARD_BLOCK_SIZE 64       /**< Saves take whole blocks of this size (bytes) */
+#define NG_CARD_SLOTS      16       /**< Saves that one game can have */
 
-/* ============================================================================
- * Card Detection
- * ========================================================================== */
+/** Results of the system ROM's card routine */
+typedef enum {
+    NG_CARD_OK = 0x00,
+    NG_CARD_MISSING = 0x80,     /**< No card inserted */
+    NG_CARD_UNFORMATTED = 0x81, /**< Needs NGMemcardFormat() */
+    NG_CARD_NOT_FOUND = 0x82,   /**< No such save */
+    NG_CARD_DAMAGED = 0x83,     /**< The card's tables are damaged */
+    NG_CARD_FULL = 0x84,        /**< No room for the save */
+    NG_CARD_PROTECTED = 0x85,   /**< Write protected */
+} NGCardResult;
 
-/**
- * Check if a memory card is present
- *
- * @return 1 if card present, 0 if no card
- */
+/** @return 1 if a memory card is inserted */
 u8 NGMemcardIsPresent(void);
 
-/**
- * Check if memory card is write-protected
- *
- * @return 1 if write-protected, 0 if writable
- */
+/** @return 1 if the card is write-protected, or missing */
 u8 NGMemcardIsWriteProtected(void);
 
-/* ============================================================================
- * Card Access
- * ========================================================================== */
+/**
+ * Find this game's saves.
+ * @param slots Receives a set of 16 bits: bit n is 1 if save n exists. May be NULL
+ */
+NGCardResult NGMemcardFind(u16 *slots);
 
 /**
- * Read data from memory card
- *
- * @param offset Offset into card (0 to card size)
- * @param buffer Destination buffer
- * @param length Number of bytes to read
- * @return Number of bytes actually read, 0 on error
+ * Load a save.
+ * @param slot Save (0-15)
+ * @param data Where to put it, an even address
+ * @param size Bytes to load
  */
-u16 NGMemcardRead(u16 offset, void *buffer, u16 length);
+NGCardResult NGMemcardLoad(u8 slot, void *data, u16 size);
 
 /**
- * Write data to memory card
- *
- * @param offset Offset into card
- * @param buffer Source buffer
- * @param length Number of bytes to write
- * @return Number of bytes actually written, 0 on error
+ * Write a save. Replaces the one in this slot.
+ * @param slot Save (0-15)
+ * @param data Data that begins with the title, at an even address
+ * @param size Bytes to save
  */
-u16 NGMemcardWrite(u16 offset, const void *buffer, u16 length);
+NGCardResult NGMemcardSave(u8 slot, const void *data, u16 size);
 
-/**
- * Read a single byte from memory card
- *
- * @param offset Offset into card
- * @return Byte value, or 0xFF on error
- */
-u8 NGMemcardReadByte(u16 offset);
+/** Delete a save (0-15). */
+NGCardResult NGMemcardDelete(u8 slot);
 
-/**
- * Write a single byte to memory card
- *
- * @param offset Offset into card
- * @param value Byte value to write
- * @return 1 on success, 0 on error
- */
-u8 NGMemcardWriteByte(u16 offset, u8 value);
-
-/* ============================================================================
- * Card Format / Initialization
- * ========================================================================== */
-
-/**
- * Check if memory card is formatted
- * Looks for NeoGeo card signature.
- *
- * @return 1 if formatted, 0 if unformatted or corrupt
- */
+/** @return 1 if the card has the system ROM's format */
 u8 NGMemcardIsFormatted(void);
 
 /**
- * Format memory card
- * WARNING: This erases all data on the card!
- *
- * @return 1 on success, 0 on error
+ * Format the card.
+ * WARNING: This erases the saves of all games! Ask the player before.
  */
-u8 NGMemcardFormat(void);
-
-/**
- * Get memory card size in bytes
- *
- * @return Card size, or 0 if no card/error
- */
-u16 NGMemcardGetSize(void);
+NGCardResult NGMemcardFormat(void);
 
 /** @} */ /* end of memcard group */
 
