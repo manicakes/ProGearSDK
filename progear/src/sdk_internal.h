@@ -93,6 +93,10 @@ void NGGraphicSystemInit(void);
 /** Queue the VRAM writes for all graphics that changed */
 void NGGraphicSystemDraw(void);
 
+/** Set by NGRasterInit(), so that games without raster effects do not link them */
+extern void (*_ng_raster_update)(void);
+extern void (*_ng_raster_clear)(void);
+
 /** Set position and scale, in 1/256 */
 void _NGGraphicPlace(NGGraphic *g, s16 x, s16 y, u16 scale_x, u16 scale_y);
 

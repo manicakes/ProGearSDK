@@ -382,7 +382,8 @@ void NGGraphicSetLayer(NGGraphic *g, NGGraphicLayer layer);
  * bullets or debris, not for the player.
  *
  * Without any such graphic this costs nothing. Otherwise the engine counts the
- * sprites in every frame, which takes about half a scanline for each graphic. It has no effect on graphics that repeat endlessly or
+ * sprites in every frame, which takes about half a scanline for each graphic. It
+ * has no effect on graphics that repeat endlessly or
  * are more than 32 tiles wide.
  *
  * @param g Graphic

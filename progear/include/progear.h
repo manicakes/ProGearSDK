@@ -29,6 +29,7 @@
  * - @ref graphic - NeoGeo sprite-group management
  * - @ref physics - 2D physics simulation
  * - @ref lighting - Palette-based lighting effects
+ * - @ref raster - Effects that change from line to line
  * - @ref ui - Menu system
  * - @ref spring - Spring physics animations
  * - @ref screen - Game screen / mode switching
@@ -53,6 +54,9 @@
 
 /* Parallax layers */
 #include <parallax.h>
+
+/* Effects that change from line to line */
+#include <raster.h>
 
 /* Physics */
 #include <physics.h>

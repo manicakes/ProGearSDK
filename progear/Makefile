@@ -26,6 +26,7 @@ C_SOURCES = src/lighting.c \
             src/hitbox.c \
             src/debug.c \
             src/pool.c \
+            src/raster.c \
             src/dynlight.c \
             src/rig.c \
             src/scaler3d.c \

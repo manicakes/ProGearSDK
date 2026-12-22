@@ -95,6 +95,7 @@ The codebase is split into three libraries:
 - `tilemap.h` - Tile-based levels with collision
 - `physics.h` - Rigid body physics
 - `lighting.h` - Palette effects (day/night, flash)
+- `raster.h` - Effects that change from line to line (gradients, waves, floors)
 - `graphic.h` - Low-level sprite rendering
 - `visual.h` - Visual asset structures
 - `spring.h` - Animation easing

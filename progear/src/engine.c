@@ -27,6 +27,9 @@ static u8 g_paused_timer_mode = 0;
 static u8 g_frame_interval = 1;
 static u32 g_last_frame_start = 0;
 
+void (*_ng_raster_update)(void);
+void (*_ng_raster_clear)(void);
+
 // Weak default - games using progear_assets.py provide a strong definition that loads palette data
 __attribute__((weak)) void NGPalInitAssets(void) {}
 
@@ -142,6 +145,8 @@ void NGEngineFrameEnd(void) {
     NGLightingUpdate();
     NGVramQReserve(_NGLightingVBlankCost());
     NGGraphicSystemDraw();
+    if (_ng_raster_update)
+        _ng_raster_update();
     NGAudioFrame();
 
     _NGDebugFrameEnd();
