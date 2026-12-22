@@ -18,6 +18,7 @@
 #ifndef NG_SDK_INTERNAL_H
 #define NG_SDK_INTERNAL_H
 
+#include <ng_log.h>
 #include <ng_types.h>
 #include <ng_math.h>
 #include "actor.h"
@@ -112,6 +113,8 @@ void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line);
 /** Frame-budget sampling hooks, called by the engine each frame */
 void _NGDebugFrameStart(void);
 void _NGDebugFrameEnd(void);
+void _NGDebugUploaded(void);
+void _NGDebugEngineStart(void);
 
 /** VBlanks since the current engine frame began (0 while it is on time). */
 u16 _NGEngineElapsedVBlanks(void);

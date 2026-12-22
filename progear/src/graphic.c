@@ -42,8 +42,11 @@ u8 _ng_changed_count;
 typedef struct {
     u16 first;
     u16 end;
-    u8 count;                  /* graphics in order[] */
-    u8 dropped;                /* those without room for their sprites */
+    u8 count;   /* graphics in order[] */
+    u8 dropped; /* those without room for their sprites */
+#if NG_DEBUG
+    u8 reported; /* the most of them so far */
+#endif
     u16 order[NG_GRAPHIC_MAX]; /* back to front: z_order << 8 | index */
 } Band;
 
@@ -268,6 +271,13 @@ static void assign_sprites(u8 index) {
     }
 
     band->dropped = _NGSlotsAssign(slots, band->count, band->first, band->end);
+#if NG_DEBUG
+    if (band->dropped > band->reported) {
+        NG_LOG("%d graphics of layer %d hidden: it has %d sprites, see NGGraphicSetBands()",
+               band->dropped, index, band->end - band->first);
+        band->reported = band->dropped;
+    }
+#endif
 
     slot = slots;
     for (const u16 *in = band->order; in != last; in++, slot++) {
@@ -1011,8 +1021,10 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
 
     NGGraphic *g = graphics;
     while (g->active) {
-        if (++g == graphics + NG_GRAPHIC_MAX)
+        if (++g == graphics + NG_GRAPHIC_MAX) {
+            NG_LOG("no graphic: all %d are in use", NG_GRAPHIC_MAX);
             return NULL;
+        }
     }
 
     g->active = 1;

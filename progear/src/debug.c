@@ -20,6 +20,8 @@
 #ifdef NG_DEBUG_DISABLE
 void _NGDebugFrameStart(void) {}
 void _NGDebugFrameEnd(void) {}
+void _NGDebugUploaded(void) {}
+void _NGDebugEngineStart(void) {}
 #else
 
 static u8 g_enabled = 0;
@@ -45,6 +47,97 @@ static u16 g_overrun_count; /* how many have since the last reset */
  */
 static u16 raster_line(void) {
     return (u16)((NG_REG_LSPCMODE >> 7) & 0x1FF);
+}
+
+/* ============================================================
+ * Zones
+ * ============================================================ */
+
+/* The first ones belong to the engine */
+enum { ZONE_UPLOAD, ZONE_GAME, ZONE_ENGINE, ZONE_USER, ZONE_COUNT = ZONE_USER + NG_PROFILE_ZONES };
+
+#define PROFILE_FRAMES      16 /* A power of two */
+
+typedef struct {
+    const char *name;
+    u16 start;
+    u16 lines;                    /* In this frame so far */
+    u16 last;                     /* In the last frame */
+    u16 sum, longest;             /* Of the frames so far */
+    u16 shown_sum, shown_longest; /* Of the last PROFILE_FRAMES */
+} Zone;
+
+static Zone g_zones[ZONE_COUNT] = {
+    [ZONE_UPLOAD] = {.name = "VBLANK"},
+    [ZONE_GAME] = {.name = "GAME"},
+    [ZONE_ENGINE] = {.name = "ENGINE"},
+};
+static u8 g_zone_frames;
+
+static void begin_zone(Zone *z) {
+    z->start = raster_line();
+}
+
+static void end_zone(Zone *z) {
+    u16 lines = (u16)(raster_line() + NG_DEBUG_FRAME_LINES - z->start);
+    while (lines >= NG_DEBUG_FRAME_LINES)
+        lines = (u16)(lines - NG_DEBUG_FRAME_LINES);
+    z->lines = (u16)(z->lines + lines);
+}
+
+static void end_frame_of_zones(void) {
+    g_zone_frames = (u8)((g_zone_frames + 1) & (PROFILE_FRAMES - 1));
+    for (u8 i = 0; i < ZONE_COUNT; i++) {
+        Zone *z = &g_zones[i];
+        z->last = z->lines;
+        z->sum = (u16)(z->sum + z->lines);
+        if (z->lines > z->longest)
+            z->longest = z->lines;
+        z->lines = 0;
+        if (g_zone_frames == 0) {
+            z->shown_sum = z->sum;
+            z->shown_longest = z->longest;
+            z->sum = 0;
+            z->longest = 0;
+        }
+    }
+}
+
+void NGProfileBegin(u8 zone, const char *name) {
+    if (!g_enabled || zone >= NG_PROFILE_ZONES)
+        return;
+    g_zones[ZONE_USER + zone].name = name;
+    begin_zone(&g_zones[ZONE_USER + zone]);
+}
+
+void NGProfileEnd(u8 zone) {
+    if (g_enabled && zone < NG_PROFILE_ZONES && g_zones[ZONE_USER + zone].name)
+        end_zone(&g_zones[ZONE_USER + zone]);
+}
+
+u16 NGProfileGetLines(u8 zone) {
+    return (zone < NG_PROFILE_ZONES) ? g_zones[ZONE_USER + zone].last : 0;
+}
+
+/* The upload is done, and the game runs until _NGDebugEngineStart() */
+void _NGDebugUploaded(void) {
+    if (!g_enabled)
+        return;
+    /* VBlank starts at 0x1F0, and the count goes on at 0xF8 after 0x1FF */
+    u16 line = raster_line();
+    g_zones[ZONE_UPLOAD].lines = (u16)((line >= 0x1F0) ? line - 0x1F0 : line - 0xF8 + 16);
+    begin_zone(&g_zones[ZONE_GAME]);
+}
+
+void _NGDebugEngineStart(void) {
+    if (!g_enabled)
+        return;
+    end_zone(&g_zones[ZONE_GAME]);
+    begin_zone(&g_zones[ZONE_ENGINE]);
+}
+
+u16 NGDebugVBlankLines(void) {
+    return g_zones[ZONE_UPLOAD].last;
 }
 
 void NGDebugSetEnabled(u8 enabled) {
@@ -91,6 +184,9 @@ void _NGDebugFrameEnd(void) {
     if (g_frame_lines > g_peak_frame_lines) {
         g_peak_frame_lines = g_frame_lines;
     }
+
+    end_zone(&g_zones[ZONE_ENGINE]);
+    end_frame_of_zones();
 
     _NGGraphicPeakSpriteLoad(&g_sprites, &g_sprite_line);
     if (g_sprites > g_peak_sprites) {
@@ -340,6 +436,40 @@ void NGDebugDrawHUD(u8 row) {
     u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (1 << 5) + row), 32, length);
     for (u16 i = 0; i < length; i++)
         out[i] = (u16)(font_base + (u8)buf[i]);
+}
+
+#define PROFILE_WIDTH 20
+
+void NGDebugDrawProfile(u8 row) {
+    if (!g_enabled)
+        return;
+    u16 font_base = NGTextGetFont();
+    for (u8 i = 0; i < ZONE_COUNT && row < NG_FIX_HEIGHT; i++) {
+        const Zone *z = &g_zones[i];
+        if (!z->name)
+            continue;
+
+        /* NAME     123.4 PK200 */
+        char buf[PROFILE_WIDTH];
+        char *p = buf;
+        const char *name = z->name;
+        while (p < buf + 8)
+            *p++ = *name ? *name++ : ' ';
+        *p++ = ' ';
+        p = fmt_u16_3(p, (u16)(z->shown_sum / PROFILE_FRAMES));
+        *p++ = '.';
+        *p++ = (char)('0' + ((z->shown_sum % PROFILE_FRAMES) * 10) / PROFILE_FRAMES);
+        *p++ = ' ';
+        *p++ = 'P';
+        *p++ = 'K';
+        p = fmt_u16_3(p, z->shown_longest);
+
+        u16 length = (u16)(p - buf);
+        u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (1 << 5) + row), 32, length);
+        for (u16 c = 0; c < length; c++)
+            out[c] = (u16)(font_base + (u8)buf[c]);
+        row++;
+    }
 }
 
 #endif /* !NG_DEBUG_DISABLE */

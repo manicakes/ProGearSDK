@@ -125,8 +125,10 @@ NGTilemapHandle NGTilemapCreate(const NGTilemapAsset *asset) {
             break;
         }
     }
-    if (slot >= NG_TILEMAP_MAX)
+    if (slot >= NG_TILEMAP_MAX) {
+        NG_LOG("no tilemap: all %d are in use", NG_TILEMAP_MAX);
         return NG_TILEMAP_INVALID;
+    }
 
     Tilemap *tm = &tilemaps[slot];
 

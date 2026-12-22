@@ -14,6 +14,7 @@ local CPU_HZ, PIXEL_HZ, LINE_PIXELS, LINES, FIRST_LINE = 12e6, 6e6, 384, 264, 16
 local line, frame, failed, finished = "", 0, false, false
 local mark_start, mark_end = 0, 0
 local watch_tap, watched = nil, nil
+expect, expect_frames = nil, nil         -- text that ends the test: it did what it should
 taps = {}                                -- global: a collected tap stops firing
 
 local function out(text) print("RT " .. text) end
@@ -62,6 +63,11 @@ local function command(text)
         watched = nil
         return
     end
+    local awaited = text:match("^@expect (.+)$")
+    if awaited then
+        expect = awaited
+        return
+    end
     out("unknown command: " .. text)
     failed = true
 end
@@ -71,6 +77,10 @@ taps.char = mem:install_write_tap(0x0FFFF0, 0x0FFFF1, "char", function(_, data)
         local text = line
         line = ""
         if text:sub(1, 1) == "@" then command(text) else out(text) end
+        if expect and text:sub(1, 1) ~= "@" and text:find(expect, 1, true) then
+            -- The program stops here, and the screen can be looked at a bit later
+            expect_frames = 3
+        end
         -- The cartridge's own count is lost if the system ROM restarts it
         failed = failed or text:match("^  FAIL") ~= nil
     else
@@ -159,6 +169,10 @@ emu.register_frame_done(function()
     for _, i in ipairs(inputs) do
         if frame == i.at then i.field:set_value(1)
         elseif frame == i.at + 4 then i.field:clear_value() end
+    end
+    if expect_frames then
+        expect_frames = expect_frames - 1
+        if expect_frames == 0 then finish(failed and "fail" or "pass") end
     end
     -- The stub BIOS leaves a register dump behind when the 68000 faults
     if mem:read_u16(0x10FFF4) == 0xDEAD then

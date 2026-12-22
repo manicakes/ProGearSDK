@@ -63,26 +63,28 @@
 | ============================================================================
     .org    0x000000
 
+| The errors lead to the system ROM, or to the crash screen in debug builds: see
+| link.ld and ng_crash.c.
 _vectors:
     .long   0x0010F300          | 00: Initial SP
     .long   0x00C00402          | 04: Initial PC -> BIOS init
-    .long   0x00C00408          | 08: Bus error -> BIOS
-    .long   0x00C0040E          | 0C: Address error -> BIOS
-    .long   0x00C00414          | 10: Illegal instruction -> BIOS
-    .long   0x00C0041A          | 14: Division by zero -> BIOS
-    .long   0x00C0041A          | 18: CHK instruction -> BIOS
-    .long   0x00C0041A          | 1C: TRAPV instruction -> BIOS
-    .long   0x00C0041A          | 20: Privilege violation -> BIOS
-    .long   0x00C00420          | 24: Trace -> BIOS
-    .long   0x00C00426          | 28: Line 1010 emulator -> BIOS
-    .long   0x00C00426          | 2C: Line 1111 emulator -> BIOS
+    .long   _fault_2            | 08: Bus error
+    .long   _fault_3            | 0C: Address error
+    .long   _fault_4            | 10: Illegal instruction
+    .long   _fault_5            | 14: Division by zero
+    .long   _fault_6            | 18: CHK instruction
+    .long   _fault_7            | 1C: TRAPV instruction
+    .long   _fault_8            | 20: Privilege violation
+    .long   _fault_9            | 24: Trace
+    .long   _fault_10           | 28: Line 1010 emulator
+    .long   _fault_11           | 2C: Line 1111 emulator
     .long   0xFFFFFFFF          | 30: Reserved
     .long   0xFFFFFFFF          | 34: Reserved
     .long   0xFFFFFFFF          | 38: Reserved
-    .long   0x00C0042C          | 3C: Uninitialized interrupt -> BIOS
+    .long   _fault_15           | 3C: Uninitialized interrupt
     .long   0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF  | 40-4C
     .long   0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF  | 50-5C
-    .long   0x00C00432          | 60: Spurious interrupt -> BIOS
+    .long   _fault_24           | 60: Spurious interrupt
     .long   _vblank             | 64: Level 1 interrupt (VBlank)
     .long   _timer              | 68: Level 2 interrupt (Timer)
     .long   0x00000000          | 6C: Level 3 interrupt (unused)

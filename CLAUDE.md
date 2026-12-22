@@ -31,6 +31,9 @@ make lint         # Static analysis with cppcheck
 make test         # Host unit tests
 make check        # format-check + lint + test
 make test-rom     # Test cartridges and demos in headless MAME
+
+# Debug build: NG_LOG, NG_ASSERT, overflow reports, crash screen
+make clean && make mame NG_DEBUG=1
 ```
 
 Shared build rules live in `mk/`: `toolchain.mk` (compiler flags, the only place
@@ -70,6 +73,7 @@ The codebase is split into three libraries:
 - `ng_types.h` - Base types (u8, u16, u32, s8, s16, s32)
 - `ng_math.h` - Fixed-point math, trig tables, vectors
 - `ng_arena.h` - Bump-pointer arena allocator
+- `ng_log.h` - Messages and assertions for debug builds (`NG_DEBUG=1`)
 - `neogeo_core.h` - Master header (includes all Core modules)
 
 ### HAL Modules (`hal/include/`)
@@ -103,6 +107,7 @@ The codebase is split into three libraries:
 - `hud.h` - Gauges, counters and text boxes on the fix layer
 - `sprite_text.h` - Large text made of sprites
 - `engine.h` - Game loop lifecycle
+- `debug.h` - Frame time, profiler zones, sprite budget, box overlays
 - `progear.h` - Master header (includes HAL + all ProGear modules)
 
 ### Core Abstractions

@@ -14,3 +14,8 @@ HAL_Z80_DRIVER = $(HAL_PATH)/z80/driver.s
 # link.ld checks each bank's size itself.
 NG_LDFLAGS = -T$(HAL_LINKER_SCRIPT) -nostdlib -Wl,--gc-sections \
              -Wl,--no-check-sections -Wl,--build-id=none
+
+# Debug builds get the crash screen (ng_crash.c)
+ifeq ($(NG_DEBUG),1)
+NG_LDFLAGS += -Wl,-u,ng_crash_2
+endif

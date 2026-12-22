@@ -20,6 +20,12 @@
  *    A frame is 264 scanlines; if the work between one VBlank and the next
  *    exceeds that, the frame is late.
  *
+ *  - **VBlank** is where the engine uploads what changed. NGDebugVBlankLines() tells
+ *    how far that got. Past NG_DEBUG_VBLANK_LINES it shows as torn sprites at the top.
+ *
+ *  - **Zones** divide the frame further: put NGProfileBegin() and NGProfileEnd()
+ *    around a part of the game, and NGDebugDrawProfile() lists what each takes.
+ *
  *  - **Sprite budget** is computed from the graphics the SDK is about to
  *    draw, using a difference array, so the cost is proportional to the
  *    number of graphics rather than to scanlines times sprites.
@@ -46,6 +52,12 @@
 
 /** Sprites the hardware can draw on a single scanline before dropping them. */
 #define NG_DEBUG_SPRITES_PER_LINE 96
+
+/** Scanlines from the start of VBlank to the first visible line. */
+#define NG_DEBUG_VBLANK_LINES 40
+
+/** Zones for NGProfileBegin() */
+#define NG_PROFILE_ZONES 8
 
 /** @name Control */
 /** @{ */
@@ -98,6 +110,23 @@ static inline void NGDebugSetBoxPalette(u8 kind, u8 palette) {
 }
 static inline void NGDebugResetPeaks(void) {}
 static inline void NGDebugDrawHUD(u8 row) {
+    (void)row;
+}
+static inline u16 NGDebugVBlankLines(void) {
+    return 0;
+}
+static inline void NGProfileBegin(u8 zone, const char *name) {
+    (void)zone;
+    (void)name;
+}
+static inline void NGProfileEnd(u8 zone) {
+    (void)zone;
+}
+static inline u16 NGProfileGetLines(u8 zone) {
+    (void)zone;
+    return 0;
+}
+static inline void NGDebugDrawProfile(u8 row) {
     (void)row;
 }
 
@@ -153,6 +182,35 @@ u8 NGDebugFrameOverran(void);
  * @return Overrun count
  */
 u16 NGDebugOverrunCount(void);
+/** @} */
+
+/** @name Zones */
+/** @{ */
+
+/**
+ * Start to measure a part of the frame.
+ *
+ * Several stretches of a frame can share a zone, and zones can contain others.
+ *
+ * ```c
+ * NGProfileBegin(0, "ENEMIES");
+ * update_enemies();
+ * NGProfileEnd(0);
+ * ```
+ *
+ * @param zone 0 to NG_PROFILE_ZONES - 1
+ * @param name For NGDebugDrawProfile(), up to 8 letters
+ */
+void NGProfileBegin(u8 zone, const char *name);
+
+/** Stop to measure. */
+void NGProfileEnd(u8 zone);
+
+/** @return Scanlines that a zone took in the last complete frame */
+u16 NGProfileGetLines(u8 zone);
+
+/** @return Scanlines of VBlank that had passed when the last upload was done */
+u16 NGDebugVBlankLines(void);
 /** @} */
 
 /** @name Sprite Budget */
@@ -251,6 +309,16 @@ void NGDebugResetPeaks(void);
  * @param row Fix-layer row to draw on (0-31)
  */
 void NGDebugDrawHUD(u8 row);
+
+/**
+ * List where the time of a frame goes, on the fix layer.
+ *
+ * One row for the upload in VBlank, the game, the engine, and each zone in use: the
+ * average over 16 frames in scanlines, and the longest frame of those.
+ *
+ * @param row First fix-layer row
+ */
+void NGDebugDrawProfile(u8 row);
 
 #endif /* NG_DEBUG_DISABLE */
 /** @} */

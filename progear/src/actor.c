@@ -483,8 +483,10 @@ NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 heig
             break;
         }
     }
-    if (slot >= NG_ACTOR_MAX)
+    if (slot >= NG_ACTOR_MAX) {
+        NG_LOG("no actor for %s: all %d are in use", asset->name, NG_ACTOR_MAX);
         return NG_ACTOR_INVALID;
+    }
 
     Actor *actor = &actors[slot];
 

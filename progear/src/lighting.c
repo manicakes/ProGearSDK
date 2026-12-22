@@ -372,6 +372,7 @@ NGLightingLayerHandle NGLightingPush(u8 priority) {
         g_lighting.layer_count++;
         return NGHandleMake(i, layer->gen);
     }
+    NG_LOG("no lighting layer: all are in use");
     return NG_LIGHTING_INVALID;
 }
 

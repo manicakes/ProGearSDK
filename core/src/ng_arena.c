@@ -5,6 +5,7 @@
  */
 
 #include <ng_arena.h>
+#include <ng_log.h>
 
 #if defined(__m68k__) && !defined(__CPPCHECK__)
 extern u8 __ram_free_start[];
@@ -35,6 +36,8 @@ void *NGArenaAlloc(NGArena *arena, u32 size) {
         return 0;
     }
     if (size > (u32)(arena->end - aligned)) {
+        NG_LOG("arena full: %lu bytes wanted, %lu of %lu left", size, (u32)(arena->end - aligned),
+               (u32)(arena->end - arena->base));
         return 0;
     }
 

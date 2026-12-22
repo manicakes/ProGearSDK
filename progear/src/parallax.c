@@ -132,8 +132,10 @@ NGParallaxHandle NGParallaxCreate(const NGVisualAsset *asset, u16 width, u16 hei
             break;
         }
     }
-    if (slot >= NG_PARALLAX_MAX)
+    if (slot >= NG_PARALLAX_MAX) {
+        NG_LOG("no parallax layer: all %d are in use", NG_PARALLAX_MAX);
         return NG_PARALLAX_INVALID;
+    }
 
     Parallax *p = &parallax_layers[slot];
 

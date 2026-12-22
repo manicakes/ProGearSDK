@@ -11,6 +11,7 @@
 
 #include <ng_hardware.h>
 #include <ng_palette.h>
+#include <ng_log.h>
 
 /* Palettes waiting for VBlank */
 typedef struct {
@@ -60,6 +61,7 @@ u8 NGPalAlloc(u8 count) {
             return first;
         }
     }
+    NG_LOG("no %d palettes in a row are free", count);
     return 0;
 }
 

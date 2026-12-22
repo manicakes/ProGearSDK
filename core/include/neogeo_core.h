@@ -28,6 +28,7 @@
  * - @ref types - Fixed-width integer types (u8, u16, u32, etc.)
  * - @ref math - Fixed-point math, vectors, and trigonometry
  * - @ref arena - Bump-pointer arena memory allocator
+ * - @ref log - Messages and assertions for debug builds
  */
 
 #ifndef NG_NEOGEO_CORE_H
@@ -41,6 +42,9 @@
 
 /* Memory management */
 #include <ng_arena.h>
+
+/* Messages and assertions for debug builds */
+#include <ng_log.h>
 
 /* String/memory functions (for compiler-generated calls) */
 #include <ng_string.h>

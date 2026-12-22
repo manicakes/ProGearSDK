@@ -26,7 +26,9 @@ C_SOURCES = src/ng_color.c \
             src/ng_memcard.c \
             src/ng_bios.c \
             src/ng_bank.c \
-            src/ng_copper.c
+            src/ng_copper.c \
+            src/ng_log.c \
+            src/ng_crash.c
 
 .PHONY: all
 all: lib

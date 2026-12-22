@@ -184,7 +184,9 @@ MAME_DIR = $(BUILD_DIR)/mame
 mame-files: $(MAME_DIR)/hash/neogeo.xml
 mame: all mame-files
 	$(MAME) neogeo $(GAME_NAME) -hashpath $(MAME_DIR)/hash \
-		-rompath "$(MAME_DIR)/roms;$(NEOGEO_BIOS_PATH)" $(MAME_FLAGS)
+		-rompath "$(MAME_DIR)/roms;$(NEOGEO_BIOS_PATH)" \
+		$(if $(filter 1,$(NG_DEBUG)),-autoboot_delay 0 -autoboot_script $(TOOLS_PATH)/log.lua) \
+		$(MAME_FLAGS)
 $(MAME_DIR)/hash/neogeo.xml: $(ROMS) $(TOOLS_PATH)/neo_cart.py
 	$(call say,MAME,$@)
 	$(Q)$(NEO_CART) mame $(ROM_ARGS) --name $(GAME_NAME) --title "$(NEO_NAME)" \

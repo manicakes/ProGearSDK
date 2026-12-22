@@ -15,12 +15,28 @@ MEMORY
  * Banks that hold nothing add nothing to the ROM image.
  */
 
+/* Exception vectors: the crash screen (ng_crash.c) if it is linked, as in debug
+ * builds, or else the system ROM */
+_fault_2  = DEFINED(ng_crash_2)  ? ng_crash_2  : 0xC00408;
+_fault_3  = DEFINED(ng_crash_3)  ? ng_crash_3  : 0xC0040E;
+_fault_4  = DEFINED(ng_crash_4)  ? ng_crash_4  : 0xC00414;
+_fault_5  = DEFINED(ng_crash_5)  ? ng_crash_5  : 0xC0041A;
+_fault_6  = DEFINED(ng_crash_6)  ? ng_crash_6  : 0xC0041A;
+_fault_7  = DEFINED(ng_crash_7)  ? ng_crash_7  : 0xC0041A;
+_fault_8  = DEFINED(ng_crash_8)  ? ng_crash_8  : 0xC0041A;
+_fault_9  = DEFINED(ng_crash_9)  ? ng_crash_9  : 0xC00420;
+_fault_10 = DEFINED(ng_crash_10) ? ng_crash_10 : 0xC00426;
+_fault_11 = DEFINED(ng_crash_11) ? ng_crash_11 : 0xC00426;
+_fault_15 = DEFINED(ng_crash_15) ? ng_crash_15 : 0xC0042C;
+_fault_24 = DEFINED(ng_crash_24) ? ng_crash_24 : 0xC00432;
+
 SECTIONS
 {
     .text :
     {
         /* crt0.o MUST be first - contains vector table at address 0 */
         KEEP(*/crt0.o(.text))
+        KEEP(*(.text.ng_crash_stubs))
         *(.text)
         *(.text.*)
         *(.rodata)

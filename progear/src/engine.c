@@ -27,6 +27,10 @@ static u8 g_paused_timer_mode = 0;
 static u8 g_frame_interval = 1;
 static u32 g_last_frame_start = 0;
 
+#if NG_DEBUG
+static u32 g_reported_lag = 0;
+#endif
+
 void (*_ng_raster_update)(void);
 void (*_ng_raster_clear)(void);
 
@@ -51,6 +55,9 @@ void NGEngineInit(void) {
     g_paused_timer_mode = 0;
     g_frame_interval = 1;
     g_last_frame_start = NGGetFrameCount();
+#if NG_DEBUG
+    g_reported_lag = ng_lag_count;
+#endif
 }
 
 void NGEngineSetFrameInterval(u8 vblanks) {
@@ -130,7 +137,15 @@ void NGEngineFrameStart(void) {
     NGPalFlushVBlank();
     _NGLightingCapture();
     NGVramQFlush();
+    _NGDebugUploaded();
     NGBiosSystemIO(); /* Coins and start buttons can wait until after the uploads */
+#if NG_DEBUG
+    if (ng_lag_count != g_reported_lag) {
+        g_reported_lag = ng_lag_count;
+        NG_LOG_ONCE("frame %lu came late. NGDebugDrawHUD() and NGDebugDrawProfile() show why",
+                    NGGetFrameCount());
+    }
+#endif
     if (g_active_menu && NGMenuNeedsDraw(g_active_menu)) {
         NGMenuDraw(g_active_menu);
     }
@@ -140,6 +155,8 @@ void NGEngineFrameStart(void) {
 }
 
 void NGEngineFrameEnd(void) {
+    _NGDebugEngineStart();
+
     // Advance the simulation and queue what changed on screen
     NGSceneUpdate();
     NGLightingUpdate();

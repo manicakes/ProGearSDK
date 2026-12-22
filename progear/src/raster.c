@@ -102,8 +102,10 @@ static Effect *resolve(NGRasterHandle handle) {
 }
 
 static Effect *add(Kind kind, u16 op, u16 address, s16 first, u8 step, u16 count) {
-    if (!list.capacity || !step || !count)
+    if (!list.capacity || !step || !count) {
+        NG_LOG("raster effect without lines, or without NGRasterInit()");
         return NULL;
+    }
     for (u8 i = 0; i < NG_RASTER_MAX; i++) {
         Effect *e = &effects[i];
         if (e->active)
@@ -128,6 +130,7 @@ static Effect *add(Kind kind, u16 op, u16 address, s16 first, u8 step, u16 count
         changed = 1;
         return e;
     }
+    NG_LOG("no raster effect: all %d are in use", NG_RASTER_MAX);
     return NULL;
 }
 
@@ -548,6 +551,7 @@ static void write_streams(Stream *streams, u8 count) {
             break;
         if (out >= limit) {
             is_full = 1;
+            NG_LOG_ONCE("raster effects need more commands: see NGRasterInit()");
             break;
         }
 
