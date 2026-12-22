@@ -33,9 +33,9 @@ say = @echo "  $(1)$(if $(2),	$(2))"
 NG_DEBUG ?= 0
 NG_OPT ?= -O2
 
-# GCC 14's fold-mem-offsets pass drops the offset of some stores through a stack
-# address, which overwrites the caller's return address. Older compilers do not
-# have the pass or the option.
+# GCC 14 to 16 can drop the offset of a store that copies from memory to memory
+# (fold-mem-offsets pass), which may overwrite the caller's return address. Older
+# compilers do not have the pass or the option.
 NG_CFLAGS_FIXES := $(shell $(CC) -fno-fold-mem-offsets -E -x c /dev/null >/dev/null 2>&1 \
                      && echo -fno-fold-mem-offsets)
 
