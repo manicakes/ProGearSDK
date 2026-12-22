@@ -97,6 +97,23 @@ typedef struct {
 } NGFrameBoxes;
 /** @} */
 
+/** @name Trimmed Frames */
+/** @{ */
+
+/**
+ * One frame of an asset with `trim: true`: the part that is not empty.
+ *
+ * The asset keeps its natural size. Position, anchor, flip and boxes refer to
+ * that, as if the frames were whole.
+ */
+typedef struct {
+    const u32 *tiles; /**< SCB1 entries, column by column */
+    s16 x, y;         /**< Its place in the whole frame, in pixels */
+    u8 columns;       /**< Sprites it needs */
+    u8 rows;          /**< Tiles in each */
+} NGFrameShape;
+/** @} */
+
 /** @name Visual Asset Structure */
 /** @{ */
 
@@ -112,7 +129,8 @@ typedef struct {
     u16 height_pixels;       /**< Natural height in pixels */
     u8 width_tiles;          /**< Width in 16x16 tiles */
     u8 height_tiles;         /**< Height in 16x16 tiles */
-    const u32 *tilemap;      /**< Pre-packed SCB1 entries: all frames, each column by column */
+    const u32 *tilemap;      /**< Pre-packed SCB1 entries: all frames, each column by column.
+                                  Trimmed frames have different lengths, see shapes */
     u8 bank;                 /**< P-ROM bank of the tilemap, if it is in one (ng_bank.h) */
     u8 palette;              /**< Default palette index */
     const u16 *palette_data; /**< Palette colors (16 entries), or NULL */
@@ -122,6 +140,11 @@ typedef struct {
     u8 anim_count;          /**< Number of animations (0 if static) */
     u16 frame_count;        /**< Total frames (1 if static) */
     u16 tiles_per_frame;    /**< Tiles per animation frame */
+
+    /* Trimmed frames (optional) */
+    const NGFrameShape *shapes; /**< One entry per frame, or NULL if all are whole */
+    u8 shape_columns;           /**< Columns of the widest one */
+    u8 shape_rows;              /**< Rows of the tallest one */
 
     /* Collision boxes (optional) */
     const NGBox *boxes;              /**< Flat box array, or NULL if none */

@@ -808,6 +808,42 @@ def pack_columns(tilemap, width, height, palette=None):
     return out
 
 
+MAX_TRIMMED_COLUMNS = 12    # See MAX_SIMPLE_COLS in graphic_internal.h
+MAX_TRIMMED_ROWS = 16
+
+
+def trim_axis(start, length, size):
+    """Tiles that cover pixels [start, start + length) of a frame that has size pixels.
+
+    Returns (first pixel, tiles). Whole tiles of the frame if they are not more than
+    needed, because other frames may then share them.
+    """
+    needed = (length + 15) // 16
+    aligned = start // 16 * 16
+    if (start + length - aligned + 15) // 16 == needed:
+        return aligned, needed
+    return min(start, size - needed * 16), needed
+
+
+def trim_frames(name, frames):
+    """Find the part of each frame that is not empty.
+
+    Returns [(x, y, columns, rows), ...] with x and y in pixels.
+    """
+    shapes = []
+    for number, frame in enumerate(frames):
+        x, y, w, h = opaque_bounds(frame) or (0, 0, 1, 1)
+        x, columns = trim_axis(x, w, frame.size[0])
+        y, rows = trim_axis(y, h, frame.size[1])
+        if columns > MAX_TRIMMED_COLUMNS or rows > MAX_TRIMMED_ROWS:
+            raise ProgearAssetsError(
+                f"Visual asset '{name}': frame {number} is {columns * 16}x{rows * 16} pixels "
+                f"without its border, trimmed frames can have {MAX_TRIMMED_COLUMNS * 16}x"
+                f"{MAX_TRIMMED_ROWS * 16}. Remove 'trim' or split it into two assets.")
+        shapes.append((x, y, columns, rows))
+    return shapes
+
+
 class TilePool:
     """Global C-ROM tile pool with exact, H/V/HV-flip, and empty-tile deduplication."""
 
@@ -1531,6 +1567,8 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
         raise ProgearAssetsError("Visual asset missing 'name' field")
 
     mode = asset_def.get('mode', 'standard')
+    if mode != 'standard' and asset_def.get('trim'):
+        raise ProgearAssetsError(f"Visual asset '{name}': 'trim' does not work with mode {mode}")
     if mode == 'highcolor':
         return process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry)
     if mode == 'normal_lit':
@@ -1647,13 +1685,30 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
     tilemap = []
     auto_anim_code = 1 if auto_anim == 4 else (2 if auto_anim == 8 else 0)
 
-    def extract_tile_2d(indexed, tx, ty):
+    def extract_tile_2d(indexed, tx, ty, x=0, y=0):
         return [
-            [indexed[(ty * 16 + py) * frame_width + (tx * 16 + px)] for px in range(16)]
+            [indexed[(y + ty * 16 + py) * frame_width + (x + tx * 16 + px)] for px in range(16)]
             for py in range(16)
         ]
 
-    if auto_anim:
+    shapes = None
+    if asset_def.get('trim'):
+        if auto_anim or is_tileset:
+            raise ProgearAssetsError(
+                f"Visual asset '{name}': 'trim' does not work with auto_anim and tilesets")
+        shapes = trim_frames(name, frames)
+
+    if shapes:
+        # Column by column already, because the frames have different heights
+        for frame, (x, y, columns, rows) in zip(frames, shapes):
+            indexed = index_frame_with_palette(frame, palette)
+            for tx in range(columns):
+                for ty in range(rows):
+                    tile = extract_tile_2d(indexed, tx, ty, x, y)
+                    tile_idx, h_flip, v_flip = tile_pool.add_tile(tile, dedup=allow_dedup)
+                    tilemap.append(pack_scb1_entry(tile_idx, h_flip, v_flip, 0))
+        out_frame_count = frame_count
+    elif auto_anim:
         # Hardware auto-animation: emit all frames for each tile position consecutively
         # at an auto_anim-aligned C-ROM index so LSPC cycles through them automatically.
         indexed_frames = [index_frame_with_palette(f, palette) for f in frames]
@@ -1692,6 +1747,7 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
         'palette_name': palette_name,
         'palette_idx': palette_idx,
         'tilemap': tilemap,
+        'shapes': shapes,
         'boxes': box_list,
         'frame_boxes': frame_box_list,
         'box_kinds': box_kinds,
@@ -2561,14 +2617,27 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         # of tiles, so in this order VBlank can copy them to VRAM as they are.
         palette_index = (palette_registry[palette_name]['index']
                          if palette_name is not None else None)
-        tilemap = pack_columns(asset['tilemap'], asset['width_tiles'], asset['height_tiles'],
-                               palette_index)
+        shapes = asset.get('shapes')
+        if shapes:
+            tilemap = pack_columns(asset['tilemap'], 1, 1, palette_index)
+        else:
+            tilemap = pack_columns(asset['tilemap'], asset['width_tiles'], asset['height_tiles'],
+                                   palette_index)
         c_lines.append(f"static const u32 _{name}_tilemap[]{in_bank(name)} = {{")
         for i in range(0, len(tilemap), 8):
             chunk = tilemap[i:i + 8]
             c_lines.append("    " + ", ".join(f"0x{t:08X}u" for t in chunk) + ",")
         c_lines.append("};")
         c_lines.append("")
+
+        if shapes:
+            c_lines.append(f"static const NGFrameShape _{name}_shapes[] = {{")
+            first = 0
+            for x, y, columns, rows in shapes:
+                c_lines.append(f"    {{ &_{name}_tilemap[{first}], {x}, {y}, {columns}, {rows} }},")
+                first += columns * rows
+            c_lines.append("};")
+            c_lines.append("")
 
         # Collision boxes in .c
         asset_boxes = asset.get('boxes') or []
@@ -2612,6 +2681,10 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append("    .anim_count = 0,")
         c_lines.append(f"    .frame_count = {asset['frame_count']},")
         c_lines.append(f"    .tiles_per_frame = {asset['tiles_per_frame']},")
+        if shapes:
+            c_lines.append(f"    .shapes = _{name}_shapes,")
+            c_lines.append(f"    .shape_columns = {max(s[2] for s in shapes)},")
+            c_lines.append(f"    .shape_rows = {max(s[3] for s in shapes)},")
         if asset_boxes:
             c_lines.append(f"    .boxes = _{name}_boxes,")
             c_lines.append(f"    .frame_boxes = _{name}_frame_boxes,")

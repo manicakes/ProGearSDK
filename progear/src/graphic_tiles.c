@@ -376,6 +376,42 @@ void _NGGraphicLoadFrame(const NGGraphic *g) {
     _NGVramQPutTiles(&block, changes_entries(g), g->frame_cost);
 }
 
+void _NGGraphicLoadShape(const NGGraphic *g) {
+    const NGFrameShape *shape = g->shape;
+    u8 columns = shape->columns;
+    u8 height = shape->rows;
+    u8 mirrored = g->flip & NG_GRAPHIC_FLIP_H;
+    NGVramQTileBlock block;
+    prepare_block(&block, g);
+    block.addr = (u16)(NG_SCB1_BASE + (g->hw_first << 6));
+    block.tiles = shape->tiles;
+    if (mirrored)
+        block.tiles += NGMulu16((u16)(columns - 1), height);
+
+    if (!(g->flip & NG_GRAPHIC_FLIP_V)) {
+        u8 changed = changes_entries(g);
+        block.stride = mirrored ? (s16)-height : (s16)height;
+        block.columns = columns;
+        block.rows = height;
+        _NGVramQPutTiles(&block, changed, NGVramQTilesCost(columns, height, changed));
+        return;
+    }
+
+    /* Upside down */
+    u8 prev = NGBankOpen(shape->tiles, g->bank);
+    u32 keep = 0xFFFF0000u | block.keep;
+    const u32 *src = block.tiles;
+    for (; columns; columns--) {
+        scb1_t *out = (scb1_t *)NGVramQRun(block.addr, 1, (u16)(height * 2));
+        src += height;
+        for (u8 row = height; row; row--)
+            *out++ = (*--src & keep) ^ block.change;
+        src += mirrored ? -(s16)height : (s16)height;
+        block.addr = (u16)(block.addr + 64);
+    }
+    NGBankClose(prev);
+}
+
 /**
  * Let VBlank copy the columns from the map.
  *

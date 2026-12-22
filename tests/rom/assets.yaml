@@ -34,6 +34,15 @@ visual_assets:
         hurt: auto
         body: [18, 80, 28, 46]
 
+  # The same without its empty border: every frame has another size
+  - name: boxer
+    source: ../../demos/showcase/assets/fighter.png
+    frame_size: [64, 128]
+    trim: true
+    palette: fighter
+    animations:
+      walk:  { frames: [0-15], speed: 3, loop: true }
+
   - name: bullet
     source: ../../demos/showcase/assets/bullet.png
     boxes:

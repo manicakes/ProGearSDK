@@ -226,6 +226,27 @@ class TestProgearAssets(unittest.TestCase):
             self.assertEqual(uniq, 2)
             self.assertEqual((ts_info["tilemap"][1] >> 16) & 0xFFFF, start_t + 1)
 
+    def test_trim(self):
+        """Trimmed frames cover what is not empty, with as few tiles as possible."""
+        self.assertEqual(progear_assets.trim_axis(0, 16, 64), (0, 1))
+        self.assertEqual(progear_assets.trim_axis(18, 10, 64), (16, 1))   # stays on the grid
+        self.assertEqual(progear_assets.trim_axis(10, 16, 64), (10, 1))   # one instead of two
+        self.assertEqual(progear_assets.trim_axis(62, 2, 64), (48, 1))
+        self.assertEqual(progear_assets.trim_axis(47, 17, 64), (32, 2))
+        for start in range(64):
+            for length in range(1, 65 - start):
+                first, tiles = progear_assets.trim_axis(start, length, 64)
+                self.assertTrue(0 <= first <= start and start + length <= first + tiles * 16 <= 64)
+
+        from PIL import Image
+        frames = [Image.new('RGBA', (64, 48)) for _ in range(3)]
+        frames[0].paste((255, 0, 0, 255), (30, 5, 35, 40))
+        frames[1].paste((255, 0, 0, 255), (0, 0, 64, 48))
+        self.assertEqual(progear_assets.trim_frames('x', frames),
+                         [(30, 0, 1, 3), (0, 0, 4, 3), (0, 0, 1, 1)])
+        with self.assertRaises(progear_assets.ProgearAssetsError):
+            progear_assets.trim_frames('x', [Image.new('RGBA', (208, 16), (1, 2, 3, 255))])
+
     def test_map_banks(self):
         """Maps fill the banks they may use, and those with a bank stay there."""
         kb = 1024

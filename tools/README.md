@@ -103,6 +103,24 @@ lighting_presets:
 
 Pre-baked presets are automatically initialized by `NGEngineInit()`.
 
+### Characters With Frames of Different Sizes
+
+Draw all frames of a character in cells of the same size, large enough for the widest
+pose, and set `trim: true`:
+
+```yaml
+visual_assets:
+  - name: hero
+    source: assets/hero.png
+    frame_size: [160, 128]
+    trim: true
+```
+
+The tool then leaves out the empty border of each frame. A standing pose takes only the
+sprites, the VBlank time and the ROM for what you see of it, while anchors, flips and
+collision boxes work as if the frames were whole. A trimmed frame can be 192 pixels
+wide and 256 high.
+
 ### Title and Soft DIPs
 
 The `game:` section fills in the settings block of the cartridge header. The

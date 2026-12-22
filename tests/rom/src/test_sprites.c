@@ -337,6 +337,42 @@ static void test_random(void) {
     RT_CHECK_EQ(missing, 0);
 }
 
+/* Y counts 512 lines, so the top of a tall graphic comes back at the bottom of
+ * the screen when it is far enough above it */
+static void test_tall(void) {
+    rt_case("tall graphics that scroll up do not come back");
+    rt_reset();
+    NGGraphicConfig config = {.width = 64, .height = 400, .layer = NG_GRAPHIC_LAYER_BACKGROUND};
+    for (u8 pass = 0; pass < 2; pass++) {
+        config.tile_mode = pass ? NG_GRAPHIC_TILE_INFINITE : NG_GRAPHIC_TILE_REPEAT;
+        NGGraphic *g = NGGraphicCreate(&config);
+        NGGraphicSetSource(g, &NGVisualAsset_fighter, NGVisualAsset_fighter.palette);
+        u16 wrong = 0;
+        for (s16 y = 0; y > -400; y = (s16)(y - 37)) {
+            for (u8 back = 0; back < 2; back++) {
+                s16 at = (s16)(y + back * 21); /* down again a bit */
+                NGGraphicSetPosition(g, 40, at);
+                if (pass)
+                    NGGraphicSetSourceOffset(g, (s16)(at / 2 + 200), 0);
+                show();
+                for (s16 line = 4; line < 224; line += 8) {
+                    s16 inside = (s16)(line - at);
+                    u32 tile = rt_graphic_tile_at(g, 60, line).tile;
+                    s16 col = pass ? (s16)(((60 - 40 + at / 2 + 200) >> 4) & 3) : 1;
+                    u32 want = (inside >= 0 && inside < 400)
+                                   ? rt_asset_tile(&NGVisualAsset_fighter, 0, (u16)col,
+                                                   (u16)((inside >> 4) & 7))
+                                   : 0;
+                    if (tile != want)
+                        wrong++;
+                }
+            }
+        }
+        RT_CHECK_EQ(wrong, 0);
+        NGGraphicDestroy(g);
+    }
+}
+
 int main(void) {
     NGEngineInit();
     test_capacity();
@@ -346,5 +382,6 @@ int main(void) {
     test_shrink();
     test_batch();
     test_random();
+    test_tall();
     rt_done();
 }

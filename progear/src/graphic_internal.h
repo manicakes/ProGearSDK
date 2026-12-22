@@ -63,6 +63,10 @@
  *  that X counts while a part of them is on screen */
 #define MAX_SIMPLE_COLS 12
 
+/** Graphics up to this many rows can not reach both ends of the 512 lines that Y
+ *  counts, and those with all 32 rows are the same at both */
+#define MAX_SIMPLE_ROWS 18
+
 struct NGGraphic {
     /* Bookkeeping */
     u8 index;
@@ -99,8 +103,12 @@ struct NGGraphic {
     const u16 *tilemap16;  /**< Terrain map, row-major */
     const u8 *tile_to_palette;
     u16 tile_to_palette_count;
-    u32 effective_base; /**< First tile of the current frame */
-    u8 bank;            /**< P-ROM bank of the maps, if they are in one */
+    u32 effective_base;         /**< First tile of the current frame */
+    u8 bank;                    /**< P-ROM bank of the maps, if they are in one */
+    const NGFrameShape *shapes; /**< Trimmed frames, or NULL */
+    const NGFrameShape *shape;  /**< The current one */
+    u8 shape_columns;           /**< Columns of the widest one */
+    u8 shape_rows;              /**< Rows of the tallest one */
     u16 anim_frame;
     u16 tiles_per_frame;
     u16 src_tiles_w;
@@ -115,6 +123,7 @@ struct NGGraphic {
     u8 num_rows;
     u8 simple;      /**< Moves with one X and one Y write: narrow, fixed height field */
     u8 whole;       /**< Shows whole frames of a packed map, which are one block in ROM */
+    u8 quick_shape; /**< Trimmed frames at full size: next_shape() can show them */
     u16 frame_cost; /**< Queue words for all its tiles */
     u16 pixels_w;   /**< Size on screen, not for terrain and rings */
     u16 pixels_h;
@@ -126,11 +135,15 @@ struct NGGraphic {
     u16 hw_first; /**< First sprite, 0 = has none */
     u8 hw_cols;
     u8 pad_rows;  /**< Blank rows below the graphic */
+    u8 cut_rows;  /**< Rows at its top that are blank, see cut_top() */
     u16 scb3;     /**< Y and height of the chains */
     u8 head;      /**< Sprite of the leftmost visible column */
     u8 shown;     /**< Visible columns */
     s16 head_x;   /**< X of the leftmost visible column */
     s16 second_x; /**< X of the second chain, if the ring wraps */
+    s16 offset_x; /**< From screen_x to the first column, for trimmed frames */
+    s16 offset_y;
+    const NGFrameShape *hw_shape; /**< The trimmed frame that the sprites show */
 
     /* Ring only: map columns and rows loaded into the sprites */
     s16 col_first, col_end;
@@ -197,6 +210,9 @@ static inline u8 ring_slot(const NGGraphic *g, s16 col) {
 
 /** Queue a frame of a graphic that has g->whole set. */
 void _NGGraphicLoadFrame(const NGGraphic *g);
+
+/** Queue the current trimmed frame of a graphic that has them. */
+void _NGGraphicLoadShape(const NGGraphic *g);
 
 /** Queue the tiles of columns [first, end) for the sprites that hold them. */
 void _NGGraphicLoadColumns(const NGGraphic *g, s16 first, s16 end);
