@@ -373,6 +373,78 @@ static void test_tall(void) {
     }
 }
 
+/* More sprites on a line than the hardware draws */
+static void test_flicker(void) {
+    NGActorHandle a[30];
+    u8 seen[30] = {0};
+    rt_case("too many sprites on a line");
+    rt_reset();
+    NGActorHandle player = NGActorCreate(&NGVisualAsset_fighter);
+    NGActorAddToScene(player, FIX(100), FIX(60), 255);
+    for (u8 i = 0; i < 30; i++) {
+        a[i] = NGActorCreate(&NGVisualAsset_ball); /* 2 columns */
+        NGActorAddToScene(a[i], FIX(i * 8), FIX(i < 27 ? 100 : 200), i);
+        NGActorSetFlicker(a[i], 1);
+        NGActorAnimPause(a[i]);
+    }
+    NGActorHandle wall[12];
+    for (u8 i = 0; i < 12; i++) {
+        wall[i] = NGActorCreate(&NGVisualAsset_fighter);
+        NGActorAddToScene(wall[i], FIX(i * 20), FIX(50 + i), 0);
+        NGActorAnimPause(wall[i]);
+    }
+    rt_frames(2);
+    u16 peak = 0, player_seen = 0, least = 0xFFFF;
+    for (u16 frame = 0; frame < 24; frame++) {
+        for (u8 i = 0; i < 30; i++)
+            NGActorMove(a[i], 0, (frame & 1) ? FIX(1) : FIX(-1));
+        rt_frames(1);
+        NGWaitVBlank();
+        NGVramQFlush();
+        rt_scan();
+        u16 load = rt_peak_load();
+        peak = (load > peak) ? load : peak;
+        least = (load < least) ? load : least;
+        for (u8 i = 0; i < 30; i++)
+            seen[i] = (u8)(seen[i] + (rt_actor_rows(a[i]) ? 1 : 0));
+        player_seen = (u16)(player_seen + (rt_actor_rows(player) ? 1 : 0));
+    }
+    RT_CHECK_EQ(peak, 96);
+    RT_CHECK(least > 90);
+    RT_CHECK_EQ(player_seen, 24);
+    /* 52 columns are solid, which leaves room for 22 of the 27 */
+    for (u8 i = 0; i < 30; i++) {
+        if (i < 27)
+            RT_CHECK(seen[i] >= 18 && seen[i] <= 21);
+        else
+            RT_CHECK_EQ(seen[i], 24); /* On lines with room */
+    }
+
+    rt_case("it ends when there is room again");
+    for (u8 i = 0; i < 8; i++)
+        NGActorSetVisible(wall[i], 0);
+    rt_frames(3);
+    rt_scan();
+    for (u8 i = 0; i < 30; i++)
+        RT_CHECK(rt_actor_rows(a[i]));
+    RT_CHECK_EQ(rt_peak_load(), 5 * 4 + 27 * 2);
+
+    NGEngineFrameStart();
+    for (u8 i = 0; i < 8; i++)
+        NGActorSetVisible(wall[i], 1);
+    NGEngineFrameEnd();
+    NGEngineFrameStart();
+    RT_TIME("frame with 43 graphics that has to choose", 0, NGEngineFrameEnd());
+    for (u8 i = 0; i < 30; i++)
+        NGActorSetFlicker(a[i], 0);
+    rt_frames(1);
+    NGEngineFrameStart();
+    RT_TIME("without", 0, NGEngineFrameEnd());
+    rt_frames(2);
+    rt_scan();
+    RT_CHECK_EQ(rt_peak_load(), 13 * 4 + 27 * 2);
+}
+
 int main(void) {
     NGEngineInit();
     test_capacity();
@@ -383,5 +455,6 @@ int main(void) {
     test_batch();
     test_random();
     test_tall();
+    test_flicker();
     rt_done();
 }

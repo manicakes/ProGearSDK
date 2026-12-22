@@ -372,6 +372,24 @@ void NGGraphicSetZOrder(NGGraphic *g, u8 z);
  */
 void NGGraphicSetLayer(NGGraphic *g, NGGraphicLayer layer);
 
+/**
+ * Let a graphic be left out of some frames when a line has too many sprites.
+ *
+ * The hardware draws 96 sprites on a line and drops the rest, which are those in
+ * front: UI, foreground, then the actors closest to the player. While a line has
+ * more, graphics with this setting take turns at being hidden, so that everything
+ * else is safe. They flicker, but all of them can be seen. Set it for enemies,
+ * bullets or debris, not for the player.
+ *
+ * Without any such graphic this costs nothing. Otherwise the engine counts the
+ * sprites in every frame, which takes about half a scanline for each graphic. It has no effect on graphics that repeat endlessly or
+ * are more than 32 tiles wide.
+ *
+ * @param g Graphic
+ * @param enabled 1 = may be left out
+ */
+void NGGraphicSetFlicker(NGGraphic *g, u8 enabled);
+
 /** @deprecated The columns of every graphic are chained. Does nothing. */
 void NGGraphicSetChainMode(NGGraphic *g, NGGraphicChainMode chain_mode);
 /** @} */

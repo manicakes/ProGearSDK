@@ -77,6 +77,7 @@ struct NGGraphic {
     u8 wanted; /**< Sprites it needs now (0 = hidden or off screen) */
 
     /* Requested by the game */
+    u8 flicker; /**< May be left out in turn with others, see graphic_lines.c */
     u8 visible;
     u8 pause_behavior;
     u8 pause_hidden; /**< Hidden by an engine pause */
@@ -137,6 +138,7 @@ struct NGGraphic {
     u8 pad_rows;  /**< Blank rows below the graphic */
     u8 cut_rows;  /**< Rows at its top that are blank, see cut_top() */
     u16 scb3;     /**< Y and height of the chains */
+    u8 left_out;  /**< Its sprites have no height, to make room on a line */
     u8 head;      /**< Sprite of the leftmost visible column */
     u8 shown;     /**< Visible columns */
     s16 head_x;   /**< X of the leftmost visible column */
@@ -152,6 +154,16 @@ struct NGGraphic {
     u8 anchor_slot; /**< ...and the sprite that holds it */
     s16 row_base;   /**< A map row that is in tile row 0 */
 };
+
+/** @name All graphics */
+/** @{ */
+extern NGGraphic _ng_graphics[NG_GRAPHIC_MAX];
+extern u8 _ng_graphic_flickers; /**< How many have flicker set */
+/** @} */
+
+static inline s16 scale_px(s16 px, u16 scale) {
+    return (scale == NG_GRAPHIC_SCALE_ONE) ? px : (s16)(NGMuls16(px, (s16)scale) >> 8);
+}
 
 static inline u16 pixels_to_tiles(u16 pixels) {
     return (u16)((pixels + TILE_SIZE - 1) >> TILE_SHIFT);
@@ -223,6 +235,11 @@ void _NGGraphicLoadRow(const NGGraphic *g, s16 row, s16 first, s16 end);
 /** Queue one tile of terrain that is loaded. */
 void _NGGraphicLoadTile(const NGGraphic *g, s16 col, s16 row);
 
+/* graphic_lines.c */
+
+/** Hide some of the graphics that may flicker while a line has too many sprites. */
+void _NGGraphicShareLines(void);
+
 /* sprite_batch.c */
 
 void _NGSpriteBatchSetBand(u16 first, u16 count);
@@ -232,7 +249,8 @@ void _NGSpriteBatchDraw(void);
 /** Mark the palettes of the batch in a bitmask. */
 void _NGSpriteBatchCollectPalettes(u8 *mask);
 
-/** Count batch sprites per scanline into a difference array. */
-void _NGSpriteBatchAddLoad(s16 *delta);
+/** Count batch sprites into a difference array of strips that are 1 << shift lines
+ *  high: added at the first strip, taken off after the last. */
+void _NGSpriteBatchAddLoad(s16 *delta, u8 shift);
 
 #endif /* GRAPHIC_INTERNAL_H */

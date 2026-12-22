@@ -1094,11 +1094,15 @@ void NGTilemapApplyDynLight2D(NGTilemapHandle handle, const NGDynLightWorld *wor
 
 void _NGTilemapSyncGraphics(void) {
     NGCameraView view;
-    _NGCameraGetView(&view);
+    u8 has_view = 0;
     for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
         Tilemap *tm = &tilemaps[i];
-        if (tm->active && tm->in_scene) {
-            sync_tilemap_graphic(tm, &view);
+        if (!tm->active || !tm->in_scene)
+            continue;
+        if (!has_view) {
+            _NGCameraGetView(&view);
+            has_view = 1;
         }
+        sync_tilemap_graphic(tm, &view);
     }
 }

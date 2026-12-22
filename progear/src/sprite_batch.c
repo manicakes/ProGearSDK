@@ -122,15 +122,17 @@ void _NGSpriteBatchCollectPalettes(u8 *mask) {
         _NGPaletteMaskSet(mask, (u8)(batch_scb1[i] >> 8));
 }
 
-void _NGSpriteBatchAddLoad(s16 *delta) {
+void _NGSpriteBatchAddLoad(s16 *delta, u8 shift) {
     for (u8 i = 0; i < drawn_count; i++) {
         s16 top = (s16)((496 - (batch_scb3[i] >> 7)) & 0x1FF);
-        s16 bottom = (s16)(top + TILE_SIZE);
-        if (bottom > 512) {
+        s16 bottom = (s16)(top + TILE_SIZE - 1);
+        if (bottom >= 512) {
             top = 0; /* partly above the screen */
             bottom = (s16)(bottom - 512);
         }
-        delta[top]++;
-        delta[(bottom > (s16)SCREEN_HEIGHT) ? (s16)SCREEN_HEIGHT : bottom]--;
+        if (bottom >= (s16)SCREEN_HEIGHT)
+            bottom = SCREEN_HEIGHT - 1;
+        delta[top >> shift]++;
+        delta[(bottom >> shift) + 1]--;
     }
 }

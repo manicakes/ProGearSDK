@@ -1096,6 +1096,12 @@ void NGActorSetScreenSpace(NGActorHandle handle, u8 enabled) {
     }
 }
 
+void NGActorSetFlicker(NGActorHandle handle, u8 enabled) {
+    Actor *actor = resolve_actor(handle);
+    if (actor)
+        NGGraphicSetFlicker(actor->graphic, enabled);
+}
+
 void _NGActorSyncGraphics(void) {
     static NGCameraView last_view;
     NGCameraView view;

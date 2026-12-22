@@ -107,6 +107,7 @@ static struct {
     u8 preset_step;
     u8 preset_again; /* Palettes joined that need the current step */
     u16 preset_frames;
+    u8 layer_count;
     fixed preset_position; /* In steps */
     fixed preset_speed;
 } g_lighting;
@@ -292,6 +293,7 @@ static LightingLayer *resolve_layer(NGLightingLayerHandle handle) {
 
 static void remove_layer(LightingLayer *layer) {
     layer->active = 0;
+    g_lighting.layer_count--;
     layer->gen = NGHandleNextGen(layer->gen);
     g_lighting.dirty = CHANGED_NOW;
 }
@@ -308,6 +310,7 @@ void NGLightingInit(void) {
         g_lighting.wanted[i] = 0;
         _ng_lighting_new_palettes[i] = 0;
     }
+    g_lighting.layer_count = 0;
     g_lighting.wanted_count = 0;
     g_lighting.count = 0;
     g_lighting.next = 0;
@@ -366,6 +369,7 @@ NGLightingLayerHandle NGLightingPush(u8 priority) {
             .saturation = FIX_ONE,
             .blend_mode = NG_LIGHTING_BLEND_NORMAL,
         };
+        g_lighting.layer_count++;
         return NGHandleMake(i, layer->gen);
     }
     return NG_LIGHTING_INVALID;
@@ -382,12 +386,7 @@ u8 NGLightingLayerActive(NGLightingLayerHandle handle) {
 }
 
 u8 NGLightingGetLayerCount(void) {
-    u8 count = 0;
-    for (u8 i = 0; i < NG_LIGHTING_MAX_LAYERS; i++) {
-        if (g_lighting.layers[i].active)
-            count++;
-    }
-    return count;
+    return g_lighting.layer_count;
 }
 
 void NGLightingSetTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b) {
@@ -843,7 +842,7 @@ void NGLightingUpdate(void) {
     if (!g_lighting.initialized)
         return;
 
-    for (u8 i = 0; i < NG_LIGHTING_MAX_LAYERS; i++) {
+    for (u8 i = 0; g_lighting.layer_count && i < NG_LIGHTING_MAX_LAYERS; i++) {
         LightingLayer *layer = &g_lighting.layers[i];
         if (!layer->active)
             continue;

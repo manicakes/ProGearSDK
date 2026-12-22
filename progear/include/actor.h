@@ -232,6 +232,13 @@ void NGActorSetPalette(NGActorHandle actor, u8 palette);
 void NGActorSetHFlip(NGActorHandle actor, u8 flip);
 void NGActorSetVFlip(NGActorHandle actor, u8 flip);
 void NGActorSetScreenSpace(NGActorHandle actor, u8 enabled);
+
+/**
+ * Let the actor flicker, in turn with others, while a line has more than the 96
+ * sprites that the hardware draws. Otherwise those in front disappear, whatever
+ * they are. See NGGraphicSetFlicker().
+ */
+void NGActorSetFlicker(NGActorHandle actor, u8 enabled);
 /** @} */
 
 /** @name Audio */

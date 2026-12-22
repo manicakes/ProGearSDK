@@ -26,7 +26,8 @@
  * words of the queue are free, so many at once do not cost a frame. */
 #define FRAME_RESERVE 256
 
-static NGGraphic graphics[NG_GRAPHIC_MAX];
+NGGraphic _ng_graphics[NG_GRAPHIC_MAX];
+#define graphics _ng_graphics
 static NGGraphic *by_index[NG_GRAPHIC_MAX]; /* saves multiplying by their size */
 static u8 graphics_initialized;
 
@@ -62,10 +63,6 @@ static const NGSpriteBands default_bands = {
 /* ============================================================
  * Size on screen
  * ============================================================ */
-
-static inline s16 scale_px(s16 px, u16 scale) {
-    return (scale == NG_GRAPHIC_SCALE_ONE) ? px : (s16)(NGMuls16(px, (s16)scale) >> 8);
-}
 
 /* Smallest n with n * scale >= value * scale-one, for value * 256 < 64K */
 static inline u16 divide_up(u32 value, u16 scale) {
@@ -137,11 +134,10 @@ static void update_extent(NGGraphic *g) {
     }
     g->pixels_w = (u16)scale_px((s16)(cols << TILE_SHIFT), g->scale_x);
     g->pixels_h = (u16)scale_px((s16)(rows << TILE_SHIFT), g->scale_y);
-    /* See sprite_height() for 16 rows */ g->simple =
-        (!g->ring && cols <= MAX_SIMPLE_COLS && (rows <= MAX_SIMPLE_ROWS || rows == MAX_ROWS) &&
-         (g->scale_y == NG_GRAPHIC_SCALE_ONE || rows != 16))
-            ? 1
-            : 0;
+    /* See height_field() for 16 rows */
+    u8 fixed_height = (g->scale_y == NG_GRAPHIC_SCALE_ONE || rows != 16) ? 1 : 0;
+    u8 one_place = (cols <= MAX_SIMPLE_COLS && (rows <= MAX_SIMPLE_ROWS || rows == MAX_ROWS));
+    g->simple = (!g->ring && one_place && fixed_height) ? 1 : 0;
     update_quick_shape(g);
 }
 
@@ -940,6 +936,7 @@ void NGGraphicSystemDraw(void) {
         g->dirty = 0;
         g->queued = 0;
     }
+    _NGGraphicShareLines();
 }
 
 void NGGraphicSystemInit(void) {
@@ -951,6 +948,7 @@ void NGGraphicSystemInit(void) {
         graphics[i].hw_first = 0;
         graphics[i].band = NO_BAND;
     }
+    _ng_graphic_flickers = 0;
     changed_count = 0;
     for (u8 i = 0; i < LAYER_COUNT; i++) {
         bands[i].count = 0;
@@ -972,6 +970,7 @@ void NGGraphicSystemReset(void) {
         graphics[i].hw_first = 0;
         graphics[i].band = NO_BAND;
     }
+    _ng_graphic_flickers = 0;
     changed_count = 0;
     for (u8 i = 0; i < LAYER_COUNT; i++) {
         bands[i].count = 0;
@@ -1021,6 +1020,8 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     g->band = NO_BAND;
     g->wanted = 0;
 
+    g->flicker = 0;
+    g->left_out = 0;
     g->visible = 1;
     g->pause_behavior = NG_PAUSE_KEEP;
     g->pause_hidden = 0;
@@ -1061,6 +1062,7 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
 void NGGraphicDestroy(NGGraphic *g) {
     if (!g || !g->active)
         return;
+    NGGraphicSetFlicker(g, 0);
     leave_band(g);
     g->active = 0;
 }
@@ -1372,6 +1374,16 @@ void NGGraphicSetZOrder(NGGraphic *g, u8 z) {
         bands_changed |= (u8)(1u << g->band);
 }
 
+void NGGraphicSetFlicker(NGGraphic *g, u8 enabled) {
+    if (!g || g->flicker == (enabled ? 1 : 0))
+        return;
+    if (g->left_out && g->hw_first)
+        NGVramQPut((u16)(NG_SCB3_BASE + g->hw_first), g->scb3);
+    g->left_out = 0;
+    g->flicker = enabled ? 1 : 0;
+    _ng_graphic_flickers = (u8)(_ng_graphic_flickers + (enabled ? 1 : -1));
+}
+
 void NGGraphicSetLayer(NGGraphic *g, NGGraphicLayer layer) {
     if (!g || g->layer == (u8)layer)
         return;
@@ -1484,57 +1496,4 @@ u8 NGGraphicGetRasterXInfo(const NGGraphic *g, NGGraphicRasterXInfo *info) {
         info->x[1] = g->second_x;
     }
     return 1;
-}
-
-/**
- * Peak number of sprites on any one scanline, for NGDebug.
- *
- * Each graphic adds its columns at its first line and takes them off after its
- * last, so one pass over the lines gives the sum.
- */
-void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
-    u32 storage[(SCREEN_HEIGHT + 2) / 2]; /* longs, to skip two empty lines at once */
-    s16 *delta = (s16 *)storage;
-    for (u16 i = 0; i < (SCREEN_HEIGHT + 2) / 2; i++)
-        storage[i] = 0;
-
-    for (u8 b = 0; b < LAYER_COUNT; b++) {
-        for (u8 i = 0; i < bands[b].count; i++) {
-            const NGGraphic *g = by_index[(u8)bands[b].order[i]];
-            if (g->band != b || !g->hw_first)
-                continue;
-            s16 top = 0;
-            s16 bottom = SCREEN_HEIGHT;
-            if (!g->terrain) {
-                u8 rows = g->shapes ? g->hw_shape->rows : g->num_rows;
-                top = (s16)(g->screen_y + g->offset_y);
-                bottom = (s16)(top + scale_px((s16)(rows * TILE_SIZE), g->scale_y));
-                if (top < 0)
-                    top = 0;
-                if (bottom > (s16)SCREEN_HEIGHT)
-                    bottom = SCREEN_HEIGHT;
-                if (top >= bottom)
-                    continue;
-            }
-            delta[top] = (s16)(delta[top] + g->shown);
-            delta[bottom] = (s16)(delta[bottom] - g->shown);
-        }
-    }
-    _NGSpriteBatchAddLoad(delta);
-
-    s16 peak = 0, load = 0;
-    u16 peak_line = 0;
-    for (u16 y = 0; y < SCREEN_HEIGHT; y = (u16)(y + 2)) {
-        if (storage[y >> 1] == 0)
-            continue;
-        for (u16 line = y; line < y + 2; line++) {
-            load = (s16)(load + delta[line]);
-            if (load > peak) {
-                peak = load;
-                peak_line = line;
-            }
-        }
-    }
-    *out_peak = (u16)peak;
-    *out_line = peak_line;
 }
