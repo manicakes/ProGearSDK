@@ -226,6 +226,8 @@ def write_mame(outdir, roms, name, title, year, manufacturer):
                  [rom_xml('c1.bin', roms['c1'], 0, 'load16_byte'),
                   rom_xml('c2.bin', roms['c2'], 1, 'load16_byte')]),
     ]
+    # MAME does not initialize the type of the board if the list has no "slot" feature. At
+    # random, it was one with copy protection, whose ROM banks never switch
     xml = f'''<?xml version="1.0"?>
 <!DOCTYPE softwarelist SYSTEM "softwarelist.dtd">
 <softwarelist name="neogeo" description="ProGearSDK build">
@@ -236,6 +238,7 @@ def write_mame(outdir, roms, name, title, year, manufacturer):
 		<sharedfeat name="release" value="MVS,AES"/>
 		<sharedfeat name="compatibility" value="MVS,AES"/>
 		<part name="cart" interface="neo_cart">
+			<feature name="slot" value="rom"/>
 {chr(10).join(areas)}
 		</part>
 	</software>

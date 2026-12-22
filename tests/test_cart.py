@@ -1,7 +1,9 @@
 """Host tests for tools/neo_cart.py."""
 
 import sys
+import tempfile
 import unittest
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'tools'))
@@ -99,6 +101,18 @@ class Sizes(unittest.TestCase):
             neo_cart.build_srom(b'', bytes(neo_cart.S_SIZE - neo_cart.S_TILES + 32))
         with self.assertRaises(neo_cart.CartError):
             neo_cart.build_vrom(bytes(neo_cart.V_MAX + 1))
+
+
+class SoftwareList(unittest.TestCase):
+    def test_board_type(self):
+        """Without it, MAME picks the type of the board at random (see write_mame)"""
+        roms = {key: bytes(16) for key in neo_cart.ROM_KEYS}
+        with tempfile.TemporaryDirectory() as directory:
+            neo_cart.write_mame(directory, roms, 'game', 'Game', '2024', 'Me')
+            tree = ElementTree.parse(Path(directory) / 'hash' / 'neogeo.xml')
+        part = tree.find('software/part')
+        self.assertEqual({f.get('name'): f.get('value') for f in part.findall('feature')},
+                         {'slot': 'rom'})
 
 
 if __name__ == '__main__':
