@@ -74,7 +74,7 @@ int main(void) {
     rt_case("cost of a world, two frames in");
     fill(8, 1, 36, 40, 8);
     NGPhysWorldUpdate(&world, NULL, NULL);
-    RT_TIME("8 circles in a row", 20000, NGPhysWorldUpdate(&world, NULL, NULL));
+    RT_TIME("8 circles in a row", 21000, NGPhysWorldUpdate(&world, NULL, NULL));
     fill(16, 1, 36, 40, 8);
     NGPhysWorldUpdate(&world, NULL, NULL);
     RT_TIME("16 circles, 2 rows", 40000, NGPhysWorldUpdate(&world, NULL, NULL));

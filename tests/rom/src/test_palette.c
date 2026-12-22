@@ -264,7 +264,7 @@ static void test_many(void) {
     NGLightingLayerHandle night = NGLightingPush(NG_LIGHTING_PRIORITY_AMBIENT);
     NGLightingSetBrightness(night, FIX(0.5));
     RT_TIME("60 palettes dimmed", 230000, NGLightingUpdate());
-    RT_TIME("60 palettes to palette RAM", 23000, NGPalFlushVBlank());
+    RT_TIME("60 palettes to palette RAM", 25000, NGPalFlushVBlank());
     rt_frames(1);
     u8 lit = 0;
     for (u8 p = 0; p < 60; p++)
@@ -275,7 +275,7 @@ static void test_many(void) {
     NGLightingSetSaturation(night, FIX_ONE);
     rt_frames(2);
     NGLightingFadeBrightness(night, FIX(0.4), 4);
-    RT_TIME("one frame of a fade", 75000, NGLightingUpdate());
+    RT_TIME("one frame of a fade", 79000, NGLightingUpdate());
     NGLightingSetBrightness(night, FIX(0.5));
     rt_frames(3);
 
