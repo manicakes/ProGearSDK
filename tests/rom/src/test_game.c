@@ -72,6 +72,62 @@ static void test_pool(void) {
         got++;
     RT_CHECK_EQ(got, NGPoolCapacity(last));
 
+    rt_case("going through a pool while it changes");
+    rt_reset();
+    cfg.capacity = 40;
+    NGPool pool;
+    RT_CHECK(NGPoolInit(&pool, &cfg));
+    Entity *all[40];
+    for (i = 0; i < 40; i++) {
+        all[i] = NGPoolSpawn(&pool);
+        all[i]->value = i;
+    }
+    RT_CHECK(NGPoolIsFull(&pool));
+    /* Each one that is a multiple of three takes itself and the next one away */
+    u16 visited = 0, visits = 0;
+    NG_POOL_FOREACH(Entity, e, &pool) {
+        visits++;
+        visited = (u16)(visited + e->value);
+        if (e->value % 3 == 0) {
+            u8 n = (u8)e->value;
+            NGPoolRetire(&pool, e);
+            if (n + 1 < 40)
+                NGPoolRetire(&pool, all[n + 1]);
+        }
+    }
+    RT_CHECK_EQ(visits, 27); /* 0 2 3 5 6 ... 38 39 */
+    RT_CHECK_EQ(visited, 39 * 40 / 2 - (1 + 37) * 13 / 2);
+    RT_CHECK_EQ(NGPoolCount(&pool), 13);
+    visits = 0;
+    NG_POOL_FOREACH(Entity, e, &pool) {
+        RT_CHECK_EQ(e->value % 3, 2);
+        visits++;
+    }
+    RT_CHECK_EQ(visits, 13);
+    /* Taken away twice, it does not count twice */
+    NGPoolRetire(&pool, all[0]);
+    RT_CHECK_EQ(NGPoolCount(&pool), 13);
+    /* New ones that get a later place are visited too */
+    u8 spawned = 0;
+    NG_POOL_FOREACH(Entity, e, &pool) {
+        if (e->value == 99)
+            continue;
+        Entity *extra = NGPoolSpawn(&pool);
+        if (extra) {
+            extra->value = 99;
+            spawned++;
+        }
+    }
+    RT_CHECK_EQ(NGPoolCount(&pool), 13 + spawned);
+    NGPoolRetireAll(&pool);
+    RT_CHECK_EQ(NGPoolCount(&pool), 0);
+    RT_CHECK(NGPoolFirst(&pool) == NULL);
+    for (i = 0; i < 40; i++)
+        RT_CHECK(NGPoolSpawn(&pool) != NULL);
+    RT_CHECK(NGPoolSpawn(&pool) == NULL);
+    cfg.capacity = 48;
+
+    rt_case("a pool without memory");
     static u32 memory[8];
     NGArena small;
     NGArenaInit(&small, memory, sizeof(memory));

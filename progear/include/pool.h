@@ -66,7 +66,7 @@
  * @{
  */
 
-/** Largest pool the liveness bitmap addresses. */
+/** Largest pool */
 #define NG_POOL_MAX_CAPACITY 64
 
 /**
@@ -74,11 +74,11 @@
  * game's own state struct rather than needing a separate allocation.
  */
 typedef struct {
-    u8 *data;              /**< capacity * stride bytes of entity storage */
+    u8 *data; /**< The slots: each has a header of two bytes and an entity */
+    u8 *end;
     NGActorHandle *actors; /**< One actor per slot, or NULL */
-    u32 alive[(NG_POOL_MAX_CAPACITY + 31) / 32];
-    u16 stride;
-    u16 inv_stride; /**< Ceil(65536 / stride) for divide-free slot_index */
+    u16 stride;            /**< Size of an entity */
+    u16 step;              /**< From one slot to the next */
     u8 capacity;
     u8 count;
 } NGPool;
@@ -187,17 +187,16 @@ void *NGPoolNext(const NGPool *pool, const void *entity);
 /**
  * Walk every live entity.
  *
- * The successor is captured before the body runs, so retiring the current
- * entity - or any other - mid-loop is safe.
+ * The body may retire the current entity or any other: those that are gone are not
+ * visited any more. Entities that it spawns are visited if they get a later slot.
  *
  * @param type Entity struct type
  * @param var Name to bind each entity to
  * @param pool Pool pointer
  */
-#define NG_POOL_FOREACH(type, var, pool)                                           \
-    for (type *var = (type *)NGPoolFirst(pool), *var##_next_ = (type *)0;          \
-         (var != (type *)0) && (var##_next_ = (type *)NGPoolNext((pool), var), 1); \
-         var = var##_next_)
+#define NG_POOL_FOREACH(type, var, pool)                            \
+    for (type *var = (type *)NGPoolFirst(pool); (var) != (type *)0; \
+         (var) = (type *)NGPoolNext((pool), (var)))
 /** @} */
 
 /** @} */ /* end of pool group */

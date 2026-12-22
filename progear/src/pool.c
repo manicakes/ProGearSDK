@@ -10,60 +10,28 @@
 
 #include "sdk_internal.h"
 
-/* Liveness is a bitmap rather than a per-slot flag: iteration can then skip a
- * whole word of dead slots at a time, which matters for pools that are mostly
- * empty most of the time - the usual case for bullets and effects. */
-static u8 slot_alive(const NGPool *pool, u8 index) {
-    return (pool->alive[index >> 5] >> (index & 31)) & 1u;
+/* In front of each entity. Walking the pool only has to add and test, there is no
+ * index to compute. */
+typedef struct {
+    u8 alive;
+    u8 index;
+} Slot;
+
+static inline Slot *slot_of(const void *entity) {
+    return (Slot *)(void *)((u8 *)(uintptr_t)entity - sizeof(Slot));
 }
 
-static void slot_set(NGPool *pool, u8 index) {
-    pool->alive[index >> 5] |= (u32)1u << (index & 31);
+static inline Slot *next_slot(const NGPool *pool, const Slot *slot) {
+    return (Slot *)(void *)((u8 *)(uintptr_t)slot + pool->step);
 }
 
-static void slot_clear(NGPool *pool, u8 index) {
-    pool->alive[index >> 5] &= ~((u32)1u << (index & 31));
-}
-
-static inline void *slot_data(const NGPool *pool, u8 index) {
-    return pool->data + (u16)((u16)index * pool->stride);
-}
-
-/* Compute slot index from entity pointer without software 32-bit division:
- * for stride in [2..1024] and index in [0..63], ((offset * inv_stride) >> 16)
- * is mathematically exact and compiles to a single 68000 MULU.W + SWAP. */
-static inline u8 slot_index(const NGPool *pool, const void *entity) {
-    u16 offset = (u16)((const u8 *)entity - pool->data);
-    if (pool->stride == 1)
-        return (u8)offset;
-    return (u8)(((u32)offset * (u32)pool->inv_stride) >> 16);
-}
-
-/* Find the first live slot at or after start_idx, skipping empty 32-bit bitmap
- * words in a single branch. Returns pool->capacity if no live slot remains. */
-static u8 find_next_alive(const NGPool *pool, u8 start_idx) {
-    u8 cap = pool->capacity;
-    if (start_idx >= cap)
-        return cap;
-
-    u8 word_idx = (u8)(start_idx >> 5);
-    u8 bit = (u8)(start_idx & 31);
-    u8 num_words = (u8)((cap + 31) >> 5);
-
-    while (word_idx < num_words) {
-        u32 word = pool->alive[word_idx] >> bit;
-        if (word != 0) {
-            u8 idx = (u8)((word_idx << 5) + bit);
-            while ((word & 1u) == 0) {
-                word >>= 1;
-                idx++;
-            }
-            return (idx < cap) ? idx : cap;
-        }
-        word_idx++;
-        bit = 0;
+static void add_slots(NGPool *pool, u8 count) {
+    while (count--) {
+        Slot *slot = (Slot *)(void *)pool->end;
+        slot->alive = 0;
+        slot->index = pool->capacity++;
+        pool->end += pool->step;
     }
-    return cap;
 }
 
 u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
@@ -80,30 +48,18 @@ u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
         return 0;
 
     pool->stride = cfg->stride;
-    if (cfg->stride == 1) {
-        pool->inv_stride = 0;
-    } else {
-        /* One-time setup division (16-bit dividend <= 66559): use hardware DIVU.W
-         * via u32 constant expression or single init compute */
-        u32 num = 65536u + (u32)cfg->stride - 1u;
-        u16 q, r;
-        NG_DIVU16(num, cfg->stride, q, r);
-        (void)r;
-        pool->inv_stride = q;
-    }
+    pool->step = (u16)(((cfg->stride + 1u) & ~1u) + sizeof(Slot));
     pool->capacity = 0; /* Nothing to spawn until there is memory */
     pool->count = 0;
     pool->actors = 0;
-    for (u8 i = 0; i < (NG_POOL_MAX_CAPACITY + 31) / 32; i++) {
-        pool->alive[i] = 0;
-    }
 
-    pool->data = (u8 *)NGArenaAlloc(cfg->arena, (u32)cfg->stride * cfg->capacity);
+    pool->data = (u8 *)NGArenaAlloc(cfg->arena, NGMulu16(pool->step, cfg->capacity));
+    pool->end = pool->data;
     if (!pool->data)
         return 0;
 
     if (!cfg->asset) {
-        pool->capacity = cfg->capacity;
+        add_slots(pool, cfg->capacity);
         return 1;
     }
 
@@ -119,7 +75,7 @@ u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
         if (a == NG_ACTOR_INVALID)
             return 0; /* Keep what we got */
         pool->actors[i] = a;
-        pool->capacity = (u8)(i + 1);
+        add_slots(pool, 1);
         NGActorSetAnchor(a, cfg->anchor);
         NGActorSetDepthFromY(a, cfg->depth_from_y);
         NGActorAddToScene(a, 0, 0, cfg->z);
@@ -132,54 +88,46 @@ void *NGPoolSpawn(NGPool *pool) {
     if (!pool || pool->count >= pool->capacity)
         return 0;
 
-    for (u8 i = 0; i < pool->capacity; i++) {
-        if (slot_alive(pool, i))
-            continue;
+    Slot *slot = (Slot *)(void *)pool->data;
+    while (slot->alive)
+        slot = next_slot(pool, slot);
 
-        void *entity = slot_data(pool, i);
-
-        /* Clear to a known state, then restore the actor binding so callers
-         * never have to remember to reattach it. */
-        memset(entity, 0, pool->stride);
-        if (pool->actors) {
-            *(NGActorHandle *)entity = pool->actors[i];
-            NGActorSetVisible(pool->actors[i], 1);
-        }
-
-        slot_set(pool, i);
-        pool->count++;
-        return entity;
+    /* Clear to a known state, then restore the actor binding so callers
+     * never have to remember to reattach it. */
+    void *entity = slot + 1;
+    memset(entity, 0, pool->stride);
+    if (pool->actors) {
+        *(NGActorHandle *)entity = pool->actors[slot->index];
+        NGActorSetVisible(pool->actors[slot->index], 1);
     }
-    return 0;
+    slot->alive = 1;
+    pool->count++;
+    return entity;
+}
+
+static void retire(NGPool *pool, Slot *slot) {
+    if (pool->actors)
+        NGActorSetVisible(pool->actors[slot->index], 0);
+    slot->alive = 0;
+    pool->count--;
 }
 
 void NGPoolRetire(NGPool *pool, void *entity) {
     if (!pool || !entity)
         return;
-
-    u8 i = slot_index(pool, entity);
-    if (i >= pool->capacity || !slot_alive(pool, i))
+    Slot *slot = slot_of(entity);
+    if ((u8 *)slot < pool->data || (u8 *)slot >= pool->end || !slot->alive)
         return;
-
-    if (pool->actors && pool->actors[i] != NG_ACTOR_INVALID) {
-        NGActorSetVisible(pool->actors[i], 0);
-    }
-    slot_clear(pool, i);
-    pool->count--;
+    retire(pool, slot);
 }
 
 void NGPoolRetireAll(NGPool *pool) {
     if (!pool)
         return;
-    for (u8 i = 0; i < pool->capacity; i++) {
-        if (!slot_alive(pool, i))
-            continue;
-        if (pool->actors && pool->actors[i] != NG_ACTOR_INVALID) {
-            NGActorSetVisible(pool->actors[i], 0);
-        }
-        slot_clear(pool, i);
+    for (Slot *slot = (Slot *)(void *)pool->data; pool->count; slot = next_slot(pool, slot)) {
+        if (slot->alive)
+            retire(pool, slot);
     }
-    pool->count = 0;
 }
 
 u8 NGPoolCount(const NGPool *pool) {
@@ -194,16 +142,25 @@ u8 NGPoolIsFull(const NGPool *pool) {
     return (pool && pool->count >= pool->capacity) ? 1 : 0;
 }
 
+/* The first live entity from a slot on */
+static inline void *find_alive(const NGPool *pool, const u8 *slot) {
+    const u8 *end = pool->end;
+    u16 step = pool->step;
+    for (; slot < end; slot += step) {
+        if (((const Slot *)(const void *)slot)->alive)
+            return (u8 *)(uintptr_t)slot + sizeof(Slot);
+    }
+    return 0;
+}
+
 void *NGPoolFirst(const NGPool *pool) {
     if (!pool || pool->count == 0)
         return 0;
-    u8 i = find_next_alive(pool, 0);
-    return (i < pool->capacity) ? slot_data(pool, i) : 0;
+    return find_alive(pool, pool->data);
 }
 
 void *NGPoolNext(const NGPool *pool, const void *entity) {
-    if (!pool || !entity || pool->count == 0)
+    if (!pool || !entity)
         return 0;
-    u8 i = find_next_alive(pool, (u8)(slot_index(pool, entity) + 1));
-    return (i < pool->capacity) ? slot_data(pool, i) : 0;
+    return find_alive(pool, (const u8 *)entity - sizeof(Slot) + pool->step);
 }
