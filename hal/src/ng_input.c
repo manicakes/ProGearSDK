@@ -26,13 +26,12 @@ typedef struct {
     u16 previous;
     u16 pressed;
     u16 released;
-    u16 hold_frames[NUM_BUTTONS];
-    u16 release_frames[NUM_BUTTONS];
+    u32 updates;
+    u32 up_until[NUM_BUTTONS]; /* The last update before a button went down */
     InputHistoryEntry history[NG_INPUT_HISTORY_LEN];
     u8 hist_head;
     u8 hist_count;
     u8 motion_count; /* Frames that belong to motions not used yet */
-    u8 timers_dirty;
 } InputState;
 
 static InputState g_input[2];
@@ -111,8 +110,9 @@ static void update_player_state(u8 player, u16 raw) {
 
     /* Push into circular input history */
     state->hist_head = (u8)((state->hist_head + 1u) & HISTORY_MASK);
-    state->history[state->hist_head].state = state->current;
-    state->history[state->hist_head].pressed = state->pressed;
+    InputHistoryEntry *entry = &state->history[state->hist_head];
+    entry->state = state->current;
+    entry->pressed = state->pressed;
     if (state->hist_count < NG_INPUT_HISTORY_LEN) {
         state->hist_count++;
     }
@@ -120,31 +120,12 @@ static void update_player_state(u8 player, u16 raw) {
         state->motion_count++;
     }
 
-    /* Fast path: idle controller with clean timers skips the 10-button loop */
-    if ((state->current | state->previous) != 0) {
-        for (int i = 0; i < NUM_BUTTONS; i++) {
-            u16 btn = BUTTON_BITS[i];
-
-            if (state->current & btn) {
-                if (state->hold_frames[i] < 0xFFFFu) {
-                    state->hold_frames[i]++;
-                }
-                state->release_frames[i] = 0;
-            } else {
-                if (state->released & btn) {
-                    state->release_frames[i] = state->hold_frames[i];
-                } else {
-                    state->release_frames[i] = 0;
-                }
-                state->hold_frames[i] = 0;
-            }
+    state->updates++;
+    if (state->pressed) {
+        for (u8 i = 0; i < NUM_BUTTONS; i++) {
+            if (state->pressed & BUTTON_BITS[i])
+                state->up_until[i] = state->updates - 1;
         }
-        state->timers_dirty = 1;
-    } else if (state->timers_dirty) {
-        for (int i = 0; i < NUM_BUTTONS; i++) {
-            state->release_frames[i] = 0;
-        }
-        state->timers_dirty = 0;
     }
 }
 
@@ -158,11 +139,9 @@ void NGInputReset(void) {
         state->hist_head = (u8)(NG_INPUT_HISTORY_LEN - 1u);
         state->hist_count = 0;
         state->motion_count = 0;
-        state->timers_dirty = 0;
-        for (int i = 0; i < NUM_BUTTONS; i++) {
-            state->hold_frames[i] = 0;
-            state->release_frames[i] = 0;
-        }
+        state->updates = 0;
+        for (int i = 0; i < NUM_BUTTONS; i++)
+            state->up_until[i] = 0;
         for (int i = 0; i < NG_INPUT_HISTORY_LEN; i++) {
             state->history[i].state = 0;
             state->history[i].pressed = 0;
@@ -437,18 +416,21 @@ s8 NGInputGetY(u8 player) {
     return y;
 }
 
+static u16 frames_down(const InputState *state, u16 button, u32 until) {
+    u32 frames = until - state->up_until[button_to_index(button)];
+    return (frames > 0xFFFFu) ? 0xFFFFu : (u16)frames;
+}
+
 u16 NGInputHeldFrames(u8 player, u16 button) {
-    if (player > 1)
+    if (player > 1 || !(g_input[player].current & button))
         return 0;
-    u8 idx = button_to_index(button);
-    return g_input[player].hold_frames[idx];
+    return frames_down(&g_input[player], button, g_input[player].updates);
 }
 
 u16 NGInputReleasedFrames(u8 player, u16 button) {
-    if (player > 1)
+    if (player > 1 || !(g_input[player].released & button))
         return 0;
-    u8 idx = button_to_index(button);
-    return g_input[player].release_frames[idx];
+    return frames_down(&g_input[player], button, g_input[player].updates - 1);
 }
 
 u8 NGSystemHeld(u16 buttons) {
