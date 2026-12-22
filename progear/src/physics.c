@@ -52,6 +52,10 @@ NGPhysWorldHandle NGPhysWorldCreate(void) {
     return &g_world;
 }
 
+void _NGPhysReset(void) {
+    g_world.active = 0;
+}
+
 void NGPhysWorldDestroy(NGPhysWorldHandle world) {
     if (world) {
         world->active = 0;

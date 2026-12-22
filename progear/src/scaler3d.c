@@ -58,25 +58,34 @@ u8 NG3DProject(const NG3DCamera *cam, s16 wx, s16 wy, s32 wz, u16 scale_256, NG3
         inv = (u16)(NGMulu16(inv, cam->focal) >> 8);
     }
 
-    s16 rx = (s16)(wx - cam->x);
-    s16 ry = (s16)(wy - cam->y);
+    /* 32 bits: an object far to the side must not wrap around into the picture */
+    s32 bx = (s32)wx - cam->x;
+    s32 by = (s32)wy - cam->y;
+    if (bx != (s16)bx || by != (s16)by) {
+        return 0;
+    }
 
     /* Optional camera roll/bank shear (zero trig, 2 hardware MULS.W) */
-    s16 bx = rx;
-    s16 by = ry;
     if (cam->roll != 0) {
         s16 r = cam->roll;
-        bx = (s16)(rx + (s16)(NGMuls16(ry, r) >> 7));
-        by = (s16)(ry - (s16)(NGMuls16(rx, r) >> 7));
+        s16 rx = (s16)bx;
+        s16 ry = (s16)by;
+        bx += NGMuls16(ry, r) >> 7;
+        by -= NGMuls16(rx, r) >> 7;
+        if (bx != (s16)bx || by != (s16)by) {
+            return 0;
+        }
     }
 
     /* Project into screen coordinates (+Y world maps to -Y screen) */
-    s16 sx = (s16)(cam->center_x + (s16)(NGMuls16(bx, (s16)inv) >> 8));
-    s16 sy = (s16)(cam->horizon_y - (s16)(NGMuls16(by, (s16)inv) >> 8));
+    s32 px = cam->center_x + (NGMuls16((s16)bx, (s16)inv) >> 8);
+    s32 py = cam->horizon_y - (NGMuls16((s16)by, (s16)inv) >> 8);
 
-    if (sx < -24 || sx > 344 || sy < -24 || sy > 248) {
+    if (px < -24 || px > 344 || py < -24 || py > 248) {
         return 0;
     }
+    s16 sx = (s16)px;
+    s16 sy = (s16)py;
 
     /* Compute hardware SCB2 shrink (16..255) from perspective inv * object scale */
     u32 sc = (scale_256 == 256) ? (u32)inv : (NGMulu16(inv, scale_256) >> 8);

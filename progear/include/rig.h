@@ -29,10 +29,11 @@
  * @{
  */
 
-#define NG_RIG_MAX_PARTS    24 /**< Max articulated parts in one NGRig */
-#define NG_RIG_NO_PARENT    -1 /**< Parent index for root-attached parts */
-#define NG_VERLET_MAX_NODES 16 /**< Max nodes in one NGVerletChain */
-#define NG_VERLET_SHIFT     4  /**< 12.4 fixed-point subpixel shift (16 units/px) */
+#define NG_RIG_MAX_PARTS     24   /**< Max articulated parts in one NGRig */
+#define NG_RIG_NO_PARENT     -1   /**< Parent index for root-attached parts */
+#define NG_VERLET_MAX_NODES  16   /**< Max nodes in one NGVerletChain */
+#define NG_VERLET_MAX_LENGTH 1000 /**< Max length of a chain at rest (pixels) */
+#define NG_VERLET_SHIFT      4    /**< 12.4 fixed-point subpixel shift (16 units/px) */
 
 /** Single articulated sprite part in a hierarchical rig */
 typedef struct NGRigPart {
@@ -60,7 +61,7 @@ typedef struct NGRig {
     u8 count;
 } NGRig;
 
-/** Single Verlet integration node (12.4 fixed-point pixel coordinates) */
+/** Single Verlet integration node (12.4 fixed-point, relative to the chain's origin) */
 typedef struct NGVerletNode {
     s16 x;     /**< Current X (px << 4) */
     s16 y;     /**< Current Y (px << 4) */
@@ -71,6 +72,8 @@ typedef struct NGVerletNode {
 /** Verlet rope / tail / cape chain */
 typedef struct NGVerletChain {
     NGVerletNode nodes[NG_VERLET_MAX_NODES];
+    s16 origin_x;  /**< World position (pixels) that nodes are relative to. It moves */
+    s16 origin_y;  /**< with the head, see NGVerletGetNode() */
     u8 count;      /**< Active node count (2..NG_VERLET_MAX_NODES) */
     u8 iterations; /**< Constraint relaxation iterations per update (default 2) */
     s16 seg_len;   /**< Rest distance between adjacent nodes (px << 4) */
@@ -159,14 +162,28 @@ void NGRigSolveIK2(s16 root_x, s16 root_y, s16 target_x, s16 target_y, s16 len1,
  * @param count       Number of nodes (clamped to 2..NG_VERLET_MAX_NODES)
  * @param start_x     Initial head X (pixels)
  * @param start_y     Initial head Y (pixels)
- * @param seg_len_px  Rest distance between consecutive nodes (pixels)
+ * @param seg_len_px  Rest distance between consecutive nodes (pixels). The whole chain can be
+ *                    up to NG_VERLET_MAX_LENGTH long, longer segments are shortened.
  * @param gravity_12_4 Downward gravity per frame in 12.4 fixed (e.g. 4 = 0.25 px/f^2)
  */
 void NGVerletInit(NGVerletChain *chain, u8 count, s16 start_x, s16 start_y, u8 seg_len_px,
                   s16 gravity_12_4);
 
-/** Pin node 0 (the head) to a world pixel position. */
+/**
+ * Pin node 0 (the head) to a world pixel position.
+ * The rest of the chain follows with the next updates. If the head jumps further
+ * than NG_VERLET_MAX_LENGTH, the whole chain moves with it.
+ */
 void NGVerletPinHead(NGVerletChain *chain, s16 x_px, s16 y_px);
+
+/**
+ * Get the world position of a node, to attach something to it.
+ * @param chain Verlet chain
+ * @param node  Node (0 = head)
+ * @param x_px  Receives X (pixels)
+ * @param y_px  Receives Y (pixels)
+ */
+void NGVerletGetNode(const NGVerletChain *chain, u8 node, s16 *x_px, s16 *y_px);
 
 /** Apply an instantaneous velocity impulse to all free nodes (12.4 fixed). */
 void NGVerletImpulse(NGVerletChain *chain, s16 vx_12_4, s16 vy_12_4);

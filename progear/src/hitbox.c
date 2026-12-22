@@ -56,15 +56,6 @@ u8 NGActorBoxCount(NGActorHandle actor, u8 kinds) {
     return n;
 }
 
-static inline void resolve_box_ctx(const NGActorBoxSnap *ctx, const NGBox *b, NGRect *out) {
-    s16 local_x = ctx->h_flip ? (s16)(ctx->width_px - b->x - (s16)b->w) : b->x;
-    s16 local_y = ctx->v_flip ? (s16)(ctx->height_px - b->y - (s16)b->h) : b->y;
-    out->x = (s16)(ctx->origin_x + local_x);
-    out->y = (s16)(ctx->origin_y + local_y);
-    out->w = b->w;
-    out->h = b->h;
-}
-
 u8 NGActorGetBox(NGActorHandle actor, u8 kinds, u8 index, NGRect *out) {
     NGActorBoxSnap ctx;
     if (!out || !_NGActorGetBoxSnap(actor, kinds, &ctx))
@@ -77,7 +68,7 @@ u8 NGActorGetBox(NGActorHandle actor, u8 kinds, u8 index, NGRect *out) {
         if (!(boxes[i].kind & kinds))
             continue;
         if (seen == index) {
-            resolve_box_ctx(&ctx, &boxes[i], out);
+            _NGResolveBox(&ctx, &boxes[i], out);
             return 1;
         }
         seen++;
@@ -129,11 +120,11 @@ u8 NGActorOverlap(NGActorHandle a, u8 kinds_a, NGActorHandle b, u8 kinds_b, NGRe
     for (u8 i = 0; i < count_a; i++) {
         if (!(boxes_a[i].kind & kinds_a))
             continue;
-        resolve_box_ctx(&ctx_a, &boxes_a[i], &ra);
+        _NGResolveBox(&ctx_a, &boxes_a[i], &ra);
         for (u8 j = 0; j < count_b; j++) {
             if (!(boxes_b[j].kind & kinds_b))
                 continue;
-            resolve_box_ctx(&ctx_b, &boxes_b[j], &rb);
+            _NGResolveBox(&ctx_b, &boxes_b[j], &rb);
             if (NGRectOverlap(&ra, &rb, out))
                 return 1;
         }
@@ -181,11 +172,11 @@ static u8 strike_against_ctx(const NGActorBoxSnap *atk_ctx, const NGActorBoxSnap
     for (u8 i = 0; i < atk_count; i++) {
         if (!(atk_boxes[i].kind & NG_BOX_HIT))
             continue;
-        resolve_box_ctx(atk_ctx, &atk_boxes[i], &ra);
+        _NGResolveBox(atk_ctx, &atk_boxes[i], &ra);
         for (u8 j = 0; j < def_count; j++) {
             if (!(def_boxes[j].kind & kind))
                 continue;
-            resolve_box_ctx(def_ctx, &def_boxes[j], &rb);
+            _NGResolveBox(def_ctx, &def_boxes[j], &rb);
             if (!NGRectOverlap(&ra, &rb, &ov))
                 continue;
             if (hit) {

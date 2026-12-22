@@ -31,6 +31,7 @@ typedef struct {
     InputHistoryEntry history[NG_INPUT_HISTORY_LEN];
     u8 hist_head;
     u8 hist_count;
+    u8 motion_count; /* Frames that belong to motions not used yet */
     u8 timers_dirty;
 } InputState;
 
@@ -115,6 +116,9 @@ static void update_player_state(u8 player, u16 raw) {
     if (state->hist_count < NG_INPUT_HISTORY_LEN) {
         state->hist_count++;
     }
+    if (state->motion_count < NG_INPUT_HISTORY_LEN) {
+        state->motion_count++;
+    }
 
     /* Fast path: idle controller with clean timers skips the 10-button loop */
     if ((state->current | state->previous) != 0) {
@@ -153,6 +157,7 @@ void NGInputReset(void) {
         state->released = 0;
         state->hist_head = (u8)(NG_INPUT_HISTORY_LEN - 1u);
         state->hist_count = 0;
+        state->motion_count = 0;
         state->timers_dirty = 0;
         for (int i = 0; i < NUM_BUTTONS; i++) {
             state->hold_frames[i] = 0;
@@ -312,8 +317,8 @@ u8 NGInputCheckMotion(u8 player, NGInputMotion motion, u8 facing_right, u8 windo
 
     const InputState *state = &g_input[player];
     u8 count = window_frames;
-    if (count > state->hist_count) {
-        count = state->hist_count;
+    if (count > state->motion_count) {
+        count = state->motion_count;
     }
     if (count < 3) {
         return 0;
@@ -375,6 +380,13 @@ u8 NGInputCheckMotion(u8 player, NGInputMotion motion, u8 facing_right, u8 windo
     return 0;
 }
 
+void NGInputConsumeMotion(u8 player) {
+    if (player > 1) {
+        return;
+    }
+    g_input[player].motion_count = 0;
+}
+
 u16 NGInputGetHistory(u8 player, u8 frames_ago) {
     if (player > 1) {
         return 0;
@@ -394,6 +406,7 @@ void NGInputClearHistory(u8 player) {
     InputState *state = &g_input[player];
     state->hist_head = (u8)(NG_INPUT_HISTORY_LEN - 1u);
     state->hist_count = 0;
+    state->motion_count = 0;
     for (u8 i = 0; i < NG_INPUT_HISTORY_LEN; i++) {
         state->history[i].state = 0;
         state->history[i].pressed = 0;

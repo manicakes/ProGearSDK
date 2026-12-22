@@ -207,6 +207,18 @@ void NGInputConsumeBuffer(u8 player, u16 button);
  * Check if the player completed a directional fighting-game motion within
  * the last window_frames frames.
  *
+ * This stays 1 while the motion is within the window, so that the button of a
+ * special move may come a few frames later. Call NGInputConsumeMotion() when the
+ * move starts, or one motion starts it again and again. Dashes are 1 only in the
+ * frame of the second tap.
+ *
+ * @code
+ * if (NGInputPressed(player, NG_BTN_A) && NGInputCheckMotion(player, NG_MOTION_QCF, right, 12)) {
+ *     NGInputConsumeMotion(player);
+ *     start_fireball();
+ * }
+ * @endcode
+ *
  * @param player        Player index
  * @param motion        Motion to test (NG_MOTION_*)
  * @param facing_right  Non-zero if character faces right, 0 if facing left (mirrors L/R)
@@ -214,6 +226,14 @@ void NGInputConsumeBuffer(u8 player, u16 button);
  * @return 1 if motion was completed within the window, 0 otherwise
  */
 u8 NGInputCheckMotion(u8 player, NGInputMotion motion, u8 facing_right, u8 window_frames);
+
+/**
+ * Forget the directions entered so far, so that they start no other move.
+ * Buffered button presses stay.
+ *
+ * @param player Player index
+ */
+void NGInputConsumeMotion(u8 player);
 
 /**
  * Read a historical raw button state from the ring buffer.

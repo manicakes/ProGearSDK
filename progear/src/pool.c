@@ -91,7 +91,7 @@ u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
         (void)r;
         pool->inv_stride = q;
     }
-    pool->capacity = cfg->capacity;
+    pool->capacity = 0; /* Nothing to spawn until there is memory */
     pool->count = 0;
     pool->actors = 0;
     for (u8 i = 0; i < (NG_POOL_MAX_CAPACITY + 31) / 32; i++) {
@@ -102,8 +102,10 @@ u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
     if (!pool->data)
         return 0;
 
-    if (!cfg->asset)
+    if (!cfg->asset) {
+        pool->capacity = cfg->capacity;
         return 1;
+    }
 
     pool->actors = (NGActorHandle *)NGArenaAlloc(cfg->arena, sizeof(NGActorHandle) * cfg->capacity);
     if (!pool->actors)
@@ -114,11 +116,10 @@ u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg) {
      * sprite indices that would force neighbouring graphics to redraw. */
     for (u8 i = 0; i < cfg->capacity; i++) {
         NGActorHandle a = NGActorCreate(cfg->asset);
+        if (a == NG_ACTOR_INVALID)
+            return 0; /* Keep what we got */
         pool->actors[i] = a;
-        if (a == NG_ACTOR_INVALID) {
-            pool->capacity = i; /* keep what we got; the rest stay unusable */
-            return i > 0;
-        }
+        pool->capacity = (u8)(i + 1);
         NGActorSetAnchor(a, cfg->anchor);
         NGActorSetDepthFromY(a, cfg->depth_from_y);
         NGActorAddToScene(a, 0, 0, cfg->z);

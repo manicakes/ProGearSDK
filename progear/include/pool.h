@@ -113,7 +113,8 @@ typedef struct {
  *
  * @param pool Pool to initialise
  * @param cfg Configuration
- * @return 1 on success, 0 if the arena or actor pool is exhausted
+ * @return 1 on success, 0 if the arena or actor pool is exhausted. The pool then
+ *         works with the slots it got, see NGPoolCapacity().
  */
 u8 NGPoolInit(NGPool *pool, const NGPoolConfig *cfg);
 

@@ -211,6 +211,22 @@ static void test_input_buffer_and_history(void) {
     ASSERT_EQ(NGInputGetHistory(NG_PLAYER_1, 16), 0, "History[16] out of range returns 0");
 }
 
+static void test_motion_window(void) {
+    const u16 qcf[] = {NG_BTN_DOWN, NG_BTN_DOWN | NG_BTN_RIGHT, NG_BTN_RIGHT};
+    NGInputReset();
+    feed_seq(NG_PLAYER_1, qcf, 3);
+    NGInputInject(NG_PLAYER_1, NG_BTN_A);
+    ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 1,
+              "The button may come after the motion");
+    NGInputConsumeMotion(NG_PLAYER_1);
+    ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 0, "A used motion is gone");
+    NGInputInject(NG_PLAYER_1, NG_BTN_A);
+    ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 0, "It stays gone");
+    ASSERT_EQ(NGInputBufferedPress(NG_PLAYER_1, NG_BTN_A, 4), 1, "Buffered buttons are kept");
+    feed_seq(NG_PLAYER_1, qcf, 3);
+    ASSERT_EQ(NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, 1, 12), 1, "The next motion counts");
+}
+
 static void test_input_motions(void) {
     /* QCF facing right: D -> DF -> F (+ A button on final frame) */
     NGInputReset();
@@ -345,6 +361,7 @@ int main(void) {
     test_rand();
     test_input_queries_and_timers();
     test_input_buffer_and_history();
+    test_motion_window();
     test_input_motions();
 
     if (g_failures > 0) {

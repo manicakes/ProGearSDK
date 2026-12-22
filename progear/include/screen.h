@@ -16,7 +16,11 @@
  * By default (NGScreenSetAutoCleanup(1)), transitioning between screens runs
  * the outgoing screen's cleanup callback and then automatically resets the
  * scene, lighting, fix layer, queued palettes, camera, active menu, pause
- * state, and ng_arena_state so screens never leak sprites or stale state.
+ * state, raster lists, the built-in physics world and ng_arena_state so screens
+ * never leak sprites or stale state. Interrupt handlers go back to what they
+ * were when NGScreenStart() was called: a handler the game set before that stays,
+ * and one that a screen set ends with it. Sound plays on: stop it in the cleanup
+ * callback if it should end.
  */
 
 #ifndef NG_SCREEN_H
@@ -65,7 +69,7 @@ typedef void (*NGScreenCleanupFn)(void);
  * @param id      Screen id (1..NG_SCREEN_MAX-1; 0 is reserved for NG_SCREEN_ID_NONE)
  * @param name    Display name, or NULL
  * @param init    Init function (required)
- * @param update  Update function (required)
+ * @param update  Update function, or NULL for a screen that never changes
  * @param cleanup Cleanup function, or NULL if none needed
  */
 void NGScreenRegister(u8 id, const char *name, NGScreenInitFn init, NGScreenUpdateFn update,

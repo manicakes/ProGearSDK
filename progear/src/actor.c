@@ -489,8 +489,10 @@ u8 _NGActorGetBoxSnap(NGActorHandle handle, u8 kinds, NGActorBoxSnap *out) {
 
     out->asset = asset;
     out->fb = fb;
-    out->origin_x = (s16)(FIX_INT(actor->x) - actor->anchor_x);
-    out->origin_y = (s16)(FIX_INT(actor->y) - actor->anchor_y);
+    out->origin_x = (s16)(FIX_INT(actor->x) - _NGScalePixels(actor->anchor_x, actor->scale_x));
+    out->origin_y = (s16)(FIX_INT(actor->y) - _NGScalePixels(actor->anchor_y, actor->scale_y));
+    out->scale_x = actor->scale_x;
+    out->scale_y = actor->scale_y;
     out->width_px = (s16)asset->width_pixels;
     out->height_px = (s16)asset->height_pixels;
     out->h_flip = actor->h_flip;

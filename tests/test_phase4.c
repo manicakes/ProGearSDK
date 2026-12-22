@@ -332,8 +332,10 @@ static void test_rig_fk_ik_and_verlet(void) {
         NGVerletPinHead(&chain, (s16)(160 + f), 80);
         NGVerletUpdate(&chain);
     }
-    ASSERT_EQ(chain.nodes[0].x >> NG_VERLET_SHIFT, 179, "Verlet pinned head tracks anchor X");
-    ASSERT_EQ(chain.nodes[0].y >> NG_VERLET_SHIFT, 80, "Verlet pinned head tracks anchor Y");
+    s16 head_x, head_y;
+    NGVerletGetNode(&chain, 0, &head_x, &head_y);
+    ASSERT_EQ(head_x, 179, "Verlet pinned head tracks anchor X");
+    ASSERT_EQ(head_y, 80, "Verlet pinned head tracks anchor Y");
     /* Verify segment length constraint stays near rest length (10px = 160 in 12.4) */
     s16 seg_dx = (s16)((chain.nodes[1].x - chain.nodes[0].x) >> NG_VERLET_SHIFT);
     s16 seg_dy = (s16)((chain.nodes[1].y - chain.nodes[0].y) >> NG_VERLET_SHIFT);
@@ -350,6 +352,67 @@ static void test_rig_fk_ik_and_verlet(void) {
     ASSERT_EQ(stub_batch[0].sh, 14, "Verlet head sprite uses head_shrink_h");
     ASSERT_EQ(stub_batch[6].sh, 7, "Verlet tip sprite tapers to tail_shrink_h");
     ASSERT_EQ(stub_batch[6].pal, 21, "Verlet tip sprite uses tip_pal");
+}
+
+/* A rope works the same wherever in the world it hangs */
+static void test_verlet_far_away(void) {
+    static const s16 places[][2] = {{160, 80}, {5000, 300}, {-9000, 100}};
+    s16 shape[3][2];
+    for (u8 p = 0; p < 3; p++) {
+        NGVerletChain chain;
+        s16 x = places[p][0], y = places[p][1];
+        NGVerletInit(&chain, 8, x, y, 10, 6);
+        NGVerletImpulse(&chain, 32, 0);
+        for (s16 f = 0; f < 60; f++) {
+            NGVerletPinHead(&chain, (s16)(x + f * 40), y);
+            NGVerletUpdate(&chain);
+        }
+        s16 head_x, head_y, tail_x, tail_y;
+        NGVerletGetNode(&chain, 0, &head_x, &head_y);
+        NGVerletGetNode(&chain, 7, &tail_x, &tail_y);
+        ASSERT_EQ(head_x, x + 59 * 40, "Rope head X");
+        ASSERT_EQ(head_y, y, "Rope head Y");
+        shape[p][0] = (s16)(tail_x - head_x);
+        shape[p][1] = (s16)(tail_y - head_y);
+        ASSERT_EQ(shape[p][0], shape[0][0], "Rope shape X does not depend on the place");
+        ASSERT_EQ(shape[p][1], shape[0][1], "Rope shape Y does not depend on the place");
+    }
+
+    /* A jump of the head takes the rope along */
+    NGVerletChain chain;
+    NGVerletInit(&chain, 4, 0, 0, 10, 6);
+    NGVerletPinHead(&chain, 20000, -300);
+    s16 x, y;
+    NGVerletGetNode(&chain, 3, &x, &y);
+    ASSERT_EQ(x, 20000, "Rope follows a jump, X");
+    ASSERT_EQ(y, -270, "Rope follows a jump, Y");
+}
+
+static void test_ik_far_target(void) {
+    angle_t a1, a2;
+    NGRigSolveIK2(0, 0, 2000, 300, 40, 40, 1, &a1, &a2);
+    ASSERT_EQ(a1, NGAtan2(300, 2000), "Reaching for something far away points at it");
+    ASSERT_EQ(a2, a1, "with a straight limb");
+}
+
+/* Things far to the side must not appear on the screen */
+static void test_scaler3d_far_aside(void) {
+    NG3DCamera cam;
+    NG3DCameraInit(&cam, 92);
+    NG3DProjected p;
+    u16 seen = 0;
+    for (s32 x = 2000; x <= 32000; x += 250) {
+        for (s32 z = 8; z < 255; z += 7) {
+            seen += NG3DProject(&cam, (s16)x, 20, z, 256, &p);
+            seen += NG3DProject(&cam, (s16)-x, 20, z, 256, &p);
+        }
+    }
+    cam.x = -20000;
+    seen += NG3DProject(&cam, 32000, 20, 40, 256, &p);
+    cam.roll = 32;
+    cam.x = 0;
+    seen += NG3DProject(&cam, 30000, 20, 100, 256, &p);
+    ASSERT_EQ(seen, 0, "No phantoms from objects far to the side");
 }
 
 static void test_scaler3d_and_flipbook(void) {
@@ -453,6 +516,9 @@ int main(void) {
     test_copper_abi_and_builder();
     test_dynlight_normal_shading();
     test_rig_fk_ik_and_verlet();
+    test_verlet_far_away();
+    test_ik_far_target();
+    test_scaler3d_far_aside();
     test_scaler3d_and_flipbook();
 
     if (g_failures > 0) {

@@ -236,12 +236,12 @@ void NGDebugDrawBoxes(NGActorHandle actor, u8 kinds) {
         if (!(b->kind & kinds))
             continue;
 
-        s16 local_x = snap.h_flip ? (s16)(snap.width_px - b->x - (s16)b->w) : b->x;
-        s16 local_y = snap.v_flip ? (s16)(snap.height_px - b->y - (s16)b->h) : b->y;
-        s16 left = (s16)(snap.origin_x + local_x - view.x);
-        s16 top = (s16)(snap.origin_y + local_y - view.y);
-        s16 right = _NGScalePixels((s16)(left + (s16)b->w), view.scale);
-        s16 bottom = _NGScalePixels((s16)(top + (s16)b->h), view.scale);
+        NGRect box;
+        _NGResolveBox(&snap, b, &box);
+        s16 left = (s16)(box.x - view.x);
+        s16 top = (s16)(box.y - view.y);
+        s16 right = _NGScalePixels((s16)(left + (s16)box.w), view.scale);
+        s16 bottom = _NGScalePixels((s16)(top + (s16)box.h), view.scale);
         left = _NGScalePixels(left, view.scale);
         top = _NGScalePixels(top, view.scale);
 

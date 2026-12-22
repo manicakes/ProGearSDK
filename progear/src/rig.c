@@ -157,22 +157,12 @@ void NGRigSolveIK2(s16 root_x, s16 root_y, s16 target_x, s16 target_y, s16 len1,
     s16 dx = (s16)(target_x - root_x);
     s16 dy = (s16)(target_y - root_y);
 
-    /* Clamp vector components to keep dx*dx + dy*dy comfortably in u32 */
-    if (dx > 512)
-        dx = 512;
-    else if (dx < -512)
-        dx = -512;
-    if (dy > 512)
-        dy = 512;
-    else if (dy < -512)
-        dy = -512;
-
     angle_t base_angle = NGAtan2((fixed)dy, (fixed)dx);
     u32 dist_sq = (u32)NGMuls16(dx, dx) + (u32)NGMuls16(dy, dy);
     u16 dist = NGSqrt(dist_sq);
 
-    s16 max_reach = (s16)(len1 + len2);
-    if ((s16)dist >= max_reach) {
+    u16 max_reach = (u16)(len1 + len2);
+    if (dist >= max_reach) {
         *out_a1 = base_angle;
         *out_a2 = base_angle;
         return;
@@ -239,6 +229,15 @@ void NGRigSolveIK2(s16 root_x, s16 root_y, s16 target_x, s16 target_y, s16 len1,
  * Verlet Physics Chain (12.4 Fixed-Point)
  * ============================================================ */
 
+/* The origin follows once the head is this far away (pixels). Nodes can then be
+ * another NG_VERLET_MAX_LENGTH away without leaving the range of 12.4 numbers. */
+#define ORIGIN_RANGE 512
+
+/* Longest segment by number of nodes, NG_VERLET_MAX_LENGTH / (nodes - 1) */
+static const u8 max_segment[NG_VERLET_MAX_NODES + 1] = {
+    255, 255, 255, 255, 255, 250, 200, 166, 142, 125, 111, 100, 90, 83, 76, 71, 66,
+};
+
 void NGVerletInit(NGVerletChain *chain, u8 count, s16 start_x, s16 start_y, u8 seg_len_px,
                   s16 gravity_12_4) {
     if (!chain) {
@@ -249,6 +248,11 @@ void NGVerletInit(NGVerletChain *chain, u8 count, s16 start_x, s16 start_y, u8 s
     else if (count > NG_VERLET_MAX_NODES)
         count = NG_VERLET_MAX_NODES;
 
+    /* More would overflow 12.4 numbers */
+    u8 max_len = max_segment[count];
+    if (seg_len_px > max_len)
+        seg_len_px = max_len;
+
     chain->count = count;
     chain->iterations = 2;
     chain->seg_len = (s16)((s16)seg_len_px << NG_VERLET_SHIFT);
@@ -256,27 +260,74 @@ void NGVerletInit(NGVerletChain *chain, u8 count, s16 start_x, s16 start_y, u8 s
     chain->wind_x = 0;
     chain->damping = 15;
     chain->_pad = 0;
+    chain->origin_x = start_x;
+    chain->origin_y = start_y;
 
-    s16 fx = (s16)(start_x << NG_VERLET_SHIFT);
-    s16 fy = (s16)(start_y << NG_VERLET_SHIFT);
+    s16 y = 0;
     for (u8 i = 0; i < count; i++) {
-        chain->nodes[i].x = fx;
-        chain->nodes[i].y = (s16)(fy + (s16)NGMuls16((s16)i, chain->seg_len));
-        chain->nodes[i].old_x = chain->nodes[i].x;
-        chain->nodes[i].old_y = chain->nodes[i].y;
+        chain->nodes[i].x = 0;
+        chain->nodes[i].y = y;
+        chain->nodes[i].old_x = 0;
+        chain->nodes[i].old_y = y;
+        y = (s16)(y + chain->seg_len);
     }
+}
+
+/* Keep the nodes where they are while the origin moves by (dx, dy) */
+static void move_origin(NGVerletChain *chain, s16 dx, s16 dy) {
+    s16 fx = (s16)((u16)dx << NG_VERLET_SHIFT);
+    s16 fy = (s16)((u16)dy << NG_VERLET_SHIFT);
+    chain->origin_x = (s16)(chain->origin_x + dx);
+    chain->origin_y = (s16)(chain->origin_y + dy);
+    for (u8 i = 0; i < chain->count; i++) {
+        NGVerletNode *n = &chain->nodes[i];
+        n->x = (s16)(n->x - fx);
+        n->y = (s16)(n->y - fy);
+        n->old_x = (s16)(n->old_x - fx);
+        n->old_y = (s16)(n->old_y - fy);
+    }
+}
+
+static inline u8 beyond(s16 v, s16 limit) {
+    return v > limit || v < -limit;
 }
 
 void NGVerletPinHead(NGVerletChain *chain, s16 x_px, s16 y_px) {
     if (!chain || chain->count == 0) {
         return;
     }
-    s16 fx = (s16)(x_px << NG_VERLET_SHIFT);
-    s16 fy = (s16)(y_px << NG_VERLET_SHIFT);
+    s16 x = (s16)(x_px - chain->origin_x);
+    s16 y = (s16)(y_px - chain->origin_y);
+    s16 head_x = (s16)(chain->nodes[0].x >> NG_VERLET_SHIFT);
+    s16 head_y = (s16)(chain->nodes[0].y >> NG_VERLET_SHIFT);
+
+    if (beyond((s16)(x - head_x), NG_VERLET_MAX_LENGTH) ||
+        beyond((s16)(y - head_y), NG_VERLET_MAX_LENGTH)) {
+        /* A jump, not a movement: take all nodes along */
+        chain->origin_x = (s16)(x_px - head_x);
+        chain->origin_y = (s16)(y_px - head_y);
+        x = head_x;
+        y = head_y;
+    } else if (beyond(x, ORIGIN_RANGE) || beyond(y, ORIGIN_RANGE)) {
+        move_origin(chain, x, y);
+        x = 0;
+        y = 0;
+    }
+
+    s16 fx = (s16)(x << NG_VERLET_SHIFT);
+    s16 fy = (s16)(y << NG_VERLET_SHIFT);
     chain->nodes[0].x = fx;
     chain->nodes[0].y = fy;
     chain->nodes[0].old_x = fx;
     chain->nodes[0].old_y = fy;
+}
+
+void NGVerletGetNode(const NGVerletChain *chain, u8 node, s16 *x_px, s16 *y_px) {
+    if (!chain || node >= chain->count || !x_px || !y_px) {
+        return;
+    }
+    *x_px = (s16)(chain->origin_x + (chain->nodes[node].x >> NG_VERLET_SHIFT));
+    *y_px = (s16)(chain->origin_y + (chain->nodes[node].y >> NG_VERLET_SHIFT));
 }
 
 void NGVerletImpulse(NGVerletChain *chain, s16 vx_12_4, s16 vy_12_4) {
@@ -419,8 +470,8 @@ void NGVerletDrawBatch(const NGVerletChain *chain, s16 cam_x, s16 cam_y, u32 bod
         }
         u8 sv = (u8)((((u16)sh + 1u) << 4) - 1u);
 
-        s16 px = (s16)(chain->nodes[i].x >> NG_VERLET_SHIFT);
-        s16 py = (s16)(chain->nodes[i].y >> NG_VERLET_SHIFT);
+        s16 px = (s16)(chain->origin_x + (chain->nodes[i].x >> NG_VERLET_SHIFT));
+        s16 py = (s16)(chain->origin_y + (chain->nodes[i].y >> NG_VERLET_SHIFT));
         s16 half_w = (s16)((sh + 1u) >> 1);
         s16 half_h = (s16)((sv + 1u) >> 5);
         s16 sx = (s16)(px - cam_x - half_w);

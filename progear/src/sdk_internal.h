@@ -22,6 +22,7 @@
 #include <ng_math.h>
 #include "actor.h"
 #include "graphic.h"
+#include "hitbox.h"
 #include "parallax.h"
 #include "tilemap.h"
 
@@ -148,17 +149,44 @@ typedef struct {
     const NGFrameBoxes *fb;
     s16 origin_x;
     s16 origin_y;
-    s16 width_px;
+    s16 width_px; /* At full scale */
     s16 height_px;
+    u16 scale_x;
+    u16 scale_y;
     u8 h_flip;
     u8 v_flip;
 } NGActorBoxSnap;
+
+/** World rectangle of a box. Its edges are scaled, so that boxes that touch still do. */
+static inline void _NGResolveBox(const NGActorBoxSnap *snap, const NGBox *b, NGRect *out) {
+    s16 left = snap->h_flip ? (s16)(snap->width_px - b->x - (s16)b->w) : b->x;
+    s16 top = snap->v_flip ? (s16)(snap->height_px - b->y - (s16)b->h) : b->y;
+    s16 right = (s16)(left + (s16)b->w);
+    s16 bottom = (s16)(top + (s16)b->h);
+    if ((snap->scale_x & snap->scale_y) != 256) {
+        left = _NGScalePixels(left, snap->scale_x);
+        right = _NGScalePixels(right, snap->scale_x);
+        top = _NGScalePixels(top, snap->scale_y);
+        bottom = _NGScalePixels(bottom, snap->scale_y);
+    }
+    out->x = (s16)(snap->origin_x + left);
+    out->y = (s16)(snap->origin_y + top);
+    out->w = (u16)(right - left);
+    out->h = (u16)(bottom - top);
+}
 
 /** Resolve actor handle once and populate box snapshot if any requested kind is present */
 u8 _NGActorGetBoxSnap(NGActorHandle actor, u8 kinds, NGActorBoxSnap *out);
 
 /** Destroy all active actors (called by NGSceneReset) */
 void _NGActorDestroyAll(void);
+
+/* ------------------------------------------------------------------------ */
+/* Physics internals                                                        */
+/* ------------------------------------------------------------------------ */
+
+/** Free the built-in world. Weak: NULL in a game without physics */
+void _NGPhysReset(void) __attribute__((weak));
 
 /* ------------------------------------------------------------------------ */
 /* Parallax internals                                                       */

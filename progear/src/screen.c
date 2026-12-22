@@ -14,7 +14,10 @@
 #include <ng_color.h>
 #include <ng_copper.h>
 #include <ng_fix.h>
+#include <ng_interrupt.h>
 #include <ng_palette.h>
+
+#include "sdk_internal.h"
 
 typedef struct {
     const char *name;
@@ -27,6 +30,11 @@ static NGScreenEntry g_screens[NG_SCREEN_MAX];
 static u8 g_current = NG_SCREEN_ID_NONE;
 static u8 g_auto_cleanup = 1;
 
+/* Interrupt handlers that the game set before its first screen: they stay */
+static NGInterruptHandler g_game_vblank;
+static NGInterruptHandler g_game_timer;
+static u8 g_game_timer_mode;
+
 /* Registration order for listing screens */
 static u8 g_order[NG_SCREEN_MAX];
 static u8 g_count;
@@ -37,7 +45,10 @@ void NGScreenRegister(u8 id, const char *name, NGScreenInitFn init, NGScreenUpda
         return;
     }
 
-    if (!g_screens[id].update && g_count < NG_SCREEN_MAX) {
+    if (!init) {
+        return;
+    }
+    if (!g_screens[id].init && g_count < NG_SCREEN_MAX) {
         g_order[g_count++] = id;
     }
 
@@ -70,12 +81,28 @@ void NGScreenStart(u8 id) {
     if (id == NG_SCREEN_ID_NONE || id >= NG_SCREEN_MAX || !g_screens[id].init) {
         return;
     }
+    g_game_vblank = NGInterruptGetVBlankHandler();
+    g_game_timer = NGInterruptGetTimerHandler();
+    g_game_timer_mode = NGTimerGetMode();
     g_current = id;
     g_screens[id].init();
 }
 
+/* Before the rest of the clean-up, because handlers use what it clears */
+static void restore_handlers(void) {
+    NGCopperDisable();
+    NGInterruptSetVBlankHandler(g_game_vblank);
+    if (NGInterruptGetTimerHandler() != g_game_timer || NGTimerGetMode() != g_game_timer_mode) {
+        NGTimerDisable();
+        NGInterruptSetTimerHandler(g_game_timer);
+        if (g_game_timer_mode) {
+            NGTimerEnableMode(g_game_timer_mode);
+        }
+    }
+}
+
 void NGScreenUpdate(void) {
-    if (g_current == NG_SCREEN_ID_NONE) {
+    if (g_current == NG_SCREEN_ID_NONE || !g_screens[g_current].update) {
         return;
     }
 
@@ -93,7 +120,10 @@ void NGScreenUpdate(void) {
 
     if (g_auto_cleanup) {
         NGEngineResume();
-        NGCopperDisable();
+        restore_handlers();
+        if (_NGPhysReset) {
+            _NGPhysReset();
+        }
         NGEngineSetActiveMenu(0);
         NGDebugClearBoxes();
         NGDebugSetEnabled(0);

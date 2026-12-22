@@ -19,6 +19,9 @@
  * the same code serve a fighting game's parry, a shmup's graze window and a
  * racer's kerb sensor.
  *
+ * Boxes follow the actor: its anchor, flips and NGActorSetScale(). Camera zoom
+ * changes only the picture, not the boxes.
+ *
  * Typical use, once per frame, from the attacker's side:
  * @code
  * if (NGActorHasBox(hero, NG_BOX_HIT)) {           // cheap: one mask test
