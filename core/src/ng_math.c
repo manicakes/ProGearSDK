@@ -169,16 +169,65 @@ fixed NGSqrtFix(fixed x) {
     return ((fixed)root) << (FIX_SHIFT / 2);
 }
 
+/**
+ * Length of (ax, ay) after shifting both right until they fit 15 bits, which
+ * keeps the most precision that 16-bit multiplies allow. The length has the
+ * same scale; shift it left by *shift to get back.
+ */
+static u16 scaled_length(u32 *ax, u32 *ay, u8 *shift) {
+    u32 largest = *ax | *ay;
+    u8 s = 0;
+    while (largest >= 0x800000u) {
+        largest >>= 8;
+        s = (u8)(s + 8);
+    }
+    while (largest >= 0x8000u) {
+        largest >>= 1;
+        s++;
+    }
+    *ax >>= s;
+    *ay >>= s;
+    *shift = s;
+    return NGSqrt(NGMulu16((u16)*ax, (u16)*ax) + NGMulu16((u16)*ay, (u16)*ay));
+}
+
 fixed NGVec2Length(NGVec2 v) {
-    fixed len_sq = NGVec2LengthSq(v);
-    return NGSqrtFix(len_sq);
+    u32 ax = (u32)FIX_ABS(v.x), ay = (u32)FIX_ABS(v.y);
+    u8 shift;
+    u32 len = scaled_length(&ax, &ay, &shift);
+    /* The diagonal of the largest vectors does not fit a fixed value */
+    return (len > (0x7FFFFFFFu >> shift)) ? 0x7FFFFFFF : (fixed)(len << shift);
+}
+
+/* component / length as 16.16. component <= length < 65536, so the quotient of
+ * the shifted value fits the 16 bits that DIVU delivers. */
+static fixed unit_component(u32 component, u16 length, fixed sign) {
+    u32 num = component << 15;
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    __asm__("divu.w %[len], %[num]" : [num] "+d"(num) : [len] "d"(length) : "cc");
+    num &= 0xFFFFu;
+#else
+    num /= length;
+#endif
+    fixed result = (fixed)(num << 1);
+    return (sign < 0) ? -result : result;
+}
+
+fixed NGVec2Split(NGVec2 v, NGVec2 *direction) {
+    u32 ax = (u32)FIX_ABS(v.x), ay = (u32)FIX_ABS(v.y);
+    u8 shift;
+    u16 len = scaled_length(&ax, &ay, &shift);
+    if (len == 0) {
+        *direction = (NGVec2){0, 0};
+        return 0;
+    }
+    direction->x = unit_component(ax, len, v.x);
+    direction->y = unit_component(ay, len, v.y);
+    return ((u32)len > (0x7FFFFFFFu >> shift)) ? 0x7FFFFFFF : (fixed)((u32)len << shift);
 }
 
 NGVec2 NGVec2Normalize(NGVec2 v) {
-    fixed len = NGVec2Length(v);
-    if (len == 0)
-        return (NGVec2){0, 0};
-    /* Single reciprocal + two hardware FIX_MUL instead of two divisions */
-    fixed inv_len = NGFixDiv(FIX_ONE, len);
-    return (NGVec2){FIX_MUL(v.x, inv_len), FIX_MUL(v.y, inv_len)};
+    NGVec2 direction;
+    NGVec2Split(v, &direction);
+    return direction;
 }

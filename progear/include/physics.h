@@ -118,6 +118,7 @@ typedef struct NGPhysWorld {
     NGTilemapHandle tilemap; /**< Optional tilemap for automatic body-vs-tile collision */
 
     NGBody bodies[NG_PHYS_MAX_BODIES]; /**< Body pool */
+    u8 order[NG_PHYS_MAX_BODIES];      /**< Body indices from left to right (internal) */
 } NGPhysWorld;
 
 /** World handle */
@@ -223,6 +224,8 @@ void NGPhysWorldReset(NGPhysWorldHandle world);
 /**
  * Update physics simulation.
  * Call once per frame.
+ *
+ * Two static bodies are not tested against each other unless one is a trigger.
  * @param world World handle
  * @param callback Collision callback (can be NULL)
  * @param callback_data User data for callback

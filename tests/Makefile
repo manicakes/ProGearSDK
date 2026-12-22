@@ -1,12 +1,17 @@
 # Host unit tests for ProGearSDK
 
+all: test
+
 HOST_CC ?= cc
 HOST_CFLAGS = -Wall -Wextra -Werror -Wno-int-to-pointer-cast -std=c11 -I../core/include -I../hal/include -I../progear/include
 BUILD_DIR = build
 
+HEADERS := $(wildcard ../core/include/*.h ../hal/include/*.h ../progear/include/*.h ../progear/src/*.h)
+SOURCES = $(wildcard *.c)
+$(patsubst %.c,$(BUILD_DIR)/%,$(SOURCES)): $(HEADERS)
+
 .PHONY: all test clean format format-check
 
-all: test
 
 $(BUILD_DIR):
 	@mkdir -p $(BUILD_DIR)
@@ -38,7 +43,6 @@ test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(B
 clean:
 	rm -rf $(BUILD_DIR)
 
-SOURCES = $(wildcard *.c)
 format:
 	@clang-format -i $(SOURCES)
 	@echo "Host tests: formatted"

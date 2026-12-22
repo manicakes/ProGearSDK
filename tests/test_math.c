@@ -10,6 +10,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 
 #ifndef __CPPCHECK__
@@ -137,11 +138,124 @@ static void test_physics_collisions(void) {
     ASSERT_TRUE(col.penetration > FIX(5), "circle inside AABB has positive penetration");
 }
 
+static void test_distances(void) {
+    /* Every distance across a full-size map, where 16.16 squares overflow */
+    static const int offsets[] = {0,   1,   40,  127, 128,  180,  181,
+                                  182, 255, 256, 400, 1000, 5000, 32000};
+    const int n = (int)(sizeof(offsets) / sizeof(offsets[0]));
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            NGVec2 v = {FIX(offsets[i]), -FIX(offsets[j])};
+            double exact = hypot(offsets[i], offsets[j]);
+            fixed got = NGVec2Length(v);
+            if (exact < 32767.0)
+                ASSERT_TRUE(fabs(got / 65536.0 - exact) <= exact / 16000.0 + 0.001, "length");
+            else
+                ASSERT_TRUE(got == 0x7FFFFFFF, "length saturates");
+
+            ASSERT_TRUE(NGVec2LengthSq(v) >= 0, "squared length never goes negative");
+            if (exact < 181.0)
+                ASSERT_NEAR(NGVec2LengthSq(v), (fixed)(exact * exact * 65536.0 + 0.5), 4,
+                            "lengthsq");
+
+            static const int limits[] = {1, 16, 100, 200, 300, 600, 3000};
+            for (int k = 0; k < 7; k++) {
+                if (fabs(exact - limits[k]) > 1.0)
+                    ASSERT_TRUE(NGVec2IsWithin(v, FIX(limits[k])) == (exact < limits[k]), "within");
+            }
+
+            NGVec2 dir;
+            fixed split = NGVec2Split(v, &dir);
+            ASSERT_TRUE(split == got, "split length");
+            if (exact > 0) {
+                ASSERT_NEAR(dir.x, (fixed)(offsets[i] / exact * 65536.0), 16, "direction x");
+                ASSERT_NEAR(dir.y, (fixed)(-offsets[j] / exact * 65536.0), 16, "direction y");
+            }
+        }
+    }
+    NGVec2 tiny = NGVec2Normalize((NGVec2){3, 4});
+    ASSERT_NEAR(tiny.x, FIX(0.6), 16, "even the smallest vectors have a direction");
+    ASSERT_NEAR(tiny.y, FIX(0.8), 16, "even the smallest vectors have a direction");
+}
+
+typedef struct {
+    int count;
+    int seen[NG_PHYS_MAX_BODIES][NG_PHYS_MAX_BODIES];
+    NGPhysWorld *world;
+} PairLog;
+
+static void log_pair(NGCollision *col, void *user) {
+    PairLog *log = (PairLog *)user;
+    int a = (int)(col->body_a - log->world->bodies);
+    int b = (int)(col->body_b - log->world->bodies);
+    ASSERT_TRUE(a < b, "body_a is the older body");
+    log->seen[a][b]++;
+    log->count++;
+}
+
+static void test_far_apart_circles_do_not_collide(void) {
+    NGPhysWorld world;
+    NGPhysWorldInit(&world);
+    NGBodyHandle a = NGPhysBodyCreateCircle(&world, 0, 0, FIX(8));
+    NGBodyHandle b = NGPhysBodyCreateCircle(&world, 0, 0, FIX(8));
+    NGBodyHandle box = NGPhysBodyCreateAABB(&world, 0, 0, FIX(8), FIX(8));
+    for (int d = 17; d < 4000; d++) {
+        NGPhysBodySetPos(b, FIX(d), 0);
+        NGPhysBodySetPos(box, 0, FIX(d));
+        ASSERT_TRUE(!NGPhysTestCollision(a, b, NULL), "circles apart");
+        ASSERT_TRUE(!NGPhysTestCollision(a, box, NULL), "circle and box apart");
+    }
+
+    NGPhysWorldInit(&world);
+    a = NGPhysBodyCreateCircle(&world, 0, 0, FIX(300));
+    b = NGPhysBodyCreateCircle(&world, FIX(400), FIX(400), FIX(300));
+    NGCollision col;
+    ASSERT_TRUE(NGPhysTestCollision(a, b, &col), "very large circles touch");
+    ASSERT_NEAR(col.penetration, (fixed)((600.0 - 565.685) * 65536.0), 4000, "large penetration");
+}
+
+static void test_broadphase_finds_every_pair(void) {
+    static PairLog log;
+    static NGPhysWorld world;
+    unsigned seed = 12345;
+    for (int round = 0; round < 200; round++) {
+        NGPhysWorldInit(&world);
+        log.world = &world;
+        /* Triggers stay where they are put, so pairs can be predicted */
+        for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
+            seed = seed * 1103515245u + 12345u;
+            fixed x = (fixed)((seed >> 8) % (400u << 16)) - FIX(100);
+            seed = seed * 1103515245u + 12345u;
+            fixed y = (fixed)((seed >> 8) % (200u << 16)) - FIX(50);
+            NGBodyHandle b = (i & 1) ? NGPhysBodyCreateCircle(&world, x, y, FIX(5 + (i % 13)))
+                                     : NGPhysBodyCreateAABB(&world, x, y, FIX(9), FIX(2 + (i % 7)));
+            NGPhysBodySetFlags(b, NG_BODY_TRIGGER);
+            NGPhysBodySetLayer(b, (u8)(1 << (i % 3)), (u8)(1 << ((i / 3) % 3)));
+            if (i % 5 == round % 5)
+                NGPhysBodyDestroy(b);
+        }
+        for (int frame = 0; frame < 2; frame++) {
+            memset(log.seen, 0, sizeof(log.seen));
+            NGPhysWorldUpdate(&world, log_pair, &log);
+            for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
+                for (int j = i + 1; j < NG_PHYS_MAX_BODIES; j++) {
+                    int expect = NGPhysTestCollision(&world.bodies[i], &world.bodies[j], NULL);
+                    ASSERT_TRUE(log.seen[i][j] == expect, "each touching pair once");
+                }
+            }
+        }
+    }
+    ASSERT_TRUE(log.count > 100, "the test has pairs to find");
+}
+
 int main(void) {
     test_fix_mul();
     test_fix_div();
     test_trig_and_vec();
     test_physics_collisions();
+    test_distances();
+    test_far_apart_circles_do_not_collide();
+    test_broadphase_finds_every_pair();
 
     if (g_failures > 0) {
         fprintf(stderr, "FAILED: %d assertion(s) failed\n", g_failures);

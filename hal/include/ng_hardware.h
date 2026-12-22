@@ -21,6 +21,7 @@
 #define NG_HARDWARE_H
 
 #include <ng_types.h>
+#include <ng_math.h>
 #include <ng_color.h>
 #include <ng_palette.h>
 
@@ -380,37 +381,6 @@ void NGAutoAnimSetDisable(u8 disabled);
     __asm__ volatile("add.w %0, %0\n\t" \
                      "add.w %0, %0"     \
                      : "+d"(val))
-#endif
-
-/**
- * Fast 16-bit signed multiply using hardware MULS.W (16x16 -> 32-bit).
- */
-#if defined(__m68k__) && !defined(__CPPCHECK__)
-static inline s32 NGMuls16(s16 a, s16 b) {
-    s32 res;
-    __asm__("muls.w %2, %0" : "=d"(res) : "0"(a), "d"(b) : "cc");
-    return res;
-}
-#else
-static inline s32 NGMuls16(s16 a, s16 b) {
-    return (s32)a * (s32)b;
-}
-#endif
-
-/**
- * Fast 16-bit unsigned multiply using hardware MULU.W (16x16 -> 32-bit).
- * Avoids GCC promoting u16 * u16 to signed 32-bit libgcc __mulsi3 on m68000.
- */
-#if defined(__m68k__) && !defined(__CPPCHECK__)
-static inline u32 NGMulu16(u16 a, u16 b) {
-    u32 res;
-    __asm__("mulu.w %2, %0" : "=d"(res) : "0"(a), "d"(b) : "cc");
-    return res;
-}
-#else
-static inline u32 NGMulu16(u16 a, u16 b) {
-    return (u32)a * (u32)b;
-}
 #endif
 
 /**

@@ -38,8 +38,9 @@ void NGPhysWorldInit(NGPhysWorldHandle world) {
     world->bounds_enabled = 0;
     world->tilemap = NG_TILEMAP_INVALID;
 
-    for (int j = 0; j < NG_PHYS_MAX_BODIES; j++) {
+    for (u8 j = 0; j < NG_PHYS_MAX_BODIES; j++) {
         world->bodies[j].active = 0;
+        world->order[j] = j;
     }
 }
 
@@ -98,23 +99,16 @@ void NGPhysWorldReset(NGPhysWorldHandle world) {
 
 static u8 test_circle_circle(NGBody *a, NGBody *b, NGCollision *out) {
     NGVec2 delta = NGVec2Sub(b->pos, a->pos);
-    fixed dist_sq = NGVec2LengthSq(delta);
     fixed radii = a->shape.circle.radius + b->shape.circle.radius;
-    fixed radii_sq = FIX_MUL(radii, radii);
 
-    if (dist_sq >= radii_sq)
+    if (!NGVec2IsWithin(delta, radii))
         return 0;
 
-    fixed dist = NGSqrtFix(dist_sq);
-    if (dist == 0) {
-        out->normal = (NGVec2){FIX_ONE, 0};
-        out->penetration = radii;
-    } else {
-        fixed inv_dist = NGFixDiv(FIX_ONE, dist);
-        out->normal = (NGVec2){FIX_MUL(delta.x, inv_dist), FIX_MUL(delta.y, inv_dist)};
-        out->penetration = radii - dist;
-    }
+    fixed dist = NGVec2Split(delta, &out->normal);
+    if (dist == 0)
+        out->normal.x = FIX_ONE;
 
+    out->penetration = radii - dist;
     out->body_a = a;
     out->body_b = b;
     out->contact_point = (NGVec2){a->pos.x + FIX_MUL(out->normal.x, a->shape.circle.radius),
@@ -159,6 +153,16 @@ static u8 test_aabb_aabb(NGBody *a, NGBody *b, NGCollision *out) {
     return 1;
 }
 
+static void body_half_size(const NGBody *body, fixed *half_w, fixed *half_h) {
+    if (body->shape.type == NG_SHAPE_CIRCLE) {
+        *half_w = body->shape.circle.radius;
+        *half_h = body->shape.circle.radius;
+    } else {
+        *half_w = body->shape.aabb.half_width;
+        *half_h = body->shape.aabb.half_height;
+    }
+}
+
 static u8 test_circle_aabb(NGBody *circle, NGBody *box, NGCollision *out, u8 swap_normal) {
     fixed dx = box->pos.x - circle->pos.x;
     fixed dy = box->pos.y - circle->pos.y;
@@ -174,18 +178,13 @@ static u8 test_circle_aabb(NGBody *circle, NGBody *box, NGCollision *out, u8 swa
     fixed closest_y = box->pos.y + rel_y;
 
     /* Vector from circle center to closest point on AABB */
-    fixed diff_x = closest_x - circle->pos.x;
-    fixed diff_y = closest_y - circle->pos.y;
-    fixed dist_sq = FIX_MUL(diff_x, diff_x) + FIX_MUL(diff_y, diff_y);
-    fixed r_sq = FIX_MUL(r, r);
-
-    if (dist_sq >= r_sq) {
+    NGVec2 diff = {closest_x - circle->pos.x, closest_y - circle->pos.y};
+    if (!NGVec2IsWithin(diff, r))
         return 0;
-    }
 
     NGVec2 normal;
     fixed penetration;
-    if (dist_sq == 0) {
+    if (diff.x == 0 && diff.y == 0) {
         /* Circle center is inside the AABB: push out along minimum penetration axis */
         fixed pen_x = hw - FIX_ABS(dx) + r;
         fixed pen_y = hh - FIX_ABS(dy) + r;
@@ -197,10 +196,7 @@ static u8 test_circle_aabb(NGBody *circle, NGBody *box, NGCollision *out, u8 swa
             penetration = pen_y;
         }
     } else {
-        fixed dist = NGSqrtFix(dist_sq);
-        fixed inv_dist = NGFixDiv(FIX_ONE, dist);
-        normal = (NGVec2){FIX_MUL(diff_x, inv_dist), FIX_MUL(diff_y, inv_dist)};
-        penetration = r - dist;
+        penetration = r - NGVec2Split(diff, &normal);
     }
 
     if (swap_normal) {
@@ -371,12 +367,7 @@ static void handle_bounds(NGPhysWorld *world, NGBody *body) {
         return;
 
     fixed half_w, half_h;
-    if (body->shape.type == NG_SHAPE_CIRCLE) {
-        half_w = half_h = body->shape.circle.radius;
-    } else {
-        half_w = body->shape.aabb.half_width;
-        half_h = body->shape.aabb.half_height;
-    }
+    body_half_size(body, &half_w, &half_h);
 
     fixed left = body->pos.x - half_w;
     fixed right = body->pos.x + half_w;
@@ -405,6 +396,90 @@ static void handle_bounds(NGPhysWorld *world, NGBody *body) {
     }
 }
 
+/* A body's extent in whole pixels, for discarding pairs with 16-bit compares */
+typedef struct {
+    NGBody *body;
+    s16 left, right, top, bottom;
+    u8 index;
+    u8 layer, mask;
+    u8 at_rest; /* static and not a trigger: ignores others like it */
+} Extent;
+
+/**
+ * List the active bodies from left to right.
+ *
+ * Bodies move little from one frame to the next, so the order of the previous
+ * frame is nearly right and the insertion sort hardly has to move anything.
+ */
+static u8 collect_extents(NGPhysWorld *world, Extent *extents) {
+    u8 count = 0;
+    u8 idle = NG_PHYS_MAX_BODIES;
+    u8 idle_order[NG_PHYS_MAX_BODIES];
+
+    for (u8 i = 0; i < NG_PHYS_MAX_BODIES; i++) {
+        u8 index = world->order[i];
+        NGBody *body = &world->bodies[index];
+        if (!body->active) {
+            idle_order[--idle] = index;
+            continue;
+        }
+
+        fixed half_w, half_h;
+        body_half_size(body, &half_w, &half_h);
+        s16 left = FIX_INT(body->pos.x - half_w);
+
+        u8 at = count++;
+        while (at > 0 && extents[at - 1].left > left) {
+            extents[at] = extents[at - 1];
+            at--;
+        }
+        Extent *e = &extents[at];
+        e->body = body;
+        e->left = left;
+        e->right = FIX_INT(body->pos.x + half_w);
+        e->top = FIX_INT(body->pos.y - half_h);
+        e->bottom = FIX_INT(body->pos.y + half_h);
+        e->index = index;
+        e->layer = body->collision_layer;
+        e->mask = body->collision_mask;
+        e->at_rest = ((body->flags & (NG_BODY_STATIC | NG_BODY_TRIGGER)) == NG_BODY_STATIC) ? 1 : 0;
+    }
+
+    for (u8 i = 0; i < count; i++)
+        world->order[i] = extents[i].index;
+    for (u8 i = count; i < NG_PHYS_MAX_BODIES; i++)
+        world->order[i] = idle_order[i];
+    return count;
+}
+
+static void collide_bodies(NGPhysWorld *world, NGCollisionCallback callback, void *callback_data) {
+    Extent extents[NG_PHYS_MAX_BODIES];
+    const Extent *end = &extents[collect_extents(world, extents)];
+
+    for (const Extent *a = extents; a < end; a++) {
+        s16 right = a->right, top = a->top, bottom = a->bottom;
+        for (const Extent *b = a + 1; b < end; b++) {
+            if (b->left > right)
+                break; /* everything after b is further right still */
+            if (b->top > bottom || b->bottom < top)
+                continue;
+            if (!(a->mask & b->layer) && !(b->mask & a->layer))
+                continue;
+            if (a->at_rest && b->at_rest)
+                continue;
+
+            /* body_a is always the one created first, whichever is on the left */
+            u8 swap = (a->index > b->index) ? 1 : 0;
+            NGCollision col;
+            if (!NGPhysTestCollision(swap ? b->body : a->body, swap ? a->body : b->body, &col))
+                continue;
+            resolve_collision(&col);
+            if (callback)
+                callback(&col, callback_data);
+        }
+    }
+}
+
 void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, void *callback_data) {
     if (!world)
         return;
@@ -426,12 +501,7 @@ void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, vo
 
         if (world->tilemap != NG_TILEMAP_INVALID && !(body->flags & NG_BODY_TRIGGER)) {
             fixed half_w, half_h;
-            if (body->shape.type == NG_SHAPE_CIRCLE) {
-                half_w = half_h = body->shape.circle.radius;
-            } else {
-                half_w = body->shape.aabb.half_width;
-                half_h = body->shape.aabb.half_height;
-            }
+            body_half_size(body, &half_w, &half_h);
             fixed pre_vx = body->vel.x;
             fixed pre_vy = body->vel.y;
             u8 coll = NGTilemapResolveAABB(world->tilemap, &body->pos.x, &body->pos.y, half_w,
@@ -452,33 +522,7 @@ void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, vo
         }
     }
 
-    u8 any_can_collide = 0;
-    for (int i = 0; i < NG_PHYS_MAX_BODIES && !any_can_collide; i++) {
-        if (world->bodies[i].active && world->bodies[i].collision_mask) {
-            any_can_collide = 1;
-        }
-    }
-
-    if (any_can_collide || callback) {
-        for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
-            if (!world->bodies[i].active)
-                continue;
-
-            for (int j = i + 1; j < NG_PHYS_MAX_BODIES; j++) {
-                if (!world->bodies[j].active)
-                    continue;
-
-                NGCollision col;
-                if (NGPhysTestCollision(&world->bodies[i], &world->bodies[j], &col)) {
-                    resolve_collision(&col);
-
-                    if (callback) {
-                        callback(&col, callback_data);
-                    }
-                }
-            }
-        }
-    }
+    collide_bodies(world, callback, callback_data);
 
     for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
         if (!world->bodies[i].active)

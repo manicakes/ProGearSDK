@@ -36,6 +36,41 @@ typedef s32 fixed;
 typedef s16 fixed16;
 /** @} */
 
+/** @name 16-bit Hardware Multiply */
+/** @{ */
+
+/**
+ * Fast 16-bit signed multiply using hardware MULS.W (16x16 -> 32-bit).
+ */
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+static inline s32 NGMuls16(s16 a, s16 b) {
+    s32 res;
+    __asm__("muls.w %2, %0" : "=d"(res) : "0"(a), "d"(b) : "cc");
+    return res;
+}
+#else
+static inline s32 NGMuls16(s16 a, s16 b) {
+    return (s32)a * (s32)b;
+}
+#endif
+
+/**
+ * Fast 16-bit unsigned multiply using hardware MULU.W (16x16 -> 32-bit).
+ * Avoids GCC promoting u16 * u16 to signed 32-bit libgcc __mulsi3 on m68000.
+ */
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+static inline u32 NGMulu16(u16 a, u16 b) {
+    u32 res;
+    __asm__("mulu.w %2, %0" : "=d"(res) : "0"(a), "d"(b) : "cc");
+    return res;
+}
+#else
+static inline u32 NGMulu16(u16 a, u16 b) {
+    return (u32)a * (u32)b;
+}
+#endif
+/** @} */
+
 /** @name 16.16 Fixed-Point Math */
 /** @{ */
 
@@ -46,7 +81,7 @@ typedef s16 fixed16;
 /** Convert integer or float literal to fixed: FIX(3), FIX(-1), FIX(0.5) */
 #define FIX(x) ((fixed)((x) * FIX_ONE))
 
-/** Convert fixed to integer (truncates toward zero) */
+/** Convert fixed to integer (rounds down: FIX_INT(FIX(-0.5)) is -1) */
 #define FIX_INT(x) ((s16)((x) >> FIX_SHIFT))
 
 /** Convert fixed to integer (rounds to nearest) */
@@ -144,7 +179,7 @@ static inline fixed FIX_SIGN(fixed x) {
 /** Convert integer or float literal to fixed16 */
 #define FIX16(x) ((fixed16)((x) * FIX16_ONE))
 
-/** Convert fixed16 to integer (truncates) */
+/** Convert fixed16 to integer (rounds down) */
 #define FIX16_INT(x) ((s8)((x) >> FIX16_SHIFT))
 
 /** Convert fixed16 to integer (rounds) */
@@ -332,13 +367,55 @@ static inline fixed NGVec2Dot(NGVec2 a, NGVec2 b) {
     return FIX_MUL(a.x, b.x) + FIX_MUL(a.y, b.y);
 }
 
-/** Squared length (avoids sqrt) */
+/**
+ * Squared length (avoids sqrt).
+ *
+ * A fixed value cannot hold the square of anything longer than 181, so longer
+ * vectors return the largest fixed value. To compare a distance with a limit
+ * of any size, use NGVec2IsWithin().
+ */
 static inline fixed NGVec2LengthSq(NGVec2 v) {
-    return FIX_MUL(v.x, v.x) + FIX_MUL(v.y, v.y);
+    if (FIX_ABS(v.x) >= FIX(181) || FIX_ABS(v.y) >= FIX(181))
+        return 0x7FFFFFFF;
+    u32 sum = (u32)FIX_MUL(v.x, v.x) + (u32)FIX_MUL(v.y, v.y);
+    return (sum > 0x7FFFFFFFu) ? 0x7FFFFFFF : (fixed)sum;
 }
 
 /**
- * Vector length.
+ * Is a vector shorter than a limit?
+ *
+ * Works at any distance and costs three 16-bit multiplies, about a third of
+ * comparing NGVec2LengthSq(). Precision is 1/256 up to a limit of 128, and
+ * 1/64 up to 512.
+ * @param v Vector, usually the difference of two positions
+ * @param limit Length to compare with
+ * @return 1 if the length of v is below limit
+ */
+static inline u8 NGVec2IsWithin(NGVec2 v, fixed limit) {
+    fixed ax = FIX_ABS(v.x);
+    fixed ay = FIX_ABS(v.y);
+    if (ax >= limit || ay >= limit)
+        return 0;
+
+    u16 x, y, l;
+    if (limit < FIX(128)) {
+        x = (u16)(ax >> 8);
+        y = (u16)(ay >> 8);
+        l = (u16)(limit >> 8);
+    } else if (limit < FIX(512)) {
+        x = (u16)(ax >> 10);
+        y = (u16)(ay >> 10);
+        l = (u16)(limit >> 10);
+    } else {
+        x = (u16)(ax >> 16);
+        y = (u16)(ay >> 16);
+        l = (u16)(limit >> 16);
+    }
+    return (NGMulu16(x, x) + NGMulu16(y, y) < NGMulu16(l, l)) ? 1 : 0;
+}
+
+/**
+ * Vector length, at any distance.
  * @param v Input vector
  * @return Length (fixed)
  */
@@ -347,9 +424,17 @@ fixed NGVec2Length(NGVec2 v);
 /**
  * Normalize vector to unit length.
  * @param v Input vector
- * @return Unit vector in same direction
+ * @return Unit vector in same direction, or zero for a zero vector
  */
 NGVec2 NGVec2Normalize(NGVec2 v);
+
+/**
+ * Get length and direction together, for the price of one square root.
+ * @param v Input vector
+ * @param[out] direction Unit vector in the direction of v, or zero
+ * @return Length (fixed)
+ */
+fixed NGVec2Split(NGVec2 v, NGVec2 *direction);
 /** @} */
 
 /** @} */ /* end of math group */
