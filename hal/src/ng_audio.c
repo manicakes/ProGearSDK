@@ -8,8 +8,9 @@
  * @file ng_audio.c
  * @brief NeoGeo YM2610 audio system implementation (68k side).
  *
- * Communicates with hal/z80/driver.s over NG_REG_SOUND using sequence-tagged
- * ACKs (0x81..0xFF) so consecutive identical bytes never falsely acknowledge.
+ * Communicates with hal/z80/driver.s over NG_REG_SOUND. The Z80 needs about a
+ * scanline to take a byte, so commands go into a queue and are sent whenever
+ * there is time: NGAudioUpdate() is called while NGWaitVBlank() waits.
  */
 
 #include <ng_audio.h>
@@ -25,6 +26,8 @@
 #define CMD_SONG_STOP    0x33
 #define CMD_GET_BEAT_0   0x34
 #define CMD_GET_BEAT_1   0x35
+#define CMD_GET_STATUS_0 0x36
+#define CMD_GET_STATUS_1 0x37
 #define CMD_SFX_STOP_CH  0x38 /* 0x38-0x3D: Stop SFX channel 0-5 */
 #define CMD_SFX_STOP_ALL 0x3E
 #define CMD_STOP_ALL     0x70
@@ -56,71 +59,203 @@ static u8 fm_filter_amount = 0;
 static u8 last_beat_num = 0;
 static u8 last_beat_valid = 0;
 
-/**
- * Send one byte to the Z80 and wait for a fresh sequence-tagged ACK (0x81..0xFF).
- * Reading prev before writing guarantees identical consecutive bytes cannot
- * falsely match the previous byte's reply, and stays self-synchronizing even
- * after async commands.
- */
-static void audio_send_byte(u8 byte) {
-    u8 prev = NG_REG_SOUND;
-    u16 timeout = 0xFFFF;
+/* Reply bits of CMD_GET_STATUS */
+#define STATUS_MUSIC 0x01 /* Streamed music plays */
+#define STATUS_SONG  0x02 /* Sequenced song plays */
+#define STATUS_SFX   0x04 /* A sound effect plays */
+#define STATUS_BUSY  0x08 /* Commands are waiting to be done */
 
-    NG_REG_SOUND = byte;
+/* Replies to a byte: 0x80|n taken, 0xC0|n not taken, with another n every time */
+#define REPLY_TO_BYTE 0x80
+#define REPLY_FULL    0x40
 
-    do {
-        u8 reply = NG_REG_SOUND;
-        if ((reply & 0x80u) && reply != prev) {
+/* Without a reply for this many frames, send the byte again, or give up */
+#define RESEND_FRAMES 2
+#define DEAD_FRAMES   12
+
+#define QUEUE_SIZE 64 /* Power of 2 */
+static u8 queue[QUEUE_SIZE];
+static u8 queue_head = 0; /* Next free place */
+static u8 queue_tail = 0; /* Next byte to send */
+static u8 in_flight = 0;  /* That byte has been sent */
+static u8 old_reply = 0;  /* What the port showed before that */
+static u32 sent_frame = 0;
+static u32 progress_frame = 0;
+
+volatile u8 ng_audio_pending = 0;
+
+/* Ducking */
+static u8 duck_volume = 255;
+static u8 duck_frames = 0;
+static u32 duck_frame = 0;
+
+static u8 status = 0;
+static u32 status_frame = 0;
+
+static void drop_queue(void) {
+    queue_head = 0;
+    queue_tail = 0;
+    in_flight = 0;
+    ng_audio_pending = 0;
+}
+
+static void send_queue(void) {
+    for (;;) {
+        if (in_flight) {
+            u8 reply = NG_REG_SOUND;
+            u32 frame = NGGetFrameCount();
+            if (!(reply & REPLY_TO_BYTE) || reply == old_reply) {
+                if (frame - progress_frame > DEAD_FRAMES) {
+                    drop_queue(); /* No sound driver. The game goes on without. */
+                } else if (frame - sent_frame > RESEND_FRAMES) {
+                    in_flight = 0;
+                }
+                return;
+            }
+            in_flight = 0;
+            if (reply & REPLY_FULL) {
+                return; /* Again next time */
+            }
+            queue_tail++;
+            progress_frame = frame;
+        }
+        if (queue_tail == queue_head) {
+            ng_audio_pending = 0;
             return;
         }
-        timeout--;
-    } while (timeout > 0);
+        old_reply = NG_REG_SOUND;
+        NG_REG_SOUND = queue[queue_tail & (QUEUE_SIZE - 1)];
+        sent_frame = NGGetFrameCount();
+        in_flight = 1;
+    }
+}
+
+/* Send until this many bytes are left. The count ends it if interrupts are off. */
+static void drain_queue(u8 left) {
+    for (u32 tries = 200000; ng_audio_pending && (u8)(queue_head - queue_tail) > left; tries--) {
+        if (tries == 0) {
+            drop_queue();
+        }
+        send_queue();
+    }
+}
+
+static void flush_queue(void) {
+    drain_queue(0);
+}
+
+static void make_room(u8 bytes) {
+    if (!ng_audio_pending) {
+        progress_frame = NGGetFrameCount();
+        ng_audio_pending = 1;
+    }
+    drain_queue((u8)(QUEUE_SIZE - bytes));
+    ng_audio_pending = 1;
+}
+
+static inline void add_byte(u8 byte) {
+    queue[queue_head & (QUEUE_SIZE - 1)] = byte;
+    queue_head++;
+}
+
+static void audio_send_byte(u8 byte) {
+    make_room(1);
+    add_byte(byte);
+    send_queue();
 }
 
 static void audio_send_2(u8 opcode, u8 arg1) {
-    audio_send_byte(opcode);
-    audio_send_byte(arg1);
+    make_room(2);
+    add_byte(opcode);
+    add_byte(arg1);
+    send_queue();
 }
 
 static void audio_send_3(u8 opcode, u8 arg1, u8 arg2) {
-    audio_send_byte(opcode);
-    audio_send_byte(arg1);
-    audio_send_byte(arg2);
+    make_room(3);
+    add_byte(opcode);
+    add_byte(arg1);
+    add_byte(arg2);
+    send_queue();
+}
+
+/* Wait until the port shows this value, for a second at most */
+static void wait_for_reply(u8 value) {
+    u32 start = NGGetFrameCount();
+    while (NG_REG_SOUND != value && NGGetFrameCount() - start < 60) {
+        NGWatchdogKick();
+    }
 }
 
 void NGAudioSendCommand(u8 cmd) {
     if (cmd == CMD_RESET) {
-        u16 timeout = 0xFFFF;
+        /* The driver replies 0 when it is ready. Make sure that the port shows
+         * something else before. */
+        drop_queue();
+        audio_send_byte(CMD_NOP);
+        flush_queue();
         NG_REG_SOUND = CMD_RESET;
-        /* Z80 init_driver writes 0x00 when reset is complete */
-        do {
-            if (NG_REG_SOUND == 0x00) {
-                return;
-            }
-            timeout--;
-        } while (timeout > 0);
+        wait_for_reply(0x00);
         return;
     }
     if (cmd == CMD_SLOT_SWITCH) {
-        u16 timeout = 0xFFFF;
+        drop_queue();
         NG_REG_SOUND = CMD_SLOT_SWITCH;
-        do {
-            if (NG_REG_SOUND == 0x01) {
-                return;
-            }
-            timeout--;
-        } while (timeout > 0);
+        wait_for_reply(0x01);
         return;
     }
     if (cmd == CMD_EYECATCHER) {
+        flush_queue();
         NG_REG_SOUND = CMD_EYECATCHER;
         return;
     }
     audio_send_byte(cmd);
+    flush_queue();
 }
 
 void NGAudioSendCommandAsync(u8 cmd) {
-    NG_REG_SOUND = cmd;
+    audio_send_byte(cmd);
+}
+
+/* Ask the driver something. Returns 0xFF if it does not answer. */
+static u8 ask(u8 question) {
+    flush_queue();
+
+    /* Ask in the way that gives another reply than the last one */
+    u8 old = NG_REG_SOUND;
+    u8 tag = ((old & 0xC0u) == 0x00u) ? 0x40u : 0x00u;
+    NG_REG_SOUND = (u8)(question + (tag >> 6));
+
+    for (u16 tries = 0x400; tries > 0; tries--) {
+        u8 reply = NG_REG_SOUND;
+        if ((reply & 0xC0u) == tag) {
+            return (u8)(reply & 0x3Fu);
+        }
+    }
+    return 0xFF;
+}
+
+static void send_music_volume(void) {
+    u8 volume = music_volume;
+    if (duck_frames && duck_volume < volume)
+        volume = duck_volume;
+    audio_send_2(CMD_MUSIC_VOL, volume);
+}
+
+void NGAudioUpdate(void) {
+    if (ng_audio_pending)
+        send_queue();
+}
+
+void NGAudioFrame(void) {
+    if (duck_frames) {
+        u32 passed = NGGetFrameCount() - duck_frame;
+        if (passed >= duck_frames) {
+            duck_frames = 0;
+            send_music_volume();
+        }
+    }
+    NGAudioUpdate();
 }
 
 void NGAudioInit(void) {
@@ -133,6 +268,8 @@ void NGAudioInit(void) {
     fm_filter_amount = 0;
     last_beat_num = 0;
     last_beat_valid = 0;
+    duck_frames = 0;
+    status = 0;
     NGAudioSetVolume(master_volume);
 }
 
@@ -154,6 +291,12 @@ void NGSfxPlayPan(u8 sfx_index, NGPan pan) {
             break;
     }
     audio_send_2(op, sfx_index);
+}
+
+void NGSfxPlayPriority(u8 sfx_index, NGPan pan, u8 priority) {
+    if (priority > NG_SFX_PRIORITY_MAX)
+        priority = NG_SFX_PRIORITY_MAX;
+    audio_send_3(CMD_SFX_PAN_EX, sfx_index, (u8)((u8)pan | priority));
 }
 
 void NGSfxStopChannel(u8 channel) {
@@ -248,8 +391,35 @@ void NGMusicFadeIn(u8 frames) {
     audio_send_2(CMD_MUSIC_FIN, frames);
 }
 
+/* What the driver is doing, asked once per frame at most */
+static u8 get_status(void) {
+    u32 frame = NGGetFrameCount();
+    if (frame != status_frame || (status & STATUS_BUSY) || ng_audio_pending) {
+        u8 reply = ask(CMD_GET_STATUS_0);
+        if (reply == 0xFF)
+            return 0;
+        status = reply;
+        status_frame = frame;
+    }
+    return status;
+}
+
 u8 NGMusicIsPlaying(void) {
-    return ((current_music_index != 0xFF || current_song_index != 0xFF) && !music_paused) ? 1 : 0;
+    if ((current_music_index == 0xFF && current_song_index == 0xFF) || music_paused)
+        return 0;
+
+    u8 now = get_status();
+    if (now & (STATUS_MUSIC | STATUS_SONG | STATUS_BUSY))
+        return 1;
+
+    /* It has come to its end, or has been faded out */
+    current_music_index = 0xFF;
+    current_song_index = 0xFF;
+    return 0;
+}
+
+u8 NGSfxIsPlaying(void) {
+    return (get_status() & (STATUS_SFX | STATUS_BUSY)) ? 1 : 0;
 }
 
 u8 NGMusicIsPaused(void) {
@@ -265,7 +435,14 @@ void NGAudioSetVolume(u8 volume) {
 
 void NGMusicSetVolume(u8 volume) {
     music_volume = volume;
-    audio_send_2(CMD_MUSIC_VOL, volume);
+    send_music_volume();
+}
+
+void NGMusicDuck(u8 volume, u8 frames) {
+    duck_volume = volume;
+    duck_frames = frames;
+    duck_frame = NGGetFrameCount();
+    send_music_volume();
 }
 
 void NGAudioStopAll(void) {
@@ -284,25 +461,7 @@ u8 NGAudioGetVolume(void) {
 }
 
 u8 NGAudioPollBeat(NGAudioBeat *out) {
-    /* Pick command parity whose tag (bit 6, with bit 7=0) differs from current port state */
-    u8 prev = NG_REG_SOUND;
-    u8 use_odd = ((prev & 0xC0u) == 0x00u) ? 1u : 0u;
-    u8 cmd = use_odd ? CMD_GET_BEAT_1 : CMD_GET_BEAT_0;
-    u8 expected_tag = use_odd ? 0x40u : 0x00u;
-
-    NG_REG_SOUND = cmd;
-
-    u16 timeout = 0x4000u;
-    u8 reply = 0xFFu;
-    do {
-        u8 r = NG_REG_SOUND;
-        if ((r & 0xC0u) == expected_tag) {
-            reply = r;
-            break;
-        }
-        timeout--;
-    } while (timeout > 0);
-
+    u8 reply = ask(CMD_GET_BEAT_0);
     if (reply == 0xFFu) {
         if (out) {
             out->beat = last_beat_num;

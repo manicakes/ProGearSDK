@@ -16,6 +16,8 @@
     .extern ng_vblank_flag
     .extern ng_lag_count
     .extern ng_unattended_frames
+    .extern ng_audio_pending
+    .extern NGAudioUpdate
     .extern ng_lspcmode_shadow
 
 | NeoCopper ASM raster command-list state (defined in ng_copper.c)
@@ -292,8 +294,12 @@ NGWaitVBlank:
     addq.l  #1, ng_lag_count
     clr.b   ng_vblank_flag
 1:  tst.b   ng_vblank_flag      | Set by _vblank
+    bne.s   2f
+    tst.b   ng_audio_pending    | Meanwhile, send sound commands
     beq.s   1b
-    clr.b   ng_vblank_flag
+    jsr     NGAudioUpdate
+    bra.s   1b
+2:  clr.b   ng_vblank_flag
     rts
 
 | ============================================================================

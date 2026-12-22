@@ -139,6 +139,7 @@ void NGEngineFrameEnd(void) {
     NGLightingUpdate();
     NGVramQReserve(_NGLightingVBlankCost());
     NGGraphicSystemDraw();
+    NGAudioFrame();
 
     _NGDebugFrameEnd();
 }

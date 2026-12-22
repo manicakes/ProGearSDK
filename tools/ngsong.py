@@ -34,7 +34,7 @@ Event stream bytes:
     0xFF       end of stream, jump to the loop pointer
 
 Usage:
-    python3 ngsong.py song.yaml -o song.bin --report
+    python3 ngsong.py stage1.yaml stage2.yaml -o songs.bin --report
 """
 
 import argparse
@@ -51,9 +51,7 @@ except ImportError:
 
 # --- Memory layout -------------------------------------------------------
 
-# Driver code occupies 0x0100-0x07FF, the patched sample tables 0x0800-0x093F,
-# boot-jingle data up to ~0x0B1C, and the sequencer code sits at 0x0C00. Song
-# data starts well clear of all of it.
+# The driver and its sample tables are below, Z80 work RAM begins at 0xF800
 SONG_BASE = 0x2000       # where the blob is patched into M1 ROM
 SONG_TABLE_ENTRIES = 16
 INST_RECORD_SIZE = 32    # 30 patch bytes + carrier mask, padded for <<5 indexing
@@ -352,7 +350,7 @@ class MMLParser:
 
             if ch in SEMITONES:
                 semi = SEMITONES[ch]
-                while self.peek() in "+-#":
+                while self.peek() in ("+", "-", "#"):
                     semi += 1 if self.take() in "+#" else -1
                 ticks = self.read_duration()
                 midi = (self.octave + 1) * 12 + semi
@@ -454,20 +452,43 @@ def resolve_drums(drums, sfx_index):
     return out
 
 
-def compile_song(doc, report=False, sfx_index=None):
+def compile_songs(docs, report=False, sfx_index=None):
+    """Compile songs into one blob. Song N of the list is NGSongPlay(N)."""
+    if len(docs) > SONG_TABLE_ENTRIES:
+        raise ValueError(f"{len(docs)} songs exceed {SONG_TABLE_ENTRIES}")
+
+    # All songs share one instrument table. Equal instruments take one place.
+    instruments = []
+    song_instruments = []
+    for doc in docs:
+        index = {}
+        for name, spec in doc.get("instruments", {}).items():
+            patch = compile_instrument(name, spec)
+            if patch not in instruments:
+                instruments.append(patch)
+            index[name] = instruments.index(patch)
+        song_instruments.append(index)
+    if len(instruments) > MAX_INSTRUMENTS:
+        raise ValueError(f"{len(instruments)} different instruments exceed {MAX_INSTRUMENTS}")
+
+    blob = bytearray(2 * SONG_TABLE_ENTRIES)
+    blob += b"".join(instruments)
+    blob += bytes(INST_RECORD_SIZE * (MAX_INSTRUMENTS - len(instruments)))
+    for number, (doc, index) in enumerate(zip(docs, song_instruments)):
+        start = SONG_BASE + len(blob)
+        blob[2 * number:2 * number + 2] = start.to_bytes(2, "little")
+        blob += compile_song(doc, index, start, report, sfx_index)
+    if report:
+        print(f"total: {len(blob)} bytes at 0x{SONG_BASE:04X}")
+    return bytes(blob)
+
+
+def compile_song(doc, inst_index, song_start, report=False, sfx_index=None):
+    """Compile one song to the bytes that go to the Z80 address song_start."""
     sfx_index = sfx_index or {}
     tpb = doc.get("ticks_per_beat", 24)
     bpm = doc.get("tempo", 120)
     timer_b, actual_bpm = timer_b_for_tempo(bpm, tpb)
-
-    inst_names = list(doc.get("instruments", {}).keys())
-    if len(inst_names) > MAX_INSTRUMENTS:
-        raise ValueError(f"{len(inst_names)} instruments exceeds {MAX_INSTRUMENTS}")
-    inst_index = {name: i for i, name in enumerate(inst_names)}
-    inst_blob = bytearray()
-    for name in inst_names:
-        inst_blob += compile_instrument(name, doc["instruments"][name])
-    inst_blob += bytes(INST_RECORD_SIZE * (MAX_INSTRUMENTS - len(inst_names)))
 
     drum_map = resolve_drums(doc.get("drums", {}), sfx_index)
 
@@ -533,7 +554,6 @@ def compile_song(doc, report=False, sfx_index=None):
 
     # Layout: header, then each track's stream
     header_size = 2 + 7 * len(tracks)
-    song_start = SONG_BASE + 0x20 + len(inst_blob)
     stream_at = song_start + header_size
 
     streams, loop_offsets = [], []
@@ -555,18 +575,14 @@ def compile_song(doc, report=False, sfx_index=None):
         header += (cursor + loop_off).to_bytes(2, "little")
         cursor += len(stream)
 
-    blob = bytearray()
-    blob += bytes(0x20)                                   # song table, filled below
-    blob += inst_blob
-    blob += header
+    blob = header
     for stream in streams:
         blob += stream
-    blob[0:2] = song_start.to_bytes(2, "little")          # song 0
 
     if report:
         print(f"tempo {bpm} BPM requested -> Timer B {timer_b} "
               f"({actual_bpm:.2f} BPM actual, {tpb} ticks/beat)")
-        print(f"instruments: {len(inst_names)} ({', '.join(inst_names)})")
+        print(f"instruments: {len(inst_index)} ({', '.join(inst_index)})")
         beats = tracks[0]["ticks"] / tpb if tracks else 0
         print(f"length: {tracks[0]['ticks']} ticks = {beats:.0f} beats "
               f"= {beats / 4:.0f} bars, {beats * 60 / actual_bpm:.1f} s per loop")
@@ -578,15 +594,16 @@ def compile_song(doc, report=False, sfx_index=None):
             else:
                 ch_label = f"SSG{t['hw']}"
             print(f"  {t['name']:10s} {ch_label:5s} {len(stream):5d} bytes")
-        print(f"total: {len(blob)} bytes at 0x{SONG_BASE:04X} "
+        print(f"song: {len(blob)} bytes at 0x{song_start:04X} "
               f"(vs ~{beats * 60 / actual_bpm * 9250:,.0f} bytes as streamed ADPCM)")
 
-    return bytes(blob)
+    return blob
 
 
 def main():
     ap = argparse.ArgumentParser(description="Compile an MML song for the YM2610")
-    ap.add_argument("source", help="song YAML")
+    ap.add_argument("sources", nargs="+", metavar="SONG",
+                    help="song YAML, in the order of their song numbers")
     ap.add_argument("-o", "--output", required=True, help="output binary blob")
     ap.add_argument("--note-table", help="also write the note table binary here")
     ap.add_argument("--sfx-header",
@@ -594,11 +611,13 @@ def main():
     ap.add_argument("--report", action="store_true")
     args = ap.parse_args()
 
-    with open(args.source) as f:
-        doc = yaml.safe_load(f)
+    docs = []
+    for source in args.sources:
+        with open(source) as f:
+            docs.append(yaml.safe_load(f))
 
-    blob = compile_song(doc, report=args.report,
-                        sfx_index=parse_sfx_header(args.sfx_header))
+    blob = compile_songs(docs, report=args.report,
+                         sfx_index=parse_sfx_header(args.sfx_header))
     with open(args.output, "wb") as f:
         f.write(blob)
 

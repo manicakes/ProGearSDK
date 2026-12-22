@@ -57,6 +57,10 @@ void rt_time_end(const char *label, u32 max_cycles);
 void rt_watch(u32 address);
 void rt_watch_beam(const char *label, s16 line, u16 first, u16 tolerance);
 
+/** Last value the Z80 wrote to a YM2610 register, 0xFFFF if none. Bank 0 is port
+ * A, 1 is port B, and 2 counts the ADPCM-A samples started on channel 0..5. */
+u16 rt_ym(u8 bank, u8 reg);
+
 /** Run whole engine frames. */
 void rt_frames(u16 count);
 

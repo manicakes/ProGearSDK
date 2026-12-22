@@ -11,7 +11,7 @@
 
 /* From the timer's reload at the start of VBlank to the first line (39 lines and
  * a bit less), minus the time from the interrupt to the first write */
-#define LATENCY_TICKS 30u
+#define LATENCY_TICKS 26u
 
 /* The first two waits are the same in every list, as the timer is loaded with
  * the first one before the list for the next picture is known. They only have to

@@ -9,9 +9,11 @@
  * @brief NeoGeo YM2610 audio system (ADPCM-A SFX, ADPCM-B music, FM+SSG songs).
  *
  * Driven by the ProGearSDK Z80 driver (hal/z80/driver.s) with an NMI ring
- * buffer, sequence-tagged ACKs (zero false repeated-command ACKs), ADPCM-A
- * drum channel reservation, 3-channel SSG support, and hardware Timer A 60Hz
- * smooth music fades.
+ * buffer, ADPCM-A drum channel reservation, 3-channel SSG support, and hardware
+ * Timer A 60Hz smooth music fades.
+ *
+ * Commands do not wait for the Z80. They are queued and sent while the program
+ * waits for the next VBlank. Do not call these functions from interrupts.
  *
  * Audio Command Protocol (68k -> Z80):
  * - 0x01: BIOS slot switch (SNK mandatory)
@@ -22,6 +24,7 @@
  * - 0x32: Resume music (ADPCM-B or sequenced song)
  * - 0x33: Stop sequenced song only
  * - 0x34/0x35: Ping-pong beat-sync telemetry query (FM/Drum/SSG hits + beat)
+ * - 0x36/0x37: Query what is playing
  * - 0x38-0x3D: Stop SFX channel 0-5
  * - 0x3E: Stop all non-drum SFX channels
  * - 0x40, idx: Play SFX 0-255 (center pan)
@@ -36,7 +39,7 @@
  * - 0x4B, amount: Set live YM2610 FM modulator low-pass filter (0-63)
  * - 0x60, ch, vol: Set ADPCM-A channel 0-5 volume 0-31
  * - 0x61, lo, hi: Set ADPCM-B Delta-N pitch live
- * - 0x62, idx, pan: Play SFX 0-255 with explicit pan
+ * - 0x62, idx, pan|priority: Play SFX 0-255 with pan and priority 0-15
  * - 0x70: Stop all audio
  * - 0x80-0x8F: Set master volume 0-15
  */
@@ -122,8 +125,20 @@ void NGAudioInit(void);
  * Sound Effects (ADPCM-A)
  * ========================================================================== */
 
+/** @name Sound effect priorities */
+/** @{ */
+#define NG_SFX_PRIORITY_LOW    4  /**< Footsteps, sparks */
+#define NG_SFX_PRIORITY_NORMAL 8  /**< NGSfxPlay() and NGSfxPlayPan() */
+#define NG_SFX_PRIORITY_HIGH   12 /**< Speech, jingles */
+#define NG_SFX_PRIORITY_MAX    15
+/** @} */
+
 /**
- * Play a sound effect on the next free non-drum ADPCM-A channel (center pan).
+ * Play a sound effect on a free non-drum ADPCM-A channel (center pan).
+ *
+ * If all channels play, it takes over from the sound with the lowest priority,
+ * and among these from the oldest. If all are more important it is left out.
+ *
  * @param sfx_index Sound effect index (0-255)
  */
 void NGSfxPlay(u8 sfx_index);
@@ -134,6 +149,17 @@ void NGSfxPlay(u8 sfx_index);
  * @param pan Pan position (NG_PAN_LEFT, NG_PAN_CENTER, NG_PAN_RIGHT)
  */
 void NGSfxPlayPan(u8 sfx_index, NGPan pan);
+
+/**
+ * Play a sound effect with a priority other than NG_SFX_PRIORITY_NORMAL.
+ * @param sfx_index Sound effect index (0-255)
+ * @param pan Pan position
+ * @param priority 0 (first to be replaced) to NG_SFX_PRIORITY_MAX
+ */
+void NGSfxPlayPriority(u8 sfx_index, NGPan pan, u8 priority);
+
+/** Check if any sound effect is playing (1) or not (0). */
+u8 NGSfxIsPlaying(void);
 
 /** Play a sound effect from a generated asset struct. */
 static inline void NGSfxPlayAsset(const NGSfxAsset *sfx) {
@@ -208,7 +234,10 @@ void NGMusicFadeOut(u8 frames);
  */
 void NGMusicFadeIn(u8 frames);
 
-/** Check if any music (streamed or sequenced) is currently playing (1) or not (0). */
+/**
+ * Check if any music (streamed or sequenced) is currently playing (1) or not (0).
+ * Also 0 when it is paused, after a one-shot has ended or a fade-out is over.
+ */
 u8 NGMusicIsPlaying(void);
 
 /** Check if music is currently paused (1) or not (0). */
@@ -237,6 +266,14 @@ void NGSfxSetChannelVolume(u8 channel, u8 volume);
  */
 void NGMusicSetVolume(u8 volume);
 
+/**
+ * Lower the music for a while, so that speech or a jingle stands out.
+ * The volume set with NGMusicSetVolume() returns by itself.
+ * @param volume Music volume meanwhile (0-255)
+ * @param frames Duration in frames (0 ends it now)
+ */
+void NGMusicDuck(u8 volume, u8 frames);
+
 /** Stop all audio across every YM2610 channel. */
 void NGAudioStopAll(void);
 
@@ -245,16 +282,31 @@ void NGAudioStopAll(void);
  * ========================================================================== */
 
 /**
- * Send a raw command byte to the Z80 audio driver and wait for ACK.
+ * Send a raw command byte to the Z80 audio driver and wait until it is taken.
  * @param cmd Command byte to send
  */
 void NGAudioSendCommand(u8 cmd);
 
 /**
- * Send a raw command byte without waiting for acknowledgment.
+ * Queue a raw command byte.
  * @param cmd Command byte to send
  */
 void NGAudioSendCommandAsync(u8 cmd);
+
+/** Set while there are commands to send */
+extern volatile u8 ng_audio_pending;
+
+/**
+ * Send queued commands as far as possible without waiting.
+ * NGWaitVBlank() does this all the time while it waits.
+ */
+void NGAudioUpdate(void);
+
+/**
+ * Per-frame work: ends NGMusicDuck() and sends queued commands.
+ * NGEngineFrameEnd() calls it. Call it once per frame if you do not use the engine.
+ */
+void NGAudioFrame(void);
 
 /* ============================================================================
  * Audio State (for debugging/UI)
@@ -272,7 +324,7 @@ u8 NGAudioGetVolume(void);
 
 /**
  * Poll real-time beat position and FM/Drum/SSG note trigger flags from the Z80
- * sequencer using an instant ping-pong NMI query (no stalls, clears hit flags).
+ * sequencer using an instant ping-pong NMI query (clears hit flags).
  * @param out Output telemetry struct (may be NULL to just clear flags)
  * @return 1 if Z80 responded cleanly, 0 on timeout
  */

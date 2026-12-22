@@ -10,6 +10,8 @@
 #define RT_PORT_CHAR (*(vu16 *)0x0FFFF0)
 #define RT_PORT_EXIT (*(vu16 *)0x0FFFF2)
 #define RT_PORT_MARK (*(vu16 *)0x0FFFF4)
+#define RT_PORT_YM   (*(vu16 *)0x0FFFF6)
+#define RT_YM_REPLY  (*(vu16 *)0x10FFE8)
 
 #define VRAM_ADDR ((vu16 *)NG_VRAM_BASE)[0]
 #define VRAM_DATA ((vu16 *)NG_VRAM_BASE)[1]
@@ -109,6 +111,11 @@ void rt_watch_beam(const char *label, s16 line, u16 first, u16 tolerance) {
     rt_print(" ");
     rt_print(label);
     rt_print("\n");
+}
+
+u16 rt_ym(u8 bank, u8 reg) {
+    RT_PORT_YM = (u16)((bank << 8) | reg);
+    return RT_YM_REPLY;
 }
 
 void rt_frames(u16 count) {

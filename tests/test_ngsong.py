@@ -28,7 +28,7 @@ class TestNGSong(unittest.TestCase):
             self.assertLessEqual(p, 4095)
 
     def test_compile_fm_ssg_drum_song(self):
-        """compile_song emits valid headers for FM (0), Drum (1), and SSG (2) tracks."""
+        """compile_songs emits valid headers for FM (0), Drum (1), and SSG (2) tracks."""
         doc = {
             "name": "test_tri",
             "tempo": 120,
@@ -53,7 +53,7 @@ class TestNGSong(unittest.TestCase):
                 {"name": "kick", "channel": "drum0", "mml": "k4 r4 k4 r4"},
             ],
         }
-        blob = ngsong.compile_song(doc, report=False)
+        blob = ngsong.compile_songs([doc], report=False)
 
         # Song 0 pointer sits at +0x0000
         song_ptr = int.from_bytes(blob[0:2], "little")
@@ -81,7 +81,33 @@ class TestNGSong(unittest.TestCase):
             "tracks": [{"name": "x", "channel": "ssg3", "mml": "c4"}],
         }
         with self.assertRaises(ValueError):
-            ngsong.compile_song(doc)
+            ngsong.compile_songs([doc])
+
+    def test_several_songs(self):
+        """Each song gets its table entry, and equal instruments are shared."""
+        def song(mul):
+            ops = [{"mul": 1, "tl": 20}, {"mul": mul, "tl": 0}] * 2
+            return {
+                "tempo": 120, "ticks_per_beat": 24,
+                "instruments": {
+                    "bass": {"alg": 4, "fb": 0, "ops": [{"mul": 1, "tl": 0}] * 4},
+                    "lead": {"alg": 4, "fb": 0, "ops": ops},
+                },
+                "tracks": [{"channel": "fm0", "instrument": "lead", "mml": "l4 cdef"}],
+            }
+
+        blob = ngsong.compile_songs([song(1), song(2), song(1)])
+        starts = [int.from_bytes(blob[2 * i:2 * i + 2], "little") - ngsong.SONG_BASE
+                  for i in range(4)]
+        self.assertEqual(starts[0], 0x20 + ngsong.INST_RECORD_SIZE * ngsong.MAX_INSTRUMENTS)
+        self.assertLess(starts[0], starts[1])
+        self.assertLess(starts[1], starts[2])
+        self.assertEqual(starts[3], -ngsong.SONG_BASE)  # No song 3
+        # Third header byte of the first track: its instrument
+        self.assertEqual([blob[start + 4] for start in starts[:3]], [1, 2, 1])
+
+        with self.assertRaises(ValueError):
+            ngsong.compile_songs([song(1)] * 17)
 
 
 if __name__ == "__main__":

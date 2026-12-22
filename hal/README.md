@@ -191,30 +191,38 @@ NG_PLAYER_1, NG_PLAYER_2
 
 ### ng_audio.h - Sound System
 
-ADPCM audio playback for sound effects and music.
+Sound effects, streamed music and sequenced songs. Commands are queued and sent
+while the program waits for VBlank, so none of these calls waits for the Z80.
 
 ```c
-// Sound effects (ADPCM-A, 6 channels)
+// Sound effects (ADPCM-A, 6 channels, less those that a song uses for drums)
 NGSfxPlay(sfx_index)
-NGSfxPlayPan(sfx_index, NG_PAN_LEFT)  // With stereo pan
+NGSfxPlayPan(sfx_index, NG_PAN_LEFT)  // NG_PAN_LEFT, NG_PAN_CENTER, NG_PAN_RIGHT
+NGSfxPlayPriority(sfx_index, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH)
 NGSfxStopChannel(channel)
 NGSfxStopAll()
+NGSfxIsPlaying()
 
-// Music (ADPCM-B, 1 channel)
+// Streamed music (ADPCM-B) and sequenced songs (FM, SSG and drums)
 NGMusicPlay(music_index)
+NGMusicPlayOneShot(music_index)
+NGSongPlay(song_index)
 NGMusicStop()
 NGMusicPause()
 NGMusicResume()
+NGMusicFadeOut(frames)
+NGMusicFadeIn(frames)
+NGMusicDuck(volume, frames)   // Lower the music for a while
 NGMusicIsPaused()
 NGMusicIsPlaying()
 
 // Volume control
-NGSfxSetVolume(volume)    // 0-31
-NGMusicSetVolume(volume)  // 0-63
-
-// Pan constants
-NG_PAN_LEFT, NG_PAN_CENTER, NG_PAN_RIGHT
+NGAudioSetVolume(volume)                // 0-15, everything
+NGMusicSetVolume(volume)                // 0-255
+NGSfxSetChannelVolume(channel, volume)  // 0-31
 ```
+
+Without the engine, call `NGAudioFrame()` once per frame if you use `NGMusicDuck()`.
 
 ## Memory Map
 

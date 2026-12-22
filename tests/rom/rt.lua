@@ -1,7 +1,8 @@
 -- MAME side of the ROM tests: prints what the cartridge reports, times marked
 -- sections, and exits with a result line that run.py reads.
 --
--- Ports (see rt.c): 0x0FFFF0 characters, 0x0FFFF2 exit code, 0x0FFFF4 marks.
+-- Ports (see rt.c): 0x0FFFF0 characters, 0x0FFFF2 exit code, 0x0FFFF4 marks,
+-- 0x0FFFF6 questions about the YM2610.
 
 local machine = manager.machine
 local mem = machine.devices[":maincpu"].spaces["program"]
@@ -82,6 +83,27 @@ end)
 
 taps.exit = mem:install_write_tap(0x0FFFF2, 0x0FFFF3, "exit", function(_, data)
     finish((data ~= 0 or failed) and "fail" or "pass")
+end)
+
+-- What the Z80 writes to the YM2610: rt_ym() asks for it and finds the answer in
+-- work RAM. Banks: 0 port A, 1 port B, 2 ADPCM-A starts per channel.
+local ym, ym_address = { [0] = {}, {}, {} }, { [0] = 0, 0 }
+taps.ym = machine.devices[":audiocpu"].spaces["io"]:install_write_tap(0, 0xFFFF, "ym", function(port, data)
+    port = port & 0xFF
+    if port == 4 or port == 6 then
+        ym_address[(port - 4) // 2] = data
+    elseif port == 5 or port == 7 then
+        local bank = (port - 5) // 2
+        ym[bank][ym_address[bank]] = data
+        if bank == 1 and ym_address[1] == 0 and data < 0x80 then
+            for c = 0, 5 do
+                if data & (1 << c) ~= 0 then ym[2][c] = (ym[2][c] or 0) + 1 end
+            end
+        end
+    end
+end)
+taps.ym_ask = mem:install_write_tap(0x0FFFF6, 0x0FFFF7, "ym_ask", function(_, data)
+    mem:write_u16(0x10FFE8, ym[data >> 8][data & 0xFF] or 0xFFFF)
 end)
 
 local inputs = {}

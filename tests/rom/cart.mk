@@ -5,6 +5,8 @@ include $(SDK_PATH)/progear.mk
 
 GAME_SOURCES = src/$(GAME_NAME).c rt.c
 GAME_CFLAGS = -I.
+SONG = ../../demos/showcase/assets/downtown.yaml
+SONG_YAML = $(SONG) $(SONG)
 BUILD_DIR = build/$(GAME_NAME)
 GEN_DIR = build/gen
 

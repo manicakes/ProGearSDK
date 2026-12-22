@@ -9,7 +9,8 @@
 #   GAME_CFLAGS   Extra compiler flags
 #   ASSETS_YAML   Asset definitions (default assets.yaml, may be absent)
 #   EXTRA_ASSETS  More asset YAML files, processed with ASSETS_YAML
-#   SONG_YAML     Sequenced song for the Z80 driver (default: none)
+#   SONG_YAML     Sequenced songs for the Z80 driver, in the order of `songs` in
+#                 the asset file (default: none)
 #   BUILD_DIR     Output directory (default build)
 #   NEO_NAME, NEO_MANU, NEO_YEAR, NEO_NGH   Metadata for the .neo file
 #   MAME, MAME_FLAGS, NEOGEO_BIOS_PATH      How `make mame` runs

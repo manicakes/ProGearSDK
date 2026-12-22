@@ -62,6 +62,22 @@ tilemaps:
 sound_effects:
   - name: kick
     source: ../../demos/showcase/assets/kick.wav
+  - name: snare
+    source: ../../demos/showcase/assets/snare.wav
+  - name: hihat_closed
+    source: ../../demos/showcase/assets/hihat_closed.wav
+  - name: hihat_open
+    source: ../../demos/showcase/assets/hihat_open.wav
+  - name: hit                 # 0.3 seconds, the longest
+    source: ../../demos/showcase/assets/ball_hit.wav
+
+music:
+  - name: jingle
+    source: ../../demos/showcase/assets/ball_hit.wav
+
+songs:
+  - name: downtown
+  - name: downtown_again
 
 lighting_presets:
   night:

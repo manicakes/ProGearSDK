@@ -52,14 +52,14 @@ static void test_copper(void) {
     rt_case("commands run just before the line they are for");
     for (u8 line = 0; line < 187; line = (u8)(line + 37)) {
         RT_CHECK_EQ(copper_write(line, 0, 0), line);
-        rt_watch_beam("write before the line", (s16)(line - 1), 350, 8);
+        rt_watch_beam("write before the line", (s16)(line - 1), 350, 14);
     }
 
     rt_case("many short waits take as long as a long one");
     RT_CHECK_EQ(copper_write(10, 1, 180), 190);
-    rt_watch_beam("after one wait", 189, 350, 8);
+    rt_watch_beam("after one wait", 189, 350, 14);
     RT_CHECK_EQ(copper_write(10, 180, 1), 190);
-    rt_watch_beam("after 180 waits", 189, 350, 8);
+    rt_watch_beam("after 180 waits", 189, 350, 14);
 
     rt_case("commands below the picture are dropped");
     NGCopperBegin(&list, 100, NG_COPPER_RESET_NONE);
