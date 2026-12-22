@@ -10,6 +10,7 @@
 #include <graphic.h>
 #include <ng_audio.h>
 #include <ng_string.h>
+#include <physics.h>
 
 #include "graphic_internal.h"
 #include "sdk_internal.h"
@@ -20,6 +21,19 @@
  * avoiding single-pixel z-fighting jitter when standing shoulder to shoulder.
  */
 #define NG_ACTOR_DEPTH_BAND 8
+
+/* How an actor can be placed: at full scale, and its depth does not follow Y */
+enum { PLAIN_NOT, PLAIN, PLAIN_CHILD };
+
+enum { FOLLOWS_NOTHING, FOLLOWS_BODY, FOLLOWS_ACTOR };
+
+/* What an attached actor adds to its parent. The fields with the same names in
+ * Actor hold the sum. */
+typedef struct {
+    u16 scale_x, scale_y;
+    s16 anchor_x, anchor_y;
+    u8 h_flip, v_flip;
+} ActorOwn;
 
 typedef struct {
     const NGVisualAsset *asset;
@@ -34,7 +48,7 @@ typedef struct {
     u8 h_flip, v_flip;
     u8 moved; /* Has to be placed again even if the camera stands still */
     u8 shown; /* In the scene and visible */
-    u8 plain; /* At full scale, and its depth does not follow Y */
+    u8 plain; /* PLAIN_... */
     u8 in_scene;
     u8 active;
     u8 gen;          /* Non-zero generational counter */
@@ -52,6 +66,17 @@ typedef struct {
     u8 animating;    /* The next step has to be waited for */
     u8 anim_done;    /* 1 once the last frame of a one-shot animation has been shown */
     u8 manual_frame; /* 1 if NGActorSetFrame set an absolute frame directly */
+    u8 follows;      /* FOLLOWS_... */
+    u8 parent;       /* Index of the actor that this one follows */
+    u8 body_serial;  /* See NGBody */
+    s8 link_z;       /* Offsets from what this actor follows */
+    s16 link_x, link_y;
+    u8 look;            /* Changes with the flips, scale and anchor */
+    u8 parent_look;     /* The parent's for which the following are right */
+    fixed off_x, off_y; /* From the parent's position */
+    const NGBody *body;
+    ActorOwn own;
+
     NGActorFrameCallback frame_cb;
     void *frame_cb_data;
 
@@ -60,6 +85,13 @@ typedef struct {
 
 static Actor actors[NG_ACTOR_MAX];
 static u8 actor_high_water = 0;
+
+/* Actors that follow others, parents before their children, and actors that
+ * follow bodies */
+static u8 children[NG_ACTOR_MAX];
+static u8 child_count = 0;
+static u8 on_bodies[NG_ACTOR_MAX];
+static u8 on_body_count = 0;
 
 static Actor *resolve_actor(NGActorHandle handle) {
     if (handle == NG_ACTOR_INVALID)
@@ -78,11 +110,14 @@ void _NGActorSystemInit(void) {
         actors[i].active = 0;
         actors[i].in_scene = 0;
         actors[i].graphic = NULL;
+        actors[i].follows = FOLLOWS_NOTHING;
         if (actors[i].gen == 0) {
             actors[i].gen = 1;
         }
     }
     actor_high_water = 0;
+    child_count = 0;
+    on_body_count = 0;
 }
 
 void _NGActorDestroyAll(void) {
@@ -180,14 +215,34 @@ void _NGActorSystemUpdate(void) {
     }
 }
 
+/* Call when the scale, depth_from_y or follows has changed */
+static void update_plain(Actor *actor) {
+    actor->plain = PLAIN_NOT;
+    if (actor->scale_x == NG_GRAPHIC_SCALE_ONE && actor->scale_y == NG_GRAPHIC_SCALE_ONE &&
+        !actor->depth_from_y)
+        actor->plain = (actor->follows == FOLLOWS_ACTOR) ? PLAIN_CHILD : PLAIN;
+    actor->moved = 1;
+}
+
 /* Call when what they depend on has changed */
 static void update_state(Actor *actor) {
     actor->shown = (actor->in_scene && actor->visible) ? 1 : 0;
-    actor->plain = (actor->scale_x == NG_GRAPHIC_SCALE_ONE &&
-                    actor->scale_y == NG_GRAPHIC_SCALE_ONE && !actor->depth_from_y)
-                       ? 1
-                       : 0;
-    actor->moved = 1;
+    update_plain(actor);
+}
+
+/* An actor at full scale, seen by a camera without zoom */
+static inline void sync_plain(Actor *actor, const NGCameraView *view) {
+    actor->moved = 0;
+    s16 x = (s16)(FIX_INT(actor->x) - actor->anchor_x);
+    s16 y = (s16)(FIX_INT(actor->y) - actor->anchor_y);
+    if (!actor->screen_space) {
+        x = (s16)(x - view->x);
+        y = (s16)(y - view->y);
+    }
+    NGGraphic *g = actor->graphic;
+    graphic_move(g, x, y);
+    if ((g->scale_x & g->scale_y) != NG_GRAPHIC_SCALE_ONE) /* the camera was zoomed */
+        NGGraphicSetScale(g, NG_GRAPHIC_SCALE_ONE);
 }
 
 static u16 combine_scale(u16 camera, u16 actor) {
@@ -233,6 +288,190 @@ static void sync_actor_graphic(Actor *actor, const NGCameraView *view) {
     _NGGraphicPlace(actor->graphic, screen_x, screen_y, scale_x, scale_y);
 }
 
+static u16 actor_display_w(const Actor *actor) {
+    return actor->width ? actor->width : actor->asset->width_pixels;
+}
+
+static u16 actor_display_h(const Actor *actor) {
+    return actor->height ? actor->height : actor->asset->height_pixels;
+}
+
+static void update_flip(const Actor *actor) {
+    NGGraphicSetFlip(actor->graphic,
+                     (NGGraphicFlip)((actor->h_flip ? NG_GRAPHIC_FLIP_H : NG_GRAPHIC_FLIP_NONE) |
+                                     (actor->v_flip ? NG_GRAPHIC_FLIP_V : NG_GRAPHIC_FLIP_NONE)));
+}
+
+static void remove_index(u8 *list, u8 *count, u8 index) {
+    u8 kept = 0;
+    for (u8 i = 0; i < *count; i++) {
+        if (list[i] != index)
+            list[kept++] = list[i];
+    }
+    *count = kept;
+}
+
+/* Add an actor to the list, or move it, with everything attached to it behind it */
+static void add_child(u8 index) {
+    u8 family[NG_ACTOR_MAX];
+    u8 size = 0;
+    u8 kept = 0;
+    family[size++] = index;
+    for (u8 i = 0; i < child_count; i++) {
+        u8 child = children[i];
+        const Actor *a = &actors[child];
+        while (a->parent != index && actors[a->parent].follows == FOLLOWS_ACTOR)
+            a = &actors[a->parent];
+        if (a->parent == index)
+            family[size++] = child;
+        else if (child != index)
+            children[kept++] = child;
+    }
+    for (u8 i = 0; i < size; i++)
+        children[kept++] = family[i];
+    child_count = kept;
+}
+
+static void remove_from_lists(const Actor *actor) {
+    u8 index = (u8)(actor - actors);
+    if (actor->follows == FOLLOWS_ACTOR)
+        remove_index(children, &child_count, index);
+    else if (actor->follows == FOLLOWS_BODY)
+        remove_index(on_bodies, &on_body_count, index);
+}
+
+/* What an actor got from its parent becomes its own */
+static void stop_following(Actor *actor) {
+    remove_from_lists(actor);
+    if (actor->follows == FOLLOWS_ACTOR) {
+        actor->own.scale_x = actor->scale_x;
+        actor->own.scale_y = actor->scale_y;
+        actor->own.anchor_x = actor->anchor_x;
+        actor->own.anchor_y = actor->anchor_y;
+        actor->own.h_flip = actor->h_flip;
+        actor->own.v_flip = actor->v_flip;
+        if (actor->in_scene)
+            actor->visible = actor->shown;
+    }
+    actor->follows = FOLLOWS_NOTHING;
+    update_state(actor);
+}
+
+static inline void move_to(Actor *actor, fixed x, fixed y) {
+    if (actor->x != x || actor->y != y) {
+        actor->x = x;
+        actor->y = y;
+        actor->moved = 1;
+    }
+}
+
+static void follow_body(Actor *actor) {
+    const NGBody *body = actor->body;
+    if (!body->active || body->serial != actor->body_serial) {
+        stop_following(actor);
+        return;
+    }
+    move_to(actor, body->pos.x + FIX(actor->link_x), body->pos.y + FIX(actor->link_y));
+}
+
+/* Offset from the parent's position to a point that is link pixels from its anchor */
+static s16 link_offset(s16 link, s16 own_anchor, s16 anchor, u16 size, u8 flipped, u16 scale) {
+    s16 point = (s16)(own_anchor + link);
+    if (flipped)
+        point = (s16)((s16)size - point);
+    return _NGScalePixels((s16)(point - anchor), scale);
+}
+
+/* Work out the look of a child and its offset from the parent's position */
+static void follow_look(Actor *actor, const Actor *parent) {
+    const ActorOwn *own = &actor->own;
+    actor->parent_look = parent->look;
+    actor->look++;
+
+    actor->h_flip = parent->h_flip ^ own->h_flip;
+    actor->v_flip = parent->v_flip ^ own->v_flip;
+    update_flip(actor);
+
+    /* The anchor of a mirrored child is on its other side */
+    actor->anchor_x = own->anchor_x;
+    actor->anchor_y = own->anchor_y;
+    if (parent->h_flip)
+        actor->anchor_x = (s16)((s16)actor_display_w(actor) - own->anchor_x);
+    if (parent->v_flip)
+        actor->anchor_y = (s16)((s16)actor_display_h(actor) - own->anchor_y);
+    actor->scale_x = combine_scale(parent->scale_x, own->scale_x);
+    actor->scale_y = combine_scale(parent->scale_y, own->scale_y);
+    update_plain(actor);
+
+    actor->off_x = FIX(link_offset(actor->link_x, parent->own.anchor_x, parent->anchor_x,
+                                   actor_display_w(parent), parent->h_flip, parent->scale_x));
+    actor->off_y = FIX(link_offset(actor->link_y, parent->own.anchor_y, parent->anchor_y,
+                                   actor_display_h(parent), parent->v_flip, parent->scale_y));
+}
+
+/* Make sure that the look is worked out again */
+static inline void look_changed(Actor *actor) {
+    actor->look++;
+    if (actor->follows == FOLLOWS_ACTOR)
+        actor->parent_look = (u8)(actors[actor->parent].look - 1);
+}
+
+static inline void follow_parent(Actor *actor) {
+    const Actor *parent = &actors[actor->parent];
+    if (actor->parent_look != parent->look)
+        follow_look(actor, parent);
+    move_to(actor, parent->x + actor->off_x, parent->y + actor->off_y);
+}
+
+/* Bring an actor up to date with what it follows, before it is asked for its
+ * place: the parent may have moved since the last frame was drawn. */
+static void catch_up(Actor *actor) {
+    if (actor->follows == FOLLOWS_BODY) {
+        follow_body(actor);
+    } else if (actor->follows == FOLLOWS_ACTOR) {
+        catch_up(&actors[actor->parent]);
+        follow_parent(actor);
+    }
+}
+
+static Actor *resolve_in_place(NGActorHandle handle) {
+    Actor *actor = resolve_actor(handle);
+    if (actor && actor->follows)
+        catch_up(actor);
+    return actor;
+}
+
+/* What the picture of a child depends on besides its place */
+static inline void follow_picture(Actor *actor) {
+    const Actor *parent = &actors[actor->parent];
+    const NGGraphic *pg = parent->graphic;
+    NGGraphic *g = actor->graphic;
+    if (actor->in_scene != parent->in_scene) {
+        actor->in_scene = parent->in_scene;
+        update_animating(actor);
+    }
+    u8 shown = parent->shown & actor->visible;
+    if (shown != actor->shown) {
+        actor->shown = shown;
+        actor->moved = 1;
+        NGGraphicSetVisible(g, shown);
+    }
+    if (actor->screen_space != parent->screen_space) {
+        actor->screen_space = parent->screen_space;
+        actor->moved = 1;
+    }
+    if (g->layer != pg->layer) {
+        actor->layer = parent->layer;
+        NGGraphicSetLayer(g, (NGGraphicLayer)pg->layer);
+    }
+
+    s16 z = (s16)(pg->z_order + actor->link_z);
+    if (z != g->z_order) {
+        actor->z = (z < 0) ? 0 : (z > 255) ? 255 : (u8)z;
+        NGGraphicSetZOrder(g, actor->z);
+    }
+}
+
 NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 height) {
     if (!asset)
         return NG_ACTOR_INVALID;
@@ -273,6 +512,7 @@ NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 heig
     actor->height = height;
     actor->scale_x = NG_GRAPHIC_SCALE_ONE;
     actor->scale_y = NG_GRAPHIC_SCALE_ONE;
+    actor->own = (ActorOwn){.scale_x = NG_GRAPHIC_SCALE_ONE, .scale_y = NG_GRAPHIC_SCALE_ONE};
     actor->layer = NG_GRAPHIC_LAYER_ENTITY;
     actor->palette = asset->palette;
     actor->visible = 1;
@@ -299,6 +539,8 @@ NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 heig
         NGGraphicSetFrame(actor->graphic, anim_frame_at(&asset->anims[0], 0));
     actor->frame_cb = NULL;
     actor->frame_cb_data = NULL;
+    actor->follows = FOLLOWS_NOTHING;
+    actor->look = 0;
 
     if (slot + 1 > actor_high_water) {
         actor_high_water = (u8)(slot + 1);
@@ -317,7 +559,7 @@ u8 NGActorIsValid(NGActorHandle handle) {
 
 void NGActorAddToScene(NGActorHandle handle, fixed x, fixed y, u8 z) {
     Actor *actor = resolve_actor(handle);
-    if (!actor)
+    if (!actor || actor->follows == FOLLOWS_ACTOR)
         return;
 
     actor->x = x;
@@ -339,7 +581,7 @@ void NGActorAddToScene(NGActorHandle handle, fixed x, fixed y, u8 z) {
 
 void NGActorRemoveFromScene(NGActorHandle handle) {
     Actor *actor = resolve_actor(handle);
-    if (!actor)
+    if (!actor || actor->follows == FOLLOWS_ACTOR)
         return;
 
     actor->in_scene = 0;
@@ -356,6 +598,15 @@ void NGActorDestroy(NGActorHandle handle) {
     if (!actor)
         return;
 
+    u8 index = NGHandleIndex(handle);
+    for (u8 i = child_count; i > 0; i--) {
+        /* The list gets shorter by the child and everything attached to that */
+        if (i <= child_count && actors[children[i - 1]].parent == index)
+            NGActorDestroy(NGHandleMake(children[i - 1], actors[children[i - 1]].gen));
+    }
+    if (actor->follows)
+        stop_following(actor);
+
     if (actor->graphic) {
         NGGraphicDestroy(actor->graphic);
         actor->graphic = NULL;
@@ -370,14 +621,6 @@ void NGActorDestroy(NGActorHandle handle) {
     while (actor_high_water > 0 && !actors[actor_high_water - 1].active) {
         actor_high_water--;
     }
-}
-
-static u16 actor_display_w(const Actor *actor) {
-    return actor->width ? actor->width : actor->asset->width_pixels;
-}
-
-static u16 actor_display_h(const Actor *actor) {
-    return actor->height ? actor->height : actor->asset->height_pixels;
 }
 
 static s16 anchor_axis(u16 size, u8 cell) {
@@ -402,7 +645,7 @@ static void resolve_anchor(const Actor *actor, NGAnchor anchor, s16 *out_x, s16 
 
 void NGActorSetDepthFromY(NGActorHandle handle, u8 enabled) {
     Actor *actor = resolve_actor(handle);
-    if (!actor)
+    if (!actor || actor->follows == FOLLOWS_ACTOR)
         return;
     actor->depth_from_y = enabled ? 1 : 0;
     update_state(actor);
@@ -412,13 +655,19 @@ void NGActorSetAnchor(NGActorHandle handle, NGAnchor anchor) {
     Actor *actor = resolve_actor(handle);
     if (!actor || !actor->asset)
         return;
-    resolve_anchor(actor, anchor, &actor->anchor_x, &actor->anchor_y);
-    actor->moved = 1;
+    s16 x, y;
+    resolve_anchor(actor, anchor, &x, &y);
+    NGActorSetAnchorPixels(handle, x, y);
 }
 
 void NGActorSetAnchorPixels(NGActorHandle handle, s16 x, s16 y) {
     Actor *actor = resolve_actor(handle);
     if (!actor)
+        return;
+    actor->own.anchor_x = x;
+    actor->own.anchor_y = y;
+    look_changed(actor);
+    if (actor->follows == FOLLOWS_ACTOR)
         return;
     actor->anchor_x = x;
     actor->anchor_y = y;
@@ -429,8 +678,8 @@ NGPoint NGActorGetAnchorPixels(NGActorHandle handle) {
     NGPoint pt = {0, 0};
     Actor *actor = resolve_actor(handle);
     if (actor) {
-        pt.x = actor->anchor_x;
-        pt.y = actor->anchor_y;
+        pt.x = actor->own.anchor_x;
+        pt.y = actor->own.anchor_y;
     }
     return pt;
 }
@@ -456,17 +705,17 @@ u16 _NGActorGetAbsoluteFrame(NGActorHandle handle) {
 }
 
 u8 _NGActorGetHFlip(NGActorHandle handle) {
-    Actor *actor = resolve_actor(handle);
+    Actor *actor = resolve_in_place(handle);
     return actor ? actor->h_flip : 0;
 }
 
 u8 _NGActorGetVFlip(NGActorHandle handle) {
-    Actor *actor = resolve_actor(handle);
+    Actor *actor = resolve_in_place(handle);
     return actor ? actor->v_flip : 0;
 }
 
 u8 _NGActorGetBoxSnap(NGActorHandle handle, u8 kinds, NGActorBoxSnap *out) {
-    Actor *actor = resolve_actor(handle);
+    Actor *actor = resolve_in_place(handle);
     if (!actor || !actor->asset)
         return 0;
 
@@ -552,8 +801,13 @@ void NGActorSetScale(NGActorHandle handle, u16 scale_x, u16 scale_y) {
         scale_x = NG_GRAPHIC_SCALE_ONE;
     if (scale_y > NG_GRAPHIC_SCALE_ONE)
         scale_y = NG_GRAPHIC_SCALE_ONE;
-    actor->scale_x = scale_x ? scale_x : 1;
-    actor->scale_y = scale_y ? scale_y : 1;
+    actor->own.scale_x = scale_x ? scale_x : 1;
+    actor->own.scale_y = scale_y ? scale_y : 1;
+    look_changed(actor);
+    if (actor->follows == FOLLOWS_ACTOR)
+        return;
+    actor->scale_x = actor->own.scale_x;
+    actor->scale_y = actor->own.scale_y;
     update_state(actor);
 }
 
@@ -571,7 +825,7 @@ void NGActorSetLayer(NGActorHandle handle, NGGraphicLayer layer) {
 
 NGVec2 NGActorGetPos(NGActorHandle handle) {
     NGVec2 pos = {0, 0};
-    Actor *actor = resolve_actor(handle);
+    Actor *actor = resolve_in_place(handle);
     if (actor) {
         pos.x = actor->x;
         pos.y = actor->y;
@@ -580,18 +834,76 @@ NGVec2 NGActorGetPos(NGActorHandle handle) {
 }
 
 fixed NGActorGetX(NGActorHandle handle) {
-    Actor *actor = resolve_actor(handle);
+    Actor *actor = resolve_in_place(handle);
     return actor ? actor->x : 0;
 }
 
 fixed NGActorGetY(NGActorHandle handle) {
-    Actor *actor = resolve_actor(handle);
+    Actor *actor = resolve_in_place(handle);
     return actor ? actor->y : 0;
 }
 
 u8 NGActorGetZ(NGActorHandle handle) {
     Actor *actor = resolve_actor(handle);
     return actor ? actor->z : 0;
+}
+
+u8 NGActorAttach(NGActorHandle child, NGActorHandle parent, s16 dx, s16 dy, s8 dz) {
+    Actor *actor = resolve_actor(child);
+    Actor *to = resolve_actor(parent);
+    if (!actor || !to)
+        return 0;
+
+    /* Attached again to the same parent, it only gets other offsets */
+    u8 parent_index = NGHandleIndex(parent);
+    if (actor->follows != FOLLOWS_ACTOR || actor->parent != parent_index) {
+        for (const Actor *a = to;; a = &actors[a->parent]) {
+            if (a == actor)
+                return 0;
+            if (a->follows != FOLLOWS_ACTOR)
+                break;
+        }
+        remove_from_lists(actor);
+        actor->follows = FOLLOWS_ACTOR;
+        actor->parent = parent_index;
+        actor->depth_from_y = 0;
+        update_state(actor);
+        add_child(NGHandleIndex(child));
+    }
+    actor->link_x = dx;
+    actor->link_y = dy;
+    actor->link_z = dz;
+    look_changed(actor);
+    return 1;
+}
+
+u8 NGActorAttachBody(NGActorHandle handle, const NGBody *body, s16 dx, s16 dy) {
+    Actor *actor = resolve_actor(handle);
+    if (!actor || !body || !body->active)
+        return 0;
+    if (actor->follows == FOLLOWS_ACTOR)
+        stop_following(actor);
+    if (actor->follows == FOLLOWS_NOTHING)
+        on_bodies[on_body_count++] = NGHandleIndex(handle);
+    actor->follows = FOLLOWS_BODY;
+    actor->body = body;
+    actor->body_serial = body->serial;
+    actor->link_x = dx;
+    actor->link_y = dy;
+    return 1;
+}
+
+void NGActorDetach(NGActorHandle handle) {
+    Actor *actor = resolve_in_place(handle);
+    if (actor && actor->follows)
+        stop_following(actor);
+}
+
+NGActorHandle NGActorGetParent(NGActorHandle handle) {
+    const Actor *actor = resolve_actor(handle);
+    if (!actor || actor->follows != FOLLOWS_ACTOR)
+        return NG_ACTOR_INVALID;
+    return NGHandleMake(actor->parent, actors[actor->parent].gen);
 }
 
 struct NGGraphic *NGActorGetGraphic(NGActorHandle handle) {
@@ -727,6 +1039,8 @@ void NGActorSetVisible(NGActorHandle handle, u8 visible) {
     if (!actor)
         return;
     actor->visible = visible ? 1 : 0;
+    if (actor->follows == FOLLOWS_ACTOR)
+        return;
     update_state(actor); /* and place it: that was not kept up to date */
 
     if (actor->in_scene && actor->graphic) {
@@ -744,17 +1058,15 @@ void NGActorSetPalette(NGActorHandle handle, u8 palette) {
     }
 }
 
-static void update_flip(const Actor *actor) {
-    NGGraphicSetFlip(actor->graphic,
-                     (NGGraphicFlip)((actor->h_flip ? NG_GRAPHIC_FLIP_H : NG_GRAPHIC_FLIP_NONE) |
-                                     (actor->v_flip ? NG_GRAPHIC_FLIP_V : NG_GRAPHIC_FLIP_NONE)));
-}
-
 void NGActorSetHFlip(NGActorHandle handle, u8 flip) {
     Actor *actor = resolve_actor(handle);
     if (!actor)
         return;
-    actor->h_flip = flip ? 1 : 0;
+    actor->own.h_flip = flip ? 1 : 0;
+    look_changed(actor);
+    if (actor->follows == FOLLOWS_ACTOR)
+        return;
+    actor->h_flip = actor->own.h_flip;
     update_flip(actor);
 }
 
@@ -762,7 +1074,11 @@ void NGActorSetVFlip(NGActorHandle handle, u8 flip) {
     Actor *actor = resolve_actor(handle);
     if (!actor)
         return;
-    actor->v_flip = flip ? 1 : 0;
+    actor->own.v_flip = flip ? 1 : 0;
+    look_changed(actor);
+    if (actor->follows == FOLLOWS_ACTOR)
+        return;
+    actor->v_flip = actor->own.v_flip;
     update_flip(actor);
 }
 
@@ -787,6 +1103,9 @@ void _NGActorSyncGraphics(void) {
     u8 camera_moved = !_NGCameraViewEqual(&view, &last_view);
     last_view = view;
 
+    for (u8 i = on_body_count; i > 0; i--)
+        follow_body(&actors[on_bodies[i - 1]]);
+
     Actor *actor = actors;
     u8 full_scale = (view.scale == NG_GRAPHIC_SCALE_ONE) ? 1 : 0;
     for (u8 i = actor_high_water; i > 0; i--, actor++) {
@@ -794,27 +1113,27 @@ void _NGActorSyncGraphics(void) {
             continue;
         if (!actor->shown)
             continue;
-        if (!full_scale || !actor->plain) {
+        if (full_scale && actor->plain == PLAIN) /* Most actors in most frames */
+            sync_plain(actor, &view);
+        else if (actor->follows != FOLLOWS_ACTOR)
             sync_actor_graphic(actor, &view);
+    }
+
+    for (u8 i = 0; i < child_count; i++) {
+        actor = &actors[children[i]];
+        follow_parent(actor);
+        follow_picture(actor);
+        if (!actor->shown || (!actor->moved && (!camera_moved || actor->screen_space)))
             continue;
-        }
-        /* Most actors in most frames */
-        actor->moved = 0;
-        s16 x = (s16)(FIX_INT(actor->x) - actor->anchor_x);
-        s16 y = (s16)(FIX_INT(actor->y) - actor->anchor_y);
-        if (!actor->screen_space) {
-            x = (s16)(x - view.x);
-            y = (s16)(y - view.y);
-        }
-        NGGraphic *g = actor->graphic;
-        graphic_move(g, x, y);
-        if ((g->scale_x & g->scale_y) != NG_GRAPHIC_SCALE_ONE) /* the camera was zoomed */
-            NGGraphicSetScale(g, NG_GRAPHIC_SCALE_ONE);
+        if (full_scale && actor->plain)
+            sync_plain(actor, &view);
+        else
+            sync_actor_graphic(actor, &view);
     }
 }
 
 void NGActorPlaySfx(NGActorHandle handle, u8 sfx_index) {
-    Actor *actor = resolve_actor(handle);
+    Actor *actor = resolve_in_place(handle);
     if (!actor)
         return;
 

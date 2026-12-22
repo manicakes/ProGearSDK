@@ -40,6 +40,7 @@ void NGPhysWorldInit(NGPhysWorldHandle world) {
 
     for (u8 j = 0; j < NG_PHYS_MAX_BODIES; j++) {
         world->bodies[j].active = 0;
+        world->bodies[j].serial++;
         world->order[j] = j;
     }
 }
@@ -590,6 +591,7 @@ NGBodyHandle NGPhysBodyCreateAABB(NGPhysWorldHandle world, fixed x, fixed y, fix
 void NGPhysBodyDestroy(NGBodyHandle body) {
     if (body) {
         body->active = 0;
+        body->serial++;
     }
 }
 

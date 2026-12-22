@@ -72,6 +72,7 @@ typedef struct {
 typedef struct NGBody {
     u8 active; /**< Body is active */
     u8 flags;  /**< Body flags */
+    u8 serial; /**< Changes when the body is destroyed (internal) */
 
     NGVec2 pos;   /**< Center position */
     NGVec2 vel;   /**< Velocity */

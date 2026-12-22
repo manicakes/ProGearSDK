@@ -95,18 +95,6 @@ void BallSystemUpdate(BallSystemHandle sys) {
         return;
 
     NGPhysWorldUpdate(sys->physics, on_ball_collision, 0);
-
-    // Physics uses center position, actor uses top-left
-    for (u8 i = 0; i < sys->max_balls; i++) {
-        Ball *ball = &sys->balls[i];
-        if (!ball->active)
-            continue;
-
-        NGVec2 pos = NGPhysBodyGetPos(ball->body);
-        fixed x = pos.x - BALL_HALF_SIZE;
-        fixed y = pos.y - BALL_HALF_SIZE;
-        NGActorSetPos(ball->actor, x, y);
-    }
 }
 
 u8 BallSpawn(BallSystemHandle sys) {
@@ -133,7 +121,9 @@ u8 BallSpawn(BallSystemHandle sys) {
             NGPhysBodySetUserData(ball->body, ball);
 
             ball->actor = NGActorCreate(&NGVisualAsset_ball);
-            NGActorAddToScene(ball->actor, x - BALL_HALF_SIZE, y - BALL_HALF_SIZE, 100);
+            NGActorSetAnchor(ball->actor, NG_ANCHOR_CENTER);
+            NGActorAttachBody(ball->actor, ball->body, 0, 0);
+            NGActorAddToScene(ball->actor, x, y, 100);
             NGActorSetPalette(ball->actor, ball_palettes[i % NUM_PALETTES]);
             NGActorSetAnimByName(ball->actor, "spin");
             ball->active = 1;

@@ -136,6 +136,59 @@ u8 NGActorGetZ(NGActorHandle actor);
 struct NGGraphic *NGActorGetGraphic(NGActorHandle actor);
 /** @} */
 
+/** @name Attachments */
+/** @{ */
+
+/**
+ * Make an actor follow another one: a weapon in a hand, a shadow, a rider.
+ *
+ * The child takes over the parent's position, flips, scale, layer, visibility and
+ * place in the scene. Its own flips, scale and visibility add to those of the
+ * parent, and a flip mirrors it around its anchor. Give the child the anchor by
+ * which it is held, for example the handle of a sword.
+ *
+ * Until NGActorDetach() the functions that set position, z, layer or depth of the
+ * child and those that add it to the scene or remove it have no effect. Destroying the parent also destroys the child. To move the
+ * child with the frames of an animation, call this again with other offsets, for
+ * example from the parent's frame callback.
+ *
+ * @param child  Actor that follows. It does not have to be in the scene yet
+ * @param parent Actor to follow, which may itself be attached to another one
+ * @param dx     Offset from the parent's position in pixels, for a parent at full
+ *               scale that is not flipped
+ * @param dy     Same for Y
+ * @param dz     Added to the parent's z, for example 1 for in front of it
+ * @return 1, or 0 if a handle is invalid or the parent follows the child
+ */
+u8 NGActorAttach(NGActorHandle child, NGActorHandle parent, s16 dx, s16 dy, s8 dz);
+
+struct NGBody;
+
+/**
+ * Make an actor follow a physics body.
+ *
+ * The body's position is its center, which fits actors with NG_ANCHOR_CENTER.
+ * When the body is destroyed the actor stays where it is. Detach the actor
+ * before you give back the memory of a world that you allocated yourself.
+ *
+ * @param actor Actor to move
+ * @param body  Body from NGPhysBodyCreate...()
+ * @param dx    Offset from the body's position in pixels
+ * @param dy    Same for Y
+ * @return 1, or 0 if the actor or the body is invalid
+ */
+u8 NGActorAttachBody(NGActorHandle actor, const struct NGBody *body, s16 dx, s16 dy);
+
+/**
+ * Stop following. The actor stays where it is and as it looks: flips and scale that
+ * it had from its parent are its own now.
+ */
+void NGActorDetach(NGActorHandle actor);
+
+/** The actor that this one follows, or NG_ACTOR_INVALID. */
+NGActorHandle NGActorGetParent(NGActorHandle actor);
+/** @} */
+
 /** @name Animation */
 /** @{ */
 
