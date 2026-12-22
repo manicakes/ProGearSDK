@@ -1,0 +1,143 @@
+# Rotten Apple: everything here is drawn and synthesized by art/make_art.py
+
+game:
+  title: "ROTTEN APPLE"
+  soft_dips:
+    - { name: "LIVES", count: 3 }
+    - { name: "DIFFICULTY", choices: ["EASY", "NORMAL", "HARD"], default: 1 }
+
+visual_assets:
+  # --- The cast. art/cast.py writes the numbers of the frames into src/cast_data.h ---
+  - { name: lou, source: assets/lou.png, frame_size: [208, 176], palette: lou, trim: true }
+  - { name: razor, source: assets/razor.png, frame_size: [208, 176], palette: razor, trim: true }
+  - { name: slick, source: assets/slick.png, frame_size: [208, 176], palette: slick, trim: true }
+  - { name: tank, source: assets/tank.png, frame_size: [224, 192], palette: tank, trim: true }
+  - { name: lord, source: assets/lord.png, frame_size: [384, 336], palette: lord, trim: true }
+  - { name: shadow, source: assets/shadow.png, frame_size: [96, 16], palette: shadow, trim: true }
+
+  # --- The city ---
+  - { name: block, source: assets/block.png, mode: highcolor, max_palettes: 40, dither: false }
+  - { name: lot, source: assets/lot.png, mode: highcolor, max_palettes: 16, dither: false }
+  - { name: train, source: assets/train.png, mode: highcolor, max_palettes: 10, dither: false }
+  - { name: skyline, source: assets/skyline.png, mode: highcolor, max_palettes: 6, dither: false }
+  - { name: clouds, source: assets/clouds.png, palette: clouds }
+  - { name: ground, source: assets/ground.png, palette: ground }
+  - { name: neon, source: assets/neon.png, frame_size: [48, 64], palette: neon, trim: true }
+
+  # --- What moves in it ---
+  - { name: cab, source: assets/cab.png, frame_size: [160, 64], palette: cab, trim: true }
+  - { name: sedan, source: assets/sedan.png, frame_size: [160, 64], palette: sedan, trim: true }
+  - { name: van, source: assets/van.png, frame_size: [160, 96], palette: van, trim: true }
+  - { name: walkers, source: assets/walkers.png, frame_size: [32, 48], palette: walkers, trim: true }
+  - { name: birds, source: assets/birds.png, frame_size: [32, 32], palette: bird, trim: true }
+  - name: steam
+    source: assets/steam.png
+    frame_size: [48, 96]
+    palette: steam
+    trim: true
+    animations:
+      rise: { frames: [0-7], speed: 5, loop: true }
+  - name: fire
+    source: assets/fire.png
+    frame_size: [32, 48]
+    palette: fire
+    trim: true
+    animations:
+      burn: { frames: [0-7], speed: 4, loop: true }
+
+  # --- What stands on the pavement ---
+  - { name: hydrant, source: assets/hydrant.png, palette: street }
+  - { name: can, source: assets/can.png, frame_size: [64, 64], palette: street, trim: true }
+  - { name: barrel, source: assets/barrel.png, palette: street, trim: true, frame_size: [48, 64] }
+  - { name: booth, source: assets/booth.png, palette: street }
+  - { name: mailbox, source: assets/mailbox.png, palette: street }
+  - { name: sacks, source: assets/sacks.png, palette: street }
+  - { name: post, source: assets/post.png, palette: street }
+  - { name: lamp, source: assets/lamp.png, palette: street }
+  - { name: sign, source: assets/sign.png, frame_size: [128, 48], palette: lord, trim: true }
+  - { name: food, source: assets/food.png, frame_size: [32, 32], palette: food, trim: true }
+
+  # --- Effects ---
+  - { name: sparks, source: assets/sparks.png, frame_size: [16, 16], palette: hit }
+  - name: hits
+    source: assets/hits.png
+    frame_size: [64, 64]
+    palette: hit
+    trim: true
+    animations:
+      light: { frames: [0-3], speed: 2, loop: false }
+      heavy: { frames: [4-8], speed: 3, loop: false }
+      parry: { frames: [9-14], speed: 3, loop: false }
+  - name: wave
+    source: assets/wave.png
+    frame_size: [128, 48]
+    palette: hit
+    trim: true
+    animations:
+      spread: { frames: [0-4], speed: 4, loop: false }
+  - name: dust
+    source: assets/dust.png
+    frame_size: [32, 32]
+    palette: hit
+    trim: true
+    animations:
+      puff: { frames: [0-4], speed: 4, loop: false }
+
+  # --- Lettering ---
+  - { name: title, source: assets/title.png, palette: title }
+  - { name: letters, source: assets/letters.png, frame_size: [16, 32], palette: letters }
+  - { name: letters_cold, source: assets/letters_cold.png, frame_size: [16, 32], palette: letters }
+
+tilemaps:
+  - { name: ground, source: assets/ground.tmx, layer: "ground", tileset: ground }
+
+fix_tiles:
+  # The same letters with a shadow, and with a background for text boxes
+  - { name: font, source: assets/font.png, font: true, indexed: true }
+  - { name: font_box, source: assets/font_box.png, font: true, indexed: true }
+  - { name: portrait_lou, source: assets/portrait_lou.png }
+  - { name: portrait_lord, source: assets/portrait_lord.png }
+
+sound_effects:
+  - { name: kick, source: assets/kick.wav }
+  - { name: snare, source: assets/snare.wav }
+  - { name: clap, source: assets/clap.wav }
+  - { name: hat, source: assets/hat.wav }
+  - { name: hat_open, source: assets/hat_open.wav }
+  - { name: cowbell, source: assets/cowbell.wav }
+  - { name: crash, source: assets/crash.wav }
+  - { name: scratch, source: assets/scratch.wav }
+  - { name: punch, source: assets/punch.wav }
+  - { name: smack, source: assets/smack.wav }
+  - { name: slam, source: assets/slam.wav }
+  - { name: whoosh, source: assets/whoosh.wav }
+  - { name: swing, source: assets/swing.wav }
+  - { name: roll, source: assets/roll.wav }
+  - { name: grab, source: assets/grab.wav }
+  - { name: parry, source: assets/parry.wav }
+  - { name: broken, source: assets/broken.wav }
+  - { name: danger, source: assets/danger.wav }
+  - { name: clank, source: assets/clank.wav }
+  - { name: sign, source: assets/sign.wav }
+  - { name: ugh, source: assets/ugh.wav }
+  - { name: oof, source: assets/oof.wav }
+  - { name: hya, source: assets/hya.wav }
+  - { name: scream, source: assets/scream.wav }
+  - { name: laugh, source: assets/laugh.wav }
+  - { name: growl, source: assets/growl.wav }
+  - { name: train, source: assets/train.wav }
+  - { name: honk, source: assets/honk.wav }
+  - { name: car, source: assets/car.wav }
+  - { name: siren, source: assets/siren.wav }
+  - { name: flutter, source: assets/flutter.wav }
+  - { name: bell, source: assets/bell.wav }
+  - { name: pickup, source: assets/pickup.wav }
+  - { name: tick, source: assets/tick.wav }
+  - { name: select, source: assets/select.wav }
+  - { name: register, source: assets/register.wav }
+
+songs:
+  - name: avenue
+    source: assets/avenue.yaml
+  - name: landlord
+    source: assets/landlord.yaml

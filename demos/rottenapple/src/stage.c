@@ -1,0 +1,400 @@
+/*
+ * This file is part of ProGearSDK.
+ * Copyright (c) 2024-2025 ProGearSDK contributors
+ * SPDX-License-Identifier: MIT
+ */
+
+/* The way down the avenue: three places where the picture stops until everybody is down,
+ * and then the lot at the river. Also what lies around there. */
+
+#include "stage.h"
+#include "effects.h"
+#include "game_hud.h"
+#include "hero.h"
+#include "world.h"
+
+/* === Who waits where === */
+
+typedef struct {
+    u8 kind;
+    u8 variant;
+    u8 from_left;
+    u8 wave; /* All of a wave have to fall before the next one comes */
+} Arrival;
+
+#define ARRIVALS 7
+
+typedef struct {
+    s16 trigger;     /* Where Lou has to be */
+    s16 left, right; /* The picture stays between these */
+    u8 count;
+    Arrival who[ARRIVALS];
+} Fight;
+
+#define FIGHTS 3
+static const Fight fights[FIGHTS] = {
+    {210,
+     40,
+     440,
+     4,
+     {{KIND_RAZOR, 0, 0, 0}, {KIND_RAZOR, 1, 0, 1}, {KIND_SLICK, 0, 1, 1}, {KIND_SLICK, 1, 0, 1}}},
+    {720,
+     560,
+     960,
+     5,
+     {{KIND_TANK, 0, 0, 0},
+      {KIND_SLICK, 1, 1, 0},
+      {KIND_RAZOR, 0, 0, 1},
+      {KIND_RAZOR, 1, 1, 1},
+      {KIND_SLICK, 0, 0, 1}}},
+    {1250,
+     1090,
+     1490,
+     7,
+     {{KIND_TANK, 1, 0, 0},
+      {KIND_RAZOR, 1, 1, 0},
+      {KIND_SLICK, 0, 0, 0},
+      {KIND_TANK, 0, 1, 1},
+      {KIND_RAZOR, 0, 0, 1},
+      {KIND_SLICK, 1, 1, 1},
+      {KIND_RAZOR, 1, 0, 1}}},
+};
+
+#define ARENA_LEFT    1600
+#define ARENA_TRIGGER 1800
+
+static u8 fight, wave, fighting;
+static u16 go_frames;
+
+static u8 arrivals; /* So many of the list have come */
+
+/* One after the other. Putting somebody together takes a while */
+static void call_wave(void) {
+    const Fight *f = &fights[fight];
+    if (arrivals >= f->count || f->who[arrivals].wave != wave || (game.frame & 7))
+        return;
+    const Arrival *a = &f->who[arrivals];
+    s16 x = a->from_left ? (s16)(WorldLeft() - 40) : (s16)(WorldRight() + 40);
+    if (FoesSpawn((Kind)a->kind, a->variant, x, (s16)(244 + (arrivals * 19) % 42)))
+        arrivals++;
+}
+
+/* All of this wave have come and gone */
+static u8 wave_is_over(void) {
+    const Fight *f = &fights[fight];
+    return (arrivals >= f->count || f->who[arrivals].wave != wave) && !FoesCount();
+}
+
+static u8 last_wave(void) {
+    const Fight *f = &fights[fight];
+    return f->who[f->count - 1].wave;
+}
+
+u8 StageUpdateStreet(void) {
+    s16 x = FighterX(&hero.f);
+    if (!fighting) {
+        /* No way back */
+        s16 end = fight < FIGHTS ? fights[fight].right : STREET_LENGTH;
+        WorldSetLimits(WorldLeft(), end);
+        if (go_frames) {
+            go_frames--;
+            HudShowGo((go_frames & 31) > 10);
+            if ((go_frames & 63) == 63)
+                NGSfxPlay(NGSFX_BELL);
+        }
+        if (fight == FIGHTS) {
+            if (x < ARENA_TRIGGER)
+                return 0;
+            HudShowGo(0);
+            go_frames = 0;
+            WorldSetLimits((s16)NG_MIN(WorldLeft(), ARENA_LEFT), STREET_LENGTH);
+            return 1;
+        }
+        if (x > fights[fight].trigger) {
+            fighting = 1;
+            wave = 0;
+            go_frames = 0;
+            HudShowGo(0);
+            WorldSetLimits((s16)NG_MIN(WorldLeft(), fights[fight].left), fights[fight].right);
+            arrivals = 0;
+        }
+        return 0;
+    }
+    call_wave();
+    WorldSetLimits((s16)NG_MAX(WorldLeft() - 2, fights[fight].left), fights[fight].right);
+    if (!wave_is_over())
+        return 0;
+    if (wave < last_wave()) {
+        /* The next ones do not wait until the ground is clean */
+        wave++;
+        return 0;
+    }
+    fighting = 0;
+    fight++;
+    go_frames = 320;
+    return 0;
+}
+
+void StageFoeFell(const Foe *foe) {
+    static const u16 worth[KINDS] = {0, 400, 500, 900, 10000};
+    HudAddScore(worth[foe->f.kind]);
+    if (foe->f.kind == KIND_LORD) {
+        game.slow = 90;
+        GameFreeze(20);
+        WorldSetZoom(NG_CAM_SCALE_100, 6);
+        WorldShake(6, 40);
+        return;
+    }
+    /* The last one falls slowly */
+    if (game.act == ACT_STREET && wave == last_wave() && wave_is_over()) {
+        game.slow = 40;
+        GameFreeze(12);
+        WorldSetZoom(NG_CAM_SCALE_100, 6);
+    }
+}
+
+/* === The boss === */
+
+u8 StageUpdateArrival(void) {
+    u16 t = game.act_frames;
+    if (t == 30)
+        WorldSendTrain(1);
+    if (!boss) {
+        if (WorldTrainHasStopped()) {
+            s16 x = (s16)(WorldRight() - 110);
+            Foe *foe = FoesSpawn(KIND_LORD, 0, x, 262);
+            if (foe) {
+                FighterSetState(&foe->f, ST_ENTER);
+                foe->f.h = FIX(160);
+                foe->f.vh = FIX(2);
+                foe->f.left = 1;
+                foe_shown = foe;
+            }
+            game.act_frames = 200;
+        }
+        return 0;
+    }
+    if (t == 330)
+        WorldTrainLeave();
+    return t > 360 && boss->f.state != ST_ENTER && boss->f.state != ST_TAUNT;
+}
+
+void StageCallHelp(void) {
+    if (FoesCount() < 3) {
+        FoesSpawn(KIND_RAZOR, 1, (s16)(WorldLeft() - 30), 280);
+        if (game.difficulty)
+            FoesSpawn(KIND_SLICK, 1, (s16)(WorldRight() + 30), 246);
+    }
+    HudShout("THROW THEM OUT!");
+}
+
+/* === Trash cans === */
+
+typedef struct {
+    s16 x, y;
+    u8 food; /* What is in it: 1-3, or 0 */
+} Can;
+
+#define CANS 9
+static const Can can_list[CANS] = {
+    {176, 246, 1},  {432, 288, 0},  {646, 246, 2},  {1012, 290, 1}, {1150, 250, 0},
+    {1462, 286, 3}, {1690, 290, 2}, {1812, 244, 1}, {2040, 288, 3},
+};
+
+enum { CAN_WHOLE, CAN_FLIES, CAN_DOWN };
+enum { CAN_FRAME, CAN_FRAME_OPEN, CAN_FRAME_SIDE };
+
+static struct {
+    NGActorHandle actor;
+    fixed h, vh;
+    fixed x, vx;
+    u8 state;
+} cans[CANS];
+
+/* === Food === */
+
+#define FOODS 2
+static const u8 food_life[4] = {0, 35, 60, 120};
+
+static struct {
+    NGActorHandle actor;
+    fixed x, h, vh;
+    s16 y;
+    u8 what;
+    u16 frames;
+} foods[FOODS];
+
+static void drop_food(u8 what, s16 x, s16 y) {
+    for (u8 i = 0; i < FOODS; i++) {
+        if (foods[i].what)
+            continue;
+        foods[i].what = what;
+        foods[i].x = FIX(x);
+        foods[i].y = y;
+        foods[i].h = FIX(40);
+        foods[i].vh = FIX(3.4);
+        foods[i].frames = 900;
+        NGActorSetFrame(foods[i].actor, (u8)(what - 1));
+        NGActorSetZ(foods[i].actor, (u8)(DepthOf(y) + 1));
+        NGActorSetVisible(foods[i].actor, 1);
+        return;
+    }
+}
+
+static void update_food(void) {
+    for (u8 i = 0; i < FOODS; i++) {
+        u8 what = foods[i].what;
+        if (!what)
+            continue;
+        if (foods[i].h > 0 || foods[i].vh > 0) {
+            foods[i].h += foods[i].vh;
+            foods[i].vh -= FIX(0.3);
+            if (foods[i].h < 0) {
+                foods[i].h = 0;
+                foods[i].vh = foods[i].vh < FIX(-2) ? -foods[i].vh >> 1 : 0;
+            }
+            foods[i].x += FIX(0.5);
+        }
+        NGActorSetPos(foods[i].actor, foods[i].x, FIX(foods[i].y) - foods[i].h);
+        u8 near_hero = Distance(FighterX(&hero.f), FIX_INT(foods[i].x)) < 26 &&
+                       Distance(FighterY(&hero.f), foods[i].y) < 14 && hero.f.h == 0;
+        u8 eaten = near_hero && foods[i].h == 0 && hero.f.life > 0 && hero.f.state <= ST_WALK;
+        if (eaten) {
+            HeroHeal(food_life[what]);
+            HudAddScore(100);
+            NGSfxPlay(NGSFX_PICKUP);
+        }
+        foods[i].frames--;
+        if (eaten || !foods[i].frames) {
+            foods[i].what = 0;
+            NGActorSetVisible(foods[i].actor, 0);
+        } else {
+            NGActorSetVisible(foods[i].actor, foods[i].frames > 120 || (foods[i].frames & 4));
+        }
+    }
+}
+
+void StageStrike(s16 x, s16 y, s16 reach) {
+    for (u8 i = 0; i < CANS; i++) {
+        const Can *c = &can_list[i];
+        if (cans[i].state != CAN_WHOLE || Distance(c->x, x) > reach || Distance(c->y, y) > 18)
+            continue;
+        cans[i].state = CAN_FLIES;
+        cans[i].vh = FIX(4.2);
+        cans[i].vx = x < c->x ? FIX(1.8) : FIX(-1.8);
+        NGActorSetFrame(cans[i].actor, CAN_FRAME_OPEN);
+        EffectBits(FIX(c->x), FIX(c->y), FIX(40), 6, BIT_SCRAP);
+        EffectHit(FIX(c->x), FIX(c->y), FIX(30), SPARK_LIGHT);
+        NGSfxPlayPan(NGSFX_CLANK, WorldPan(FIX(c->x)));
+        HudAddScore(50);
+        if (c->food)
+            drop_food(c->food, c->x, c->y);
+    }
+}
+
+void StageShake(void) {
+    for (u8 i = 0; i < CANS; i++) {
+        if (cans[i].state == CAN_WHOLE && !cans[i].h)
+            cans[i].vh = FIX(1.8);
+    }
+}
+
+static void update_cans(void) {
+    u8 next = game.frame & 15;
+    if (next < CANS)
+        NGActorSetVisible(cans[next].actor, WorldIsNear(can_list[next].x));
+    u8 rumbling = WorldIsRumbling() && (game.frame & 7) == 0;
+    for (u8 i = 0; i < CANS; i++) {
+        const Can *c = &can_list[i];
+        if (!WorldIsNear(c->x))
+            continue;
+        if (rumbling && !cans[i].h && !cans[i].vh)
+            cans[i].vh = FIX(0.7);
+        if (!cans[i].h && !cans[i].vh)
+            continue;
+        cans[i].h += cans[i].vh;
+        cans[i].vh -= FIX(0.32);
+        if (cans[i].state == CAN_FLIES)
+            cans[i].x += cans[i].vx;
+        if (cans[i].h <= 0) {
+            cans[i].h = 0;
+            cans[i].vh = 0;
+            if (cans[i].state == CAN_FLIES) {
+                cans[i].state = CAN_DOWN;
+                NGActorSetFrame(cans[i].actor, CAN_FRAME_SIDE);
+                NGSfxPlayPriority(NGSFX_CLANK, WorldPan(cans[i].x), NG_SFX_PRIORITY_LOW);
+            }
+        }
+        NGActorSetPos(cans[i].actor, cans[i].x, FIX(c->y) - cans[i].h);
+    }
+}
+
+/* === The sign === */
+
+static NGActorHandle sign;
+static u8 sign_lies;
+
+void StageDropSign(void) {
+    if (sign_lies || !boss)
+        return;
+    sign_lies = 1;
+    NGActorSetPos(sign, boss->f.x + Ahead(&boss->f, FIX(-24)), FIX(WALK_TOP + 8));
+    NGActorSetVisible(sign, 1);
+    NGSfxPlayPriority(NGSFX_CLANK, WorldPan(boss->f.x), NG_SFX_PRIORITY_HIGH);
+}
+
+static void update_sign(void) {
+    if (!sign_lies)
+        return;
+    /* He has it again as soon as he can fight */
+    u8 s = boss ? boss->f.state : ST_STAND;
+    if (s <= ST_ATTACK || s == ST_TAUNT) {
+        sign_lies = 0;
+        NGActorSetVisible(sign, 0);
+    }
+}
+
+/* === All of it === */
+
+void StageInit(void) {
+    for (u8 i = 0; i < CANS; i++) {
+        NGActorHandle a = cans[i].actor = NGActorCreate(&NGVisualAsset_can);
+        NGActorSetAnchorPixels(a, 32, 56);
+        NGActorAddToScene(a, FIX(can_list[i].x), FIX(can_list[i].y), DepthOf(can_list[i].y));
+    }
+    for (u8 i = 0; i < FOODS; i++) {
+        NGActorHandle a = foods[i].actor = NGActorCreate(&NGVisualAsset_food);
+        NGActorSetAnchorPixels(a, 16, 26);
+        NGActorAddToScene(a, FIX(-300), 0, 100);
+    }
+    sign = NGActorCreate(&NGVisualAsset_sign);
+    NGActorSetAnchorPixels(sign, 60, 34);
+    NGActorAddToScene(sign, FIX(-300), 0, Z_FLOOR);
+    StageReset();
+}
+
+void StageReset(void) {
+    fight = wave = fighting = 0;
+    go_frames = 0;
+    HudShowGo(0);
+    for (u8 i = 0; i < CANS; i++) {
+        cans[i].state = CAN_WHOLE;
+        cans[i].h = cans[i].vh = 0;
+        cans[i].x = FIX(can_list[i].x);
+        NGActorSetFrame(cans[i].actor, CAN_FRAME);
+        NGActorSetPos(cans[i].actor, cans[i].x, FIX(can_list[i].y));
+    }
+    for (u8 i = 0; i < FOODS; i++) {
+        foods[i].what = 0;
+        NGActorSetVisible(foods[i].actor, 0);
+    }
+    sign_lies = 0;
+    NGActorSetVisible(sign, 0);
+    WorldSetLimits(0, fights[0].right);
+}
+
+void StageUpdateThings(void) {
+    update_cans();
+    update_food();
+    update_sign();
+}

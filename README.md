@@ -66,6 +66,7 @@ make hal          # Build Core + HAL (hal/build/libneogeo.a)
 make progear      # Build Core + HAL + ProGear (progear/build/libprogearsdk.a)
 make showcase     # Build the showcase demo
 make tidebreaker  # Build Tidebreaker, a small game that uses everything at once
+make rottenapple  # Build Rotten Apple, a beat 'em up with large characters
 make docs         # Generate API documentation (requires Doxygen)
 make check        # Formatting, static analysis and host unit tests
 make test-rom     # Run test cartridges and the demos in headless MAME
@@ -113,6 +114,7 @@ ProGearSDK/
 │   └── src/          # SDK implementation
 ├── demos/
 │   ├── tidebreaker/  # Everything at once: a small action game in one scene
+│   ├── rottenapple/  # A beat 'em up: large characters, grips, a busy street
 │   ├── showcase/     # Feature demonstration, one scene per topic
 │   ├── template/     # Starter template
 │   └── hal-template/ # Starter template without the engine

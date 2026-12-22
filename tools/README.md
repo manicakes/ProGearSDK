@@ -25,7 +25,7 @@ See the [assets.yaml format](#assetsyaml-format) section below.
 
 Letters as ASCII art, 8x8 pixels each, for the printable ASCII characters (0x20-0x7F).
 Other scripts make fonts from them: `gen_big_font.py` the large letters of the showcase, and
-`demos/tidebreaker/art/lettering.py` two fonts for the fix layer.
+`art/lettering.py` in Tidebreaker and in Rotten Apple fonts for the fix layer.
 
 The system font in `hal/rom/sfix.bin` is a file of its own, not made by this script. To use
 another font, add it to `fix_tiles` in `assets.yaml` and call `NGTextSetFont()`.
