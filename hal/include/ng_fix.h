@@ -172,6 +172,22 @@ void NGFixDrawBox(u8 x, u8 y, u8 w, u8 h, u8 palette);
  */
 void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 bl, u16 br,
                        u16 horiz, u16 vert, u16 fill);
+
+/** A picture made of fix tiles, from the fix_tiles section of assets.yaml */
+typedef struct {
+    u16 tile;   /**< First tile. The others follow from left to right, top to bottom */
+    u8 width;   /**< In tiles */
+    u8 height;  /**< In tiles */
+    u8 palette; /**< Fix palette (0-15) */
+} NGFixImage;
+
+/**
+ * Draw a picture on the fix layer.
+ * @param x Left column (0-39)
+ * @param y Top row (0-31)
+ * @param image Picture
+ */
+void NGFixDrawImage(u8 x, u8 y, const NGFixImage *image);
 /** @} */
 
 /** @name Text Rendering */
@@ -207,7 +223,8 @@ void NGTextPrint(NGFixLayout layout, u8 palette, const char *str);
  * @param fmt Format string
  * @param ... Format arguments
  */
-void NGTextPrintf(NGFixLayout layout, u8 palette, const char *fmt, ...);
+void NGTextPrintf(NGFixLayout layout, u8 palette, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4)));
 
 /**
  * Format text into a buffer.
@@ -221,7 +238,7 @@ void NGTextPrintf(NGFixLayout layout, u8 palette, const char *fmt, ...);
  * @param ...  Format arguments
  * @return Length of the text in the buffer
  */
-u16 NGTextFormat(char *buf, u16 size, const char *fmt, ...);
+u16 NGTextFormat(char *buf, u16 size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 
 /** The same with a va_list. */
 u16 NGTextFormatV(char *buf, u16 size, const char *fmt, va_list args);

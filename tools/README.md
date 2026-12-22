@@ -121,6 +121,38 @@ sprites, the VBlank time and the ROM for what you see of it, while anchors, flip
 collision boxes work as if the frames were whole. A trimmed frame can be 192 pixels
 wide and 256 high.
 
+### Fonts, Pictures and Gauges for the Fix Layer
+
+`fix_tiles:` puts your own 8x8 tiles into the S-ROM. There is room for almost 3000.
+
+```yaml
+fix_palettes:                       # The fix layer uses palettes 0 to 15
+  hud: { source: assets/hud.png }
+
+fix_tiles:
+  - name: hud_font
+    source: assets/hud_font.png     # 8x8 per character in ASCII order from the space on
+    font: true
+    palette: hud
+  - name: portrait
+    source: assets/portrait.png     # Any multiple of 8x8. Without "palette" it gets its own
+  - name: life_bar
+    source: assets/life_bar.png     # 8x24: a piece of the bar full, just lost, and empty
+    gauge: true
+    palette: hud
+```
+
+In the game:
+
+```c
+NGTextSetFont(NGFIX_HUD_FONT);
+NGFixDrawImage(2, 4, &NGFixImage_portrait);
+NGGaugeSetTiles(&life, NGFIX_LIFE_BAR);
+```
+
+With `indexed: true` the colors keep the numbers that they have in the PNG file, for
+palettes that the game sets itself.
+
 ### Title and Soft DIPs
 
 The `game:` section fills in the settings block of the cartridge header. The

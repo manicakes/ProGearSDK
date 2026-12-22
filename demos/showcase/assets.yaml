@@ -120,6 +120,11 @@ visual_assets:
         # thrown fist would land rather than anything visible on the sprite.
         17: { hit: [46, 52, 16, 14] }
 
+  # 64 characters from the space on, made by tools/gen_big_font.py
+  - name: big_font
+    source: assets/big_font.png
+    frame_size: [16, 32]
+
   # Repeating paving for the floor plane
   - name: ground
     source: assets/ground.png

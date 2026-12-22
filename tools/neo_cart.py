@@ -29,6 +29,7 @@ MB = 1024 * KB
 P_FIXED = 1 * MB            # permanently mapped at 0x000000
 P_MAX = 9 * MB              # fixed bank + 8 switchable 1 MB banks
 S_SIZE = 128 * KB
+S_TILES = 0x400 * 32
 M_SIZE = 128 * KB
 C_MAX = 64 * MB             # per half; 20-bit tile numbers x 64 bytes
 V_MAX = 16 * MB             # 24-bit sample addresses
@@ -162,8 +163,13 @@ def build_mrom(driver, tables=b'', song=b''):
     return bytes(image)
 
 
-def build_srom(data):
-    return pad_to(data, S_SIZE, 'S-ROM', b'\x00')
+def build_srom(font, tiles=b''):
+    """The system font, then the tiles of the game (see FIX_TILE_START in progear_assets.py)"""
+    image = bytearray(pad_to(font, S_SIZE, 'S-ROM', b'\x00'))
+    if S_TILES + len(tiles) > S_SIZE:
+        raise CartError(f'{len(tiles) // 32} fix layer tiles, limit {(S_SIZE - S_TILES) // 32}')
+    image[S_TILES:S_TILES + len(tiles)] = tiles
+    return bytes(image)
 
 
 def build_crom(data):
@@ -263,7 +269,7 @@ def main():
     mrom = command('mrom', True)
     mrom.add_argument('--tables', help='sample tables from progear_assets.py')
     mrom.add_argument('--song', help='song data from ngsong.py')
-    command('srom', True)
+    command('srom', True).add_argument('--tiles', help='tiles from progear_assets.py')
     command('crom', True)
     command('vrom', True)
     command('zip', False).add_argument('--ngh', type=int, default=999)
@@ -283,7 +289,7 @@ def main():
                                           read(args.tables) if args.tables else b'',
                                           read(args.song) if args.song else b''))
         elif args.command == 'srom':
-            write(args.output, build_srom(data))
+            write(args.output, build_srom(data, read(args.tiles) if args.tiles else b''))
         elif args.command == 'crom':
             write(args.output, build_crom(data))
         elif args.command == 'vrom':

@@ -21,6 +21,7 @@
 #include "rig_demo/rig_demo.h"
 #include "scaler3d_demo/scaler3d_demo.h"
 #include "beatsync_demo/beatsync_demo.h"
+#include "hud_demo/hud_demo.h"
 
 int main(void) {
     NGEngineInit();
@@ -45,6 +46,7 @@ int main(void) {
                      Scaler3DDemoCleanup);
     NGScreenRegister(DEMO_ID_BEATSYNC, "Beat Visualizer", BeatSyncDemoInit, BeatSyncDemoUpdate,
                      BeatSyncDemoCleanup);
+    NGScreenRegister(DEMO_ID_HUD, "HUD and Text", HudDemoInit, HudDemoUpdate, HudDemoCleanup);
 
     NGScreenStart(DEMO_ID_BALL);
 

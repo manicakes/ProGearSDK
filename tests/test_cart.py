@@ -92,6 +92,11 @@ class Sizes(unittest.TestCase):
         self.assertEqual(rom[:len(tiles)], tiles)
         with self.assertRaises(neo_cart.CartError):
             neo_cart.build_srom(bytes(neo_cart.S_SIZE + 1))
+        rom = neo_cart.build_srom(b'\x11' * neo_cart.S_SIZE, b'\x22' * 64)
+        self.assertEqual(rom[neo_cart.S_TILES - 1:neo_cart.S_TILES + 65],
+                         b'\x11' + b'\x22' * 64 + b'\x11')
+        with self.assertRaises(neo_cart.CartError):
+            neo_cart.build_srom(b'', bytes(neo_cart.S_SIZE - neo_cart.S_TILES + 32))
         with self.assertRaises(neo_cart.CartError):
             neo_cart.build_vrom(bytes(neo_cart.V_MAX + 1))
 

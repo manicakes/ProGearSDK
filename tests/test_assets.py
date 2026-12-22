@@ -247,6 +247,57 @@ class TestProgearAssets(unittest.TestCase):
         with self.assertRaises(progear_assets.ProgearAssetsError):
             progear_assets.trim_frames('x', [Image.new('RGBA', (208, 16), (1, 2, 3, 255))])
 
+    def test_fix_tiles(self):
+        """Fonts, pictures and gauges for the fix layer."""
+        from PIL import Image
+
+        registry = {'_next_fix_index': 1, 'blue': {'index': 3, 'colors': [(-1, -1, -1), (0, 0, 31)]},
+                    'for_sprites': {'index': 20, 'colors': [(-1, -1, -1)]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            picture = Image.new('RGBA', (16, 8), (0, 0, 0, 0))
+            picture.putpixel((9, 0), (0, 0, 255, 255))
+            picture.save(os.path.join(tmp, 'picture.png'))
+            gauge = Image.new('P', (8, 24))
+            for y in range(24):
+                for x in range(8):
+                    gauge.putpixel((x, y), y // 8 + 1 if x else 7)
+            gauge.putpalette([0] * 48)
+            gauge.save(os.path.join(tmp, 'gauge.png'))
+
+            def process(**tiles_def):
+                return progear_assets.process_fix_tiles(tiles_def, tmp, 0x500, registry)
+
+            info, data = process(name='p', source='picture.png')
+            self.assertEqual((info['tile'], info['width'], info['height'], info['kind']),
+                             (0x500, 2, 1, 'image'))
+            self.assertEqual((info['palette'], registry['p']['index']), (1, 1))
+            self.assertEqual(registry['p']['colors'][1], (0, 0, 31))
+            self.assertEqual(data[:32], bytes(32))
+            self.assertEqual(data[32 + 16], 0x10)  # Column 1: the high half
+
+            info, _ = process(name='q', source='picture.png', palette='blue', font=True)
+            self.assertEqual((info['palette'], info['kind']), (3, 'font'))
+
+            info, data = process(name='g', source='gauge.png', indexed=True, gauge=True)
+            self.assertEqual((info['count'], len(data)), (90, 90 * 32))
+
+            def row(tile):
+                t = data[tile * 32:tile * 32 + 32]
+                return [n for i in (16, 24, 0, 8) for n in (t[i] & 15, t[i] >> 4)]
+
+            self.assertEqual(row(0), [7, 3, 3, 3, 3, 3, 3, 3])              # Empty
+            self.assertEqual(row(8 * 9 // 2 + 8), [7, 1, 1, 1, 1, 1, 1, 1])  # Full
+            self.assertEqual(row(5 * 6 // 2 + 3), [7, 1, 1, 2, 2, 3, 3, 3])
+            self.assertEqual(row(45 + 5 * 6 // 2 + 3), [3, 3, 3, 2, 2, 1, 1, 7])
+
+            for bad in ({'source': 'picture.png'},
+                        {'name': 'x', 'source': 'picture.png', 'gauge': True},
+                        {'name': 'x', 'source': 'picture.png', 'indexed': True},
+                        {'name': 'x', 'source': 'picture.png', 'palette': 'missing'},
+                        {'name': 'x', 'source': 'picture.png', 'palette': 'for_sprites'}):
+                with self.assertRaises(progear_assets.ProgearAssetsError):
+                    process(**bad)
+
     def test_map_banks(self):
         """Maps fill the banks they may use, and those with a bank stay there."""
         kb = 1024

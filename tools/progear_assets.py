@@ -35,6 +35,12 @@ YAML format:
         animations:
           spin: { frames: [0-15], speed: 1, loop: true }
 
+    # Tiles for the fix layer: fonts, HUD pictures, gauges
+    fix_tiles:
+      - name: hud_font
+        source: assets/hud_font.png   # 8x8 per character, from the space on
+        font: true
+
     # Sound effects (ADPCM-A: 18.5kHz, 6 channels, short samples)
     sound_effects:
       - name: jump
@@ -70,6 +76,8 @@ try:
 except ImportError:
     print("Error: Pillow required. Install with: pip install pillow", file=sys.stderr)
     sys.exit(1)
+
+from srom_utils import pixels_to_srom_tile
 
 
 class ProgearAssetsError(Exception):
@@ -2307,6 +2315,96 @@ def process_tilemap_asset(tilemap_def, yaml_dir, visual_assets_info, palette_reg
 SOFT_DIP_KINDS = {'time': (0, 2), 'count': (2, 1), 'times': (3, 1), 'choices': (4, 10)}
 
 
+# The system font and its signs come before the tiles of the engine and the game
+FIX_TILE_START = 0x400
+FIX_TILE_END = 0x1000
+
+
+def gauge_tiles(rows):
+    """
+    Make the tiles that a gauge needs from 8 columns of 24 rows: a piece that is
+    full, one that was just lost, and an empty one.
+
+    Returns 45 tiles for all ways to divide a tile between the three from left to
+    right, and 45 for right to left. NGGauge finds a tile by t * (t + 1) / 2 + f,
+    where the first f columns are full and those up to t are full or lost.
+    """
+    tiles = []
+    for lost in range(9):
+        for full in range(lost + 1):
+            tiles.append([[rows[y + (0 if x < full else 8 if x < lost else 16)][x]
+                           for x in range(8)] for y in range(8)])
+    return tiles + [[row[::-1] for row in tile] for tile in tiles]
+
+
+def process_fix_tiles(tiles_def, yaml_dir, first_tile, palette_registry):
+    """
+    Process an entry of the fix_tiles: section.
+    Returns: (info for the header, bytes for the S-ROM)
+    """
+    name = tiles_def.get('name')
+    if not name or 'source' not in tiles_def:
+        raise ProgearAssetsError("An entry of fix_tiles needs a 'name' and a 'source'")
+    img, _ = load_and_validate_image(tiles_def['source'], yaml_dir)
+    width, height = img.size
+    if width % 8 or height % 8:
+        raise ProgearAssetsError(f"Fix tiles '{name}': {width}x{height} is not a multiple of 8")
+    if tiles_def.get('gauge') and (width, height) != (8, 24):
+        raise ProgearAssetsError(f"Fix tiles '{name}': the picture of a gauge has to be 8x24: "
+                                 "full, lost and empty from top to bottom")
+
+    palette_index = 0
+    if tiles_def.get('indexed'):
+        # As the picture has them, for palettes that are set by the game
+        if img.mode != 'P' or max(get_rgba_pixels(img)) > 15:
+            raise ProgearAssetsError(f"Fix tiles '{name}': 'indexed' needs a picture with a "
+                                     "palette of 16 colors")
+        pixels = get_rgba_pixels(img)
+    else:
+        img = convert_to_rgba(img)
+        palette_name = tiles_def.get('palette')
+        if palette_name is None:
+            palette_name = name
+            index = palette_registry['_next_fix_index']
+            if index > 15:
+                raise ProgearAssetsError(f"Fix tiles '{name}': there are 16 palettes for the fix "
+                                         "layer. Share some with 'palette'")
+            palette_registry['_next_fix_index'] = index + 1
+            palette_registry[name] = {
+                'index': index,
+                'colors': build_palette_from_frames([img], asset_name=name),
+            }
+        elif palette_name not in palette_registry:
+            raise ProgearAssetsError(f"Fix tiles '{name}': unknown palette '{palette_name}'")
+        palette = palette_registry[palette_name]
+        palette_index = palette['index']
+        if palette_index > 15:
+            raise ProgearAssetsError(f"Fix tiles '{name}': palette '{palette_name}' belongs in "
+                                     "fix_palettes")
+        pixels = index_frame_with_palette(img, palette['colors'])
+
+    rows = [pixels[y * width:(y + 1) * width] for y in range(height)]
+    if tiles_def.get('gauge'):
+        tiles = gauge_tiles(rows)
+    else:
+        tiles = [[row[x:x + 8] for row in rows[y:y + 8]]
+                 for y in range(0, height, 8) for x in range(0, width, 8)]
+    if first_tile + len(tiles) > FIX_TILE_END:
+        raise ProgearAssetsError(f"Fix tiles '{name}': more than "
+                                 f"{FIX_TILE_END - FIX_TILE_START} tiles in total")
+
+    info = {
+        'name': name,
+        'kind': 'gauge' if tiles_def.get('gauge') else 'font' if tiles_def.get('font') else 'image',
+        'tile': first_tile,
+        'count': len(tiles),
+        'width': width // 8,
+        'height': height // 8,
+        'palette': palette_index,
+    }
+    return info, b''.join(pixels_to_srom_tile(tile) for tile in tiles)
+
+
 def _soft_dip_text(text, length, what):
     """A string for the system ROM's menu: upper case, filled up with spaces."""
     text = str(text).upper()
@@ -2460,7 +2558,8 @@ def generate_z80_sample_tables(sfx_info_list, music_info_list):
 
 
 def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, tilemap_info,
-                          lighting_presets, header_path, source_path, songs=None, game=None):
+                          lighting_presets, header_path, source_path, songs=None, game=None,
+                          fix_tiles=()):
     """Generate split C header (extern declarations) and C source (compiled-once data)."""
     asset_names = {asset['name'] for asset in assets_info}
     sfx_names = {sfx['name'] for sfx in sfx_info}
@@ -2533,6 +2632,23 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             for dip_name, number in soft_dips:
                 h_lines.append(f"#define NG_SOFT_DIP_{dip_name} {number}")
             h_lines.append("")
+
+    # === Fix layer tiles ===
+    if fix_tiles:
+        h_lines.insert(h_lines.index("#include <tilemap.h>"), "#include <ng_fix.h>")
+        h_lines.append("// === Fix Layer Tiles ===")
+        c_lines.append("// === Fix Layer Tiles ===")
+        for info in fix_tiles:
+            # NGTextSetFont() takes the tile of character 0, and the picture starts at 32
+            tile = info['tile'] - (0x20 if info['kind'] == 'font' else 0)
+            h_lines.append(f"#define NGFIX_{info['name'].upper()} 0x{tile:X}")
+            if info['kind'] == 'image':
+                h_lines.append(f"extern const NGFixImage NGFixImage_{info['name']};")
+                c_lines.append(f"const NGFixImage NGFixImage_{info['name']} = "
+                               f"{{0x{tile:X}, {info['width']}, {info['height']}, "
+                               f"{info['palette']}}};")
+        h_lines.append("")
+        c_lines.append("")
 
     # === Palette Index Constants & Externs ===
     if palette_items:
@@ -2980,6 +3096,11 @@ def load_yaml_config(yaml_path):
         if 'normal_map' in asset and not os.path.isabs(asset['normal_map']):
             asset['normal_map'] = str((yaml_dir / asset['normal_map']).resolve())
 
+    # Resolve fix tile sources
+    for tiles in config.get('fix_tiles', []):
+        if 'source' in tiles and not os.path.isabs(tiles['source']):
+            tiles['source'] = str((yaml_dir / tiles['source']).resolve())
+
     # Resolve sound effect sources
     for sfx in config.get('sound_effects', []):
         if 'source' in sfx and not os.path.isabs(sfx['source']):
@@ -3005,6 +3126,7 @@ def merge_configs(base_config, additional_config):
     """
     merged = {
         'fix_palettes': {},
+        'fix_tiles': base_config.get('fix_tiles', []) + additional_config.get('fix_tiles', []),
         'palettes': {},
         'visual_assets': [],
         'sound_effects': [],
@@ -3074,6 +3196,8 @@ def main():
     parser.add_argument('-o', '--output', default='.', help='Output directory')
     parser.add_argument('--c1', default='sprites-c1.bin', help='C1 ROM output filename')
     parser.add_argument('--c2', default='sprites-c2.bin', help='C2 ROM output filename')
+    parser.add_argument('--s1', default='fix-s1.bin',
+                        help='output filename for the tiles of the fix layer')
     parser.add_argument('--v1', default='audio-v1.bin', help='V1 ROM output filename (audio)')
     parser.add_argument('--m1-tables', default='audio-tables.bin', help='Z80 sample tables output')
     parser.add_argument('--header', default='progear_assets.h', help='Header output filename')
@@ -3165,6 +3289,21 @@ def main():
             }
             if args.verbose:
                 print(f"Processed fix palette '{pal_name}': index {idx}")
+        except ProgearAssetsError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    # Process the tiles of the fix layer
+    fix_tiles_info = []
+    fix_data = bytearray()
+    for tiles_def in config.get('fix_tiles', []):
+        try:
+            first_tile = FIX_TILE_START + len(fix_data) // 32
+            info, data = process_fix_tiles(tiles_def, yaml_dir, first_tile, palette_registry)
+            fix_tiles_info.append(info)
+            fix_data.extend(data)
+            if args.verbose:
+                print(f"Processed fix tiles '{info['name']}': {info['count']} tiles")
         except ProgearAssetsError as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
@@ -3347,6 +3486,9 @@ def main():
     with open(c2_path, 'wb') as f:
         f.write(all_c2_data)
 
+    with open(output_dir / args.s1, 'wb') as f:
+        f.write(fix_data)
+
     # Write V-ROM data (if any audio)
     v1_path = output_dir / args.v1
     m1_tables_path = output_dir / args.m1_tables
@@ -3368,7 +3510,8 @@ def main():
     source_path = output_dir / source_filename
     generate_assets_files(assets_info, palette_registry, sfx_info_list, music_info_list,
                           tilemap_info_list, lighting_presets, header_path, source_path,
-                          songs=config.get('songs', []), game=config.get('game'))
+                          songs=config.get('songs', []), game=config.get('game'),
+                          fix_tiles=fix_tiles_info)
 
     palette_count = len([k for k in palette_registry.keys() if not k.startswith('_')])
     saved_tiles = tile_pool.dedup_hits + tile_pool.empty_hits

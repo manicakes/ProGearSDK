@@ -416,10 +416,23 @@ void NGPalSetShadow(u8 enabled) {
 
 void NGPalInitDefault(void) {
     static const NGColor colors[NG_PAL_SIZE] = {
-        NG_COLOR_REFERENCE,  NG_COLOR_WHITE, NG_COLOR_BLACK,   NG_COLOR_GRAY,
-        NG_COLOR_GRAY_LIGHT, NG_COLOR_RED,   NG_COLOR_GREEN,   NG_COLOR_BLUE,
-        NG_COLOR_YELLOW,     NG_COLOR_CYAN,  NG_COLOR_MAGENTA, NG_COLOR_ORANGE,
-        NG_COLOR_BLACK,      NG_COLOR_BLACK, NG_COLOR_BLACK,   NG_COLOR_BLACK,
+        NG_COLOR_REFERENCE,
+        NG_COLOR_WHITE,
+        NG_COLOR_BLACK,
+        NG_COLOR_GRAY,
+        NG_COLOR_GRAY_LIGHT,
+        NG_COLOR_RED,
+        NG_COLOR_GREEN,
+        NG_COLOR_BLUE,
+        NG_COLOR_YELLOW,
+        NG_COLOR_CYAN,
+        NG_COLOR_MAGENTA,
+        NG_COLOR_ORANGE,
+        /* For gauges: full, its shade, lost, empty */
+        NG_RGB(30, 26, 4),
+        NG_RGB(27, 14, 2),
+        NG_RGB(28, 4, 4),
+        NG_RGB(6, 6, 9),
     };
     NGPalSet(0, colors);
 }

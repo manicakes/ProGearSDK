@@ -68,6 +68,7 @@ GEN_ASSETS_H = $(GEN_DIR)/progear_assets.h
 GEN_ASSETS_C = $(GEN_DIR)/progear_assets.c
 GEN_C1 = $(GEN_DIR)/sprites-c1.bin
 GEN_C2 = $(GEN_DIR)/sprites-c2.bin
+GEN_S1 = $(GEN_DIR)/fix-s1.bin
 GEN_V1 = $(GEN_DIR)/audio-v1.bin
 GEN_M1_TABLES = $(GEN_DIR)/audio-tables.bin
 GAME_OBJECTS += $(OBJ_DIR)/progear_assets.o
@@ -100,9 +101,9 @@ $(GEN_ASSETS_H): $(ASSET_YAMLS) $(shell find assets -type f 2>/dev/null) $(SDK_A
 		$(addprefix --sdk-assets ,$(filter-out $(ASSET_YAMLS),$(SDK_ASSETS))) \
 		$(addprefix --extra-assets ,$(filter-out $(firstword $(ASSET_YAMLS)),$(ASSET_YAMLS))) \
 		$(firstword $(ASSET_YAMLS)) -o $(GEN_DIR) \
-		--c1 sprites-c1.bin --c2 sprites-c2.bin --v1 audio-v1.bin --m1-tables audio-tables.bin
+		--c1 sprites-c1.bin --c2 sprites-c2.bin --s1 fix-s1.bin --v1 audio-v1.bin --m1-tables audio-tables.bin
 
-$(GEN_ASSETS_C) $(GEN_C1) $(GEN_C2) $(GEN_V1) $(GEN_M1_TABLES): $(GEN_ASSETS_H) ;
+$(GEN_ASSETS_C) $(GEN_C1) $(GEN_C2) $(GEN_S1) $(GEN_V1) $(GEN_M1_TABLES): $(GEN_ASSETS_H) ;
 endif
 
 # The song compiler appends its sound-effect IDs to the generated header, so
@@ -147,9 +148,9 @@ $(M_ROM): $(HAL_Z80_DRIVER) $(GEN_M1_TABLES) $(GEN_SONG) $(TOOLS_PATH)/neo_cart.
 	$(Q)$(NEO_CART) mrom $(BUILD_DIR)/driver.ihx -o $@ \
 		$(addprefix --tables ,$(GEN_M1_TABLES)) $(addprefix --song ,$(GEN_SONG))
 
-$(S_ROM): $(HAL_SFIX) $(TOOLS_PATH)/neo_cart.py | $(BUILD_DIR)
+$(S_ROM): $(HAL_SFIX) $(GEN_S1) $(TOOLS_PATH)/neo_cart.py | $(BUILD_DIR)
 	$(call say,ROM,$@)
-	$(Q)$(NEO_CART) srom $< -o $@
+	$(Q)$(NEO_CART) srom $< $(addprefix --tiles ,$(GEN_S1)) -o $@
 
 $(C1_ROM): $(GEN_C1) $(TOOLS_PATH)/neo_cart.py | $(BUILD_DIR)
 	$(call say,ROM,$@)

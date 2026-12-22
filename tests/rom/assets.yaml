@@ -9,6 +9,18 @@ game:
     - { name: "DIFFICULTY", choices: ["EASY", "NORMAL", "HARD"], default: 1 }
     - { name: "DEMO SOUND", choices: ["WITH", "WITHOUT"], default: "WITHOUT" }
 
+fix_palettes:
+  hud_blue:
+    colors: [0x8000, 0x7FFF, 0x0000, 0x0888, 0x0CCC]
+
+fix_tiles:
+  - name: logo
+    source: ../../demos/showcase/assets/tiles_simple.png
+  - name: small_font
+    source: ../../demos/showcase/assets/tiles_simple.png
+    palette: hud_blue
+    font: true
+
 palettes:
   ball_red:
     colors: [0x8000, 0x4F00, 0x2D00, 0x0A00, 0x0000, 0x0000, 0x0000, 0x0000,
@@ -42,6 +54,10 @@ visual_assets:
     palette: fighter
     animations:
       walk:  { frames: [0-15], speed: 3, loop: true }
+
+  - name: big_font
+    source: ../../demos/showcase/assets/big_font.png
+    frame_size: [16, 32]
 
   - name: bullet
     source: ../../demos/showcase/assets/bullet.png

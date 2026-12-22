@@ -15,6 +15,16 @@ visual_assets:
     source: ui/cursor.png
     palette: progearsdk_cursor_red
 
+# NG_HUD_GAUGE_TILES and NG_HUD_FRAME_TILES in hud.h: keep the order
+fix_tiles:
+  - name: progearsdk_gauge
+    source: ui/gauge.png
+    indexed: true
+    gauge: true
+  - name: progearsdk_frame
+    source: ui/frame.png
+    indexed: true
+
 sound_effects:
   - name: progearsdk_ui_click
     source: ui/click.wav

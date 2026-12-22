@@ -114,6 +114,24 @@ void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 b
     }
 }
 
+void NGFixDrawImage(u8 x, u8 y, const NGFixImage *image) {
+    if (!image || x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
+        return;
+    u16 entry = (u16)(((u16)image->palette << 12) | image->tile);
+    NG_VRAM_DECLARE_BASE();
+
+    for (u8 col = 0; col < image->width && x + col < NG_FIX_WIDTH; col++) {
+        u16 e = (u16)(entry + col);
+        u16 sr = NGInterruptDisable();
+        NG_VRAM_SETUP_FAST(NG_FIX_VRAM + ((x + col) << 5) + y, 1);
+        for (u8 row = 0; row < image->height && y + row < NG_FIX_HEIGHT; row++) {
+            NG_VRAM_WRITE_FAST(e);
+            e = (u16)(e + image->width);
+        }
+        NGInterruptRestore(sr);
+    }
+}
+
 void NGFixDrawBox(u8 x, u8 y, u8 w, u8 h, u8 palette) {
     /* Use ':' for vertical edges (ASCII '|' 0x7C maps to 'v' in NeoGeo sfix.bin) */
     NGFixDrawBoxTiles(x, y, w, h, palette, (u16)(font_base + '+'), (u16)(font_base + '+'),

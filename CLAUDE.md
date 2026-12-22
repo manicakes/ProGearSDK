@@ -100,6 +100,8 @@ The codebase is split into three libraries:
 - `visual.h` - Visual asset structures
 - `spring.h` - Animation easing
 - `ui.h` - Menu system
+- `hud.h` - Gauges, counters and text boxes on the fix layer
+- `sprite_text.h` - Large text made of sprites
 - `engine.h` - Game loop lifecycle
 - `progear.h` - Master header (includes HAL + all ProGear modules)
 

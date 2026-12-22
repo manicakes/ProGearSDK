@@ -30,6 +30,8 @@
  * - @ref physics - 2D physics simulation
  * - @ref lighting - Palette-based lighting effects
  * - @ref raster - Effects that change from line to line
+ * - @ref hud - Gauges, counters and text boxes
+ * - @ref sprite_text - Large text made of sprites
  * - @ref ui - Menu system
  * - @ref spring - Spring physics animations
  * - @ref screen - Game screen / mode switching
@@ -57,6 +59,12 @@
 
 /* Effects that change from line to line */
 #include <raster.h>
+
+/* Gauges, counters and text boxes */
+#include <hud.h>
+
+/* Large text made of sprites */
+#include <sprite_text.h>
 
 /* Physics */
 #include <physics.h>
