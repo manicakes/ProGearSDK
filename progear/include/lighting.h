@@ -45,8 +45,11 @@
  * NGLightingPop(menu_dim);  // Reverts to night mode only
  * ```
  *
- * @note The system maintains a backup of original palette data. Palettes
- *       are automatically restored when all layers are removed.
+ * Lighting only changes what is shown. The colors that you set with the NGPal
+ * functions stay as they are, and you can go on changing them while effects
+ * run: the changes are lit as well, and so are the palettes of actors that
+ * appear later. It covers every palette that a graphic of the scene uses, up to
+ * NG_LIGHTING_MAX_PALETTES, except those of the UI layer.
  */
 
 #ifndef NG_LIGHTING_H
@@ -68,6 +71,11 @@
 
 /** Maximum number of concurrent lighting layers */
 #define NG_LIGHTING_MAX_LAYERS 8
+
+/** Most palettes that lighting looks after at a time (128 at most, 38 bytes each) */
+#ifndef NG_LIGHTING_MAX_PALETTES
+#define NG_LIGHTING_MAX_PALETTES 64
+#endif
 
 /** Invalid layer handle (returned on error) */
 #define NG_LIGHTING_INVALID NG_INVALID_HANDLE
@@ -110,7 +118,8 @@ typedef enum {
 typedef enum {
     /** Normal blending: tint additive, brightness multiplicative */
     NG_LIGHTING_BLEND_NORMAL,
-    /** Additive: brightness adds instead of multiplies (for flashes) */
+    /** Additive: brightness adds instead of multiplies, so that a flash is as
+     *  strong at night as in daylight. Saturation has no effect. */
     NG_LIGHTING_BLEND_ADDITIVE,
 } NGLightingBlendMode;
 
@@ -140,12 +149,8 @@ void NGLightingReset(void);
 /**
  * Exempt a palette from all lighting transforms.
  *
- * Excluded palettes are never captured or modified by the lighting system, so
- * their colors stay exactly as the game sets them. Use this for UI palettes
- * that should ignore day/night, flashes, and dimming.
- *
- * If the palette is already under lighting control its original colors are
- * restored first, so set the colors you want @em after excluding it.
+ * Use this for palettes that should ignore day/night, flashes, and dimming.
+ * They show exactly the colors that the game sets.
  *
  * @param palette Palette index (0-255)
  */
@@ -153,9 +158,6 @@ void NGLightingExcludePalette(u8 palette);
 
 /**
  * Return a palette to lighting control (undo NGLightingExcludePalette).
- * Takes effect the next time the lighting system captures palettes. If a
- * pre-baked preset is active, the palette is immediately brought back in line
- * with the preset's current fade step.
  *
  * @param palette Palette index (0-255)
  */
@@ -170,15 +172,13 @@ void NGLightingIncludePalette(u8 palette);
 u8 NGLightingIsPaletteExcluded(u8 palette);
 
 /**
- * Write colors to a palette unless it is exempt from lighting.
+ * Show other colors for a palette until the active preset ends.
  *
- * This is the entry point pre-baked presets use instead of NGPalSet(), so that
- * NGLightingExcludePalette() holds for pre-baked palette data the same way it
- * does for runtime colour transforms. Generated asset code calls this; games
- * rarely need it directly.
+ * Generated code calls this for each palette of a pre-baked preset. Layers go
+ * on top. The array is not copied.
  *
  * @param palette Palette index (0-255)
- * @param colors  16 colors to write
+ * @param colors  16 colors that stay in place
  */
 void NGLightingApplyPalette(u8 palette, const u16 *colors);
 /** @} */
@@ -239,12 +239,12 @@ u8 NGLightingGetLayerCount(void);
  * @param g Green shift (-31 to +31)
  * @param b Blue shift (-31 to +31)
  *
- * @note Values are clamped to the valid range.
+ * @note Values are clamped to the valid range. Ends a running tint fade.
  */
 void NGLightingSetTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b);
 
 /**
- * Set brightness multiplier for a layer.
+ * Set brightness multiplier for a layer. Ends a running brightness fade.
  *
  * @param handle Layer handle
  * @param brightness Brightness scale (FIX(0.0)=black, FIX(1.0)=normal,
@@ -336,18 +336,17 @@ void NGLightingFadeTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b, u16 fram
  *
  * Called automatically by NGEngineFrameEnd(). Handles:
  * - Ticking layer durations and removing expired layers
- * - Processing fade animations
- * - Resolving the layer stack into final palette values
- * - Writing changed palettes to VRAM (single batched write)
+ * - Processing fade animations, of pre-baked presets too
+ * - Queueing the palettes that look different now
  *
- * @note Only writes to VRAM if palettes have actually changed.
+ * A fade updates 16 palettes per frame, so its cost is limited: with more, they
+ * take turns.
  */
 void NGLightingUpdate(void);
 
 /**
- * Force a full palette recalculation and VRAM write.
- *
- * Normally not needed, but useful after directly modifying palettes.
+ * Write all palettes again. Only needed after something else has written to
+ * palette RAM (through NGPalGetPtr(), for example).
  */
 void NGLightingInvalidate(void);
 /** @} */
@@ -426,8 +425,7 @@ void NGLightingInitPresets(void);
  *  // Push night preset with 2-second fade
  *  NGLightingLayerHandle night = NGLightingPushPreset(NG_LIGHTING_PREBAKED_NIGHT, 120);
  *
- *  // In game loop - call each frame to advance fade
- *  NGLightingUpdatePrebakedFade();
+ *  // NGLightingUpdate() advances the fade
  *
  *  // Later: pop with fade-out
  *  NGLightingPopPreset(night, 60);
@@ -443,7 +441,6 @@ void NGLightingInitPresets(void);
  *
  * Backs up current palette state and applies the preset. If fade_frames > 0,
  * the transition animates through pre-computed interpolation steps.
- * Call NGLightingUpdatePrebakedFade() each frame to advance the animation.
  *
  * @param preset_id Preset index (NG_LIGHTING_PREBAKED_*)
  * @param fade_frames Fade duration (0 = instant apply)
@@ -463,10 +460,7 @@ NGLightingLayerHandle NGLightingPushPreset(u8 preset_id, u16 fade_frames);
 void NGLightingPopPreset(NGLightingLayerHandle handle, u16 fade_frames);
 
 /**
- * Update pre-baked fade animation.
- *
- * Call once per frame. Advances fade-in or fade-out animations and
- * copies the appropriate pre-computed palette step to palette RAM.
+ * Same as NGLightingIsPrebakedFading(). NGLightingUpdate() advances the fade.
  *
  * @return 1 if fade is still active, 0 if complete or not running
  */

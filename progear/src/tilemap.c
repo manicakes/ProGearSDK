@@ -1085,31 +1085,3 @@ void _NGTilemapSyncGraphics(void) {
         }
     }
 }
-
-void _NGTilemapCollectPalettes(u8 *palette_mask) {
-    for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {
-        Tilemap *tm = &tilemaps[i];
-        if (!tm->active || !tm->in_scene || !tm->asset)
-            continue;
-
-        _NGPaletteMaskSet(palette_mask, tm->asset->default_palette);
-
-        if (tm->zone_count > 0) {
-            u8 total_z = tm->zone_split_row ? (u8)(tm->zone_count * 2u) : tm->zone_count;
-            for (u8 z = 0; z < total_z; z++) {
-                _NGPaletteMaskSet(palette_mask, (u8)(tm->zone_base_pal + z));
-            }
-        }
-
-        if (tm->asset->tile_to_palette) {
-            u16 pal_count =
-                tm->asset->tile_to_palette_count ? tm->asset->tile_to_palette_count : 256;
-            for (u16 t = 0; t < pal_count; t++) {
-                u8 pal = tm->asset->tile_to_palette[t];
-                if (pal > 0) {
-                    _NGPaletteMaskSet(palette_mask, pal);
-                }
-            }
-        }
-    }
-}

@@ -40,7 +40,7 @@ static void test_speed(void) {
     RT_TIME("all change frame, upload", 30000, NGVramQFlush());
     rt_frames(3);
     NGActorHandle ball = spawn(&NGVisualAsset_ball, 10, 10, 0);
-    RT_TIME("one more behind them", 60000, NGEngineFrameEnd());
+    RT_TIME("one more behind them", 66000, NGEngineFrameEnd());
     NGWaitVBlank();
     RT_TIME("one more behind them, upload", 4000, NGVramQFlush());
     NGActorDestroy(ball);

@@ -372,12 +372,3 @@ void _NGParallaxSyncGraphics(void) {
         }
     }
 }
-
-void _NGParallaxCollectPalettes(u8 *palette_mask) {
-    for (u8 i = 0; i < parallax_high_water; i++) {
-        Parallax *p = &parallax_layers[i];
-        if (p->active && p->in_scene && p->visible) {
-            _NGPaletteMaskSet(palette_mask, p->palette);
-        }
-    }
-}

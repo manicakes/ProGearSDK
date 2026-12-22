@@ -87,6 +87,15 @@ static inline u8 NGVramQIsEmpty(void) {
 }
 
 /**
+ * Leave some of the next VBlank to other work, such as palettes.
+ * @param words Time to leave, as the number of words that could be uploaded
+ */
+static inline void NGVramQReserve(u16 words) {
+    u16 room = NGVramQFree();
+    ng_vramq_limit -= (words < room) ? words : room;
+}
+
+/**
  * Queue one word.
  * @param addr  VRAM address
  * @param value Word to write

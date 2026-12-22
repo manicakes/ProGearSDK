@@ -12,7 +12,14 @@
  * - Palettes 0-15: Typically for fix layer (text)
  * - Palettes 16-255: Typically for sprites
  *
- * @note Update palettes during VBlank to avoid visual artifacts.
+ * NGPalSet() and the other direct functions write to palette RAM at once. Every
+ * access while the picture is drawn, reading too, shows as dots on the screen:
+ * use them in VBlank or while loading. The NGPalQueue functions can be used at
+ * any time and take effect in the next VBlank.
+ *
+ * Under NGEngine this makes no difference for palettes that the scene uses. The
+ * lighting system keeps their colors in work RAM, and all functions here work on
+ * that copy. You always read back the color that you set, not the lit one.
  */
 
 #ifndef NG_PALETTE_H
@@ -204,8 +211,7 @@ NGColor *NGPalQueueAlloc(u8 palette);
 
 /**
  * Queue a single color write for the next VBlank commit.
- * Reads the palette's current colors (from queue or Palette RAM) on first edit
- * so partial updates preserve sibling colors.
+ * The other colors of the palette stay as they are.
  *
  * @param palette Palette index (0-255)
  * @param index   Color index within palette (0-15)
@@ -229,6 +235,39 @@ void NGPalFlushVBlank(void);
  * Discard any pending queued palette updates without writing to hardware.
  */
 void NGPalQueueClear(void);
+
+/** @return Palettes waiting to be written, NG_PAL_QUEUE_MAX at most */
+u8 NGPalQueueCount(void);
+
+/** @cond INTERNAL
+ * NGLighting shows palettes in other colors than the game sets. While it looks
+ * after a palette, the game's colors are in a shadow, which everything above
+ * reads and writes.
+ */
+typedef struct {
+    u8 changed;
+    u8 palette;
+    NGColor colors[NG_PAL_SIZE];
+} NGPalShadow;
+
+#define NG_PAL_SHADOWED 0x80
+extern u8 ng_pal_where[NG_PAL_COUNT];
+extern u8 ng_pal_shadow_changed; /* a shadow was changed */
+
+static inline u8 _NGPalIsShadowed(u8 palette) {
+    return (ng_pal_where[palette] & NG_PAL_SHADOWED) ? 1 : 0;
+}
+/* All colors wait in the queue: no need to read palette RAM */
+u8 _NGPalIsQueued(u8 palette);
+void _NGPalSetShadows(NGPalShadow *shadows);
+/* Start one with the current colors */
+void _NGPalShadow(u8 palette, u8 index);
+void _NGPalUnshadow(u8 palette);
+/* Where to put the colors to show for a shadowed palette, NULL if full */
+NGColor *_NGPalQueueShown(u8 palette);
+/* The same for colors that stay in place until the flush. Returns 0 if full. */
+u8 _NGPalQueueShownFrom(u8 palette, const NGColor *colors);
+/** @endcond */
 /** @} */
 
 /** @name Hardware Palette Bank & Global Shadow */

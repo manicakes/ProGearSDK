@@ -164,7 +164,6 @@ u16 NGCameraGetScale(void) {
     return 256;
 }
 void _NGTilemapSystemInit(void);
-void _NGTilemapCollectPalettes(u8 *palette_mask);
 
 static int g_failures = 0;
 
@@ -442,14 +441,6 @@ static void test_terrain_collision_and_slopes(void) {
     for (int i = 0; i < g_pal_queue_calls; i++) {
         u8 slot = (u8)(g_pal_queue_ids[i] - (60 + 22));
         ASSERT_EQ(slot >= 16 && slot < 22, 1, "slice [16..21] ambient clear stays inside 16..21");
-    }
-
-    u8 pal_mask[32] = {0};
-    _NGTilemapCollectPalettes(pal_mask);
-    for (int z = 0; z < 44; z++) {
-        u8 p = (u8)(60 + z);
-        ASSERT_EQ((pal_mask[p >> 3] & (1u << (p & 7))) != 0, 1,
-                  "all 44 2D zone palettes collected for lighting mask");
     }
 
     /* 9) Generational handle safety: destroy & recreate reuses slot with new generation */

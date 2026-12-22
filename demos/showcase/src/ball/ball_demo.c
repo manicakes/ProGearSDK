@@ -262,9 +262,6 @@ static void update_lightning(void) {
 static void update_day_night_cycle(void) {
     state->day_night_timer++;
 
-    /* Update pre-baked fade animation */
-    NGLightingUpdatePrebakedFade();
-
     /* Check if fade-out completed (transitioning back to day) */
     if (state->is_night && state->night_preset == NG_LIGHTING_INVALID) {
         /* Fade completed, now fully day */

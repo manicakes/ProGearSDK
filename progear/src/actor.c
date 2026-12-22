@@ -811,15 +811,6 @@ void _NGActorSyncGraphics(void) {
     }
 }
 
-void _NGActorCollectPalettes(u8 *palette_mask) {
-    for (u8 i = 0; i < actor_high_water; i++) {
-        Actor *actor = &actors[i];
-        if (actor->active && actor->in_scene && actor->visible) {
-            _NGPaletteMaskSet(palette_mask, actor->palette);
-        }
-    }
-}
-
 void NGActorPlaySfx(NGActorHandle handle, u8 sfx_index) {
     Actor *actor = resolve_actor(handle);
     if (!actor)

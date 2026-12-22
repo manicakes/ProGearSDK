@@ -124,6 +124,7 @@ void NGEngineFrameStart(void) {
     // Upload during VBlank, before any game logic runs. Palettes go first:
     // writing them while the picture is drawn shows as dots on the screen.
     NGPalFlushVBlank();
+    _NGLightingCapture();
     NGVramQFlush();
     if (g_active_menu && NGMenuNeedsDraw(g_active_menu)) {
         NGMenuDraw(g_active_menu);
@@ -135,8 +136,9 @@ void NGEngineFrameStart(void) {
 
 void NGEngineFrameEnd(void) {
     // Advance the simulation and queue what changed on screen
-    NGLightingUpdate();
     NGSceneUpdate();
+    NGLightingUpdate();
+    NGVramQReserve(_NGLightingVBlankCost());
     NGGraphicSystemDraw();
 
     _NGDebugFrameEnd();

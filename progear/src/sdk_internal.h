@@ -35,6 +35,23 @@ static inline void _NGPaletteMaskSet(u8 *mask, u8 palette) {
 }
 
 /* ------------------------------------------------------------------------ */
+/* Lighting internals                                                       */
+/* ------------------------------------------------------------------------ */
+
+/** Palettes that came into use, a bit each, and a flag that there are some */
+extern u8 _ng_lighting_new_palettes[32];
+extern u8 _ng_lighting_new;
+
+/** Read palettes that came into use. Call in VBlank, after the palette flush. */
+void _NGLightingCapture(void);
+
+/** Time that palettes will take in the next VBlank, for NGVramQReserve() */
+u16 _NGLightingVBlankCost(void);
+
+/** Set the bits of all palettes that graphics of the scene use */
+void _NGGraphicCollectPalettes(u8 *palette_mask);
+
+/* ------------------------------------------------------------------------ */
 /* Camera internals                                                         */
 /* ------------------------------------------------------------------------ */
 
@@ -110,9 +127,6 @@ void _NGActorSystemUpdate(void);
 /** Sync actor state to graphics hardware */
 void _NGActorSyncGraphics(void);
 
-/** Collect palette indices used by actors into a bitmask */
-void _NGActorCollectPalettes(u8 *palette_mask);
-
 /** Visual asset backing an actor, or NULL */
 const NGVisualAsset *_NGActorGetAsset(NGActorHandle actor);
 
@@ -156,9 +170,6 @@ void _NGParallaxSystemInit(void);
 /** Sync parallax state to graphics hardware */
 void _NGParallaxSyncGraphics(void);
 
-/** Collect palette indices used by parallax layers into a bitmask */
-void _NGParallaxCollectPalettes(u8 *palette_mask);
-
 /** Destroy all active parallax layers (called by NGSceneReset) */
 void _NGParallaxDestroyAll(void);
 
@@ -171,9 +182,6 @@ void _NGTilemapSystemInit(void);
 
 /** Sync tilemap state to graphics hardware */
 void _NGTilemapSyncGraphics(void);
-
-/** Collect palette indices used by tilemaps into a bitmask */
-void _NGTilemapCollectPalettes(u8 *palette_mask);
 
 /** Destroy all active tilemaps (called by NGSceneReset) */
 void _NGTilemapDestroyAll(void);

@@ -892,7 +892,56 @@ static void set_source(NGGraphic *g, u32 base_tile, u16 tiles_w, u16 tiles_h, u8
     g->zone_split_row = 0;
 }
 
+static void collect_table(u8 *mask, const u8 *palettes, u16 count) {
+    u8 last = 0;
+    for (; count > 0; count--) {
+        u8 palette = *palettes++;
+        if (palette != last) {
+            _NGPaletteMaskSet(mask, palette);
+            last = palette;
+        }
+    }
+}
+
+static void collect_palettes(const NGGraphic *g, u8 *mask) {
+    _NGPaletteMaskSet(mask, g->palette);
+    u8 zones = (u8)(g->zone_split_row ? g->zone_count * 2 : g->zone_count);
+    for (u8 z = 0; z < zones; z++)
+        _NGPaletteMaskSet(mask, (u8)(g->zone_base_pal + z));
+    if (g->tile_to_palette)
+        collect_table(mask, g->tile_to_palette, g->tile_to_palette_count);
+    if (g->scb1_map && g->palette == NG_PAL_PER_TILE) {
+        const u16 *attr = (const u16 *)g->frame_scb1 + 1;
+        u8 last = 0;
+        for (u16 n = g->tiles_per_frame; n > 0; n--, attr += 2) {
+            u8 palette = (u8)(*attr >> 8);
+            if (palette != last) {
+                _NGPaletteMaskSet(mask, palette);
+                last = palette;
+            }
+        }
+    }
+}
+
+void _NGGraphicCollectPalettes(u8 *mask) {
+    for (u8 i = 0; i < NG_GRAPHIC_MAX; i++) {
+        if (graphics[i].active && graphics[i].layer != NG_GRAPHIC_LAYER_UI)
+            collect_palettes(&graphics[i], mask);
+    }
+}
+
+/* Lighting has to know the palettes on screen */
+static void palettes_changed(const NGGraphic *g) {
+    if (g->layer == NG_GRAPHIC_LAYER_UI)
+        return;
+    if (g->palette && !g->tile_to_palette && !g->zone_count && _NGPalIsShadowed(g->palette))
+        return;
+    collect_palettes(g, _ng_lighting_new_palettes);
+    _ng_lighting_new = 1;
+}
+
 static void source_changed(NGGraphic *g) {
+    palettes_changed(g);
     update_shape(g);
     touch(g, DIRTY_TILES | DIRTY_WANTED);
 }
@@ -908,13 +957,8 @@ void NGGraphicSetSource(NGGraphic *g, const NGVisualAsset *asset, u8 palette) {
     g->map_palette = asset->palette;
     source_changed(g);
 
-    /* Loading the asset's palette would undo a lighting effect on it */
-    if (asset->palette_data && palette == asset->palette) {
-        if ((!NGLightingIsActive() && NGLightingGetActivePreset() == 0xFF) ||
-            NGLightingIsPaletteExcluded(palette)) {
-            NGPalQueueSet(palette, asset->palette_data);
-        }
-    }
+    if (asset->palette_data && palette == asset->palette)
+        NGPalQueueSet(palette, asset->palette_data);
 }
 
 void NGGraphicSetSourceRaw(NGGraphic *g, u32 base_tile, u16 src_width, u16 src_height, u8 palette) {
@@ -953,6 +997,7 @@ void NGGraphicSetPalette(NGGraphic *g, u8 palette) {
     if (!g || g->palette == palette)
         return;
     g->palette = palette;
+    palettes_changed(g);
     update_upload(g);
     touch(g, DIRTY_TILES);
 }
@@ -972,6 +1017,7 @@ void NGGraphicSetZonePalettes(NGGraphic *g, u8 base_pal, u8 zone_count, u8 zone_
         g->zone_width_tiles = zone_width_tiles;
         if ((u16)base_pal + zone_count * 2u > 256u)
             g->zone_split_row = 0;
+        palettes_changed(g);
     }
     touch(g, DIRTY_TILES);
 }
@@ -982,6 +1028,7 @@ void NGGraphicSetZoneSplitRow(NGGraphic *g, u8 split_row) {
     if (g->zone_count == 0 || (u16)g->zone_base_pal + g->zone_count * 2u > 256u)
         split_row = 0;
     g->zone_split_row = split_row;
+    palettes_changed(g);
     touch(g, DIRTY_TILES);
 }
 
