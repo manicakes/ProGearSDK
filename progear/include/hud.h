@@ -88,12 +88,15 @@ void NGGaugeSetTrail(NGGauge *gauge, u8 delay, u8 speed);
  * Use your own picture: an entry of fix_tiles with "gauge: true" in assets.yaml.
  *
  * @param gauge Gauge
- * @param tiles NGFIX_name from progear_assets.h
+ * @param tiles NGFIX_NAME from progear_assets.h
  */
 void NGGaugeSetTiles(NGGauge *gauge, u16 tiles);
 
 /** Set the value. It is limited to the maximum, and shows one pixel unless it is 0. */
 void NGGaugeSet(NGGauge *gauge, u16 value);
+
+/** Set the value without showing what was lost, for example when a new round starts. */
+void NGGaugeJump(NGGauge *gauge, u16 value);
 
 /** Draw what has changed. Call this once per frame. */
 void NGGaugeUpdate(NGGauge *gauge);
@@ -219,7 +222,7 @@ void NGTextBoxSetSound(NGTextBox *box, u8 sfx);
  * engine uses for other text has none, so the game would show between the letters.
  *
  * @param box  Text box
- * @param font As for NGTextSetFont(), for example NGFIX_name for a font in fix_tiles
+ * @param font As for NGTextSetFont(), for example NGFIX_NAME for a font in fix_tiles
  */
 void NGTextBoxSetFont(NGTextBox *box, u16 font);
 

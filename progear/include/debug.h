@@ -314,7 +314,8 @@ void NGDebugDrawHUD(u8 row);
  * List where the time of a frame goes, on the fix layer.
  *
  * One row for the upload in VBlank, the game, the engine, and each zone in use: the
- * average over 16 frames in scanlines, and the longest frame of those.
+ * average over 16 frames in scanlines, and the longest frame of those. Call this once per
+ * frame: the first call writes the whole list, each further one the next line of it.
  *
  * @param row First fix-layer row
  */

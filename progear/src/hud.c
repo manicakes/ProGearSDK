@@ -93,6 +93,11 @@ static inline void widen(u16 *from, u16 *to, u16 a, u16 b) {
         *to = high;
 }
 
+void NGGaugeJump(NGGauge *gauge, u16 value) {
+    NGGaugeSet(gauge, value);
+    gauge->lost = gauge->full;
+}
+
 void NGGaugeUpdate(NGGauge *gauge) {
     if (gauge->lost <= gauge->full || !gauge->speed) {
         gauge->lost = gauge->full;

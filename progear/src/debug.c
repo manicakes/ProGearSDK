@@ -74,6 +74,11 @@ static Zone g_zones[ZONE_COUNT] = {
 };
 static u8 g_zone_frames;
 
+/* The list on screen. After the first time, each call writes one line of it: they change
+ * only every PROFILE_FRAMES, and it should take little of the time that it shows */
+static u8 g_list_row = 0xFF; /* First row, 0xFF: not shown yet */
+static u8 g_list_zone;       /* The one written last */
+
 static void begin_zone(Zone *z) {
     z->start = raster_line();
 }
@@ -142,6 +147,7 @@ u16 NGDebugVBlankLines(void) {
 
 void NGDebugSetEnabled(u8 enabled) {
     g_enabled = enabled ? 1 : 0;
+    g_list_row = 0xFF;
     if (!g_enabled) {
         g_frame_lines = 0;
         g_sprites = 0;
@@ -444,10 +450,20 @@ void NGDebugDrawProfile(u8 row) {
     if (!g_enabled)
         return;
     u16 font_base = NGTextGetFont();
+    u8 all = (row != g_list_row);
+    g_list_row = row;
+    do {
+        g_list_zone = (u8)((g_list_zone + 1 < ZONE_COUNT) ? g_list_zone + 1 : 0);
+    } while (!g_zones[g_list_zone].name);
+
     for (u8 i = 0; i < ZONE_COUNT && row < NG_FIX_HEIGHT; i++) {
         const Zone *z = &g_zones[i];
         if (!z->name)
             continue;
+        if (!all && i != g_list_zone) {
+            row++;
+            continue;
+        }
 
         /* NAME     123.4 PK200 */
         char buf[PROFILE_WIDTH];

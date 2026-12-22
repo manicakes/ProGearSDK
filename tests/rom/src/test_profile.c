@@ -81,7 +81,16 @@ int main(void) {
     RT_CHECK(text_at(1, 7, "ENGINE"));
     RT_CHECK(text_at(1, 8, "TWICE      0.0 PK  0"));
     RT_CHECK(text_at(1, 9, "OUTER AN"));
-    RT_TIME("draw the list", 15000, NGDebugDrawProfile(5));
+    RT_TIME("draw the list", 5000, NGDebugDrawProfile(5));
+    /* One line per call, so all are back after as many calls */
+    NGFixClear(0, 5, 40, 5);
+    for (u8 i = 0; i < 5; i++) {
+        NGDebugDrawProfile(5);
+        rt_frames(1);
+    }
+    rt_frames(1);
+    RT_CHECK(text_at(1, 5, "VBLANK"));
+    RT_CHECK(text_at(1, 9, "OUTER AN"));
     NGDebugSetEnabled(0);
     rt_done();
 }

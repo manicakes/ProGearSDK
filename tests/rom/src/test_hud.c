@@ -96,6 +96,22 @@ static void test_gauge(void) {
     measure(&g, &full, &lost);
     RT_CHECK_EQ(full, 80);
 
+    rt_case("a value without an animation");
+    NGGaugeSetTrail(&g, 10, 1);
+    NGGaugeJump(&g, 100);
+    NGGaugeUpdate(&g);
+    measure(&g, &full, &lost);
+    RT_CHECK_EQ(full, 40);
+    RT_CHECK_EQ(lost, 40);
+    NGGaugeSet(&g, 50);
+    NGGaugeUpdate(&g);
+    measure(&g, &full, &lost);
+    RT_CHECK_EQ(full, 20);
+    RT_CHECK_EQ(lost, 40);
+    NGGaugeJump(&g, 500);
+    NGGaugeUpdate(&g);
+    NGGaugeSetTrail(&g, 0, 0);
+
     rt_case("mirrored gauge");
     NGGauge m;
     NGGaugeInit(&m, 20, 5, 7, 60000, 3);
