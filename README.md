@@ -43,7 +43,7 @@ ProGearSDK uses a three-layer architecture:
 int main(void) {
     NGEngineInit();
 
-    NGActorHandle player = NGActorCreate(&NGVisualAsset_player, 0, 0);
+    NGActorHandle player = NGActorCreate(&NGVisualAsset_player);
     NGActorAddToScene(player, FIX(160), FIX(112), 0);
 
     for (;;) {
@@ -64,8 +64,21 @@ make              # Build everything (Core + HAL + SDK + demos)
 make core         # Build Core only (core/build/libneogeo_core.a)
 make hal          # Build Core + HAL (hal/build/libneogeo.a)
 make progear      # Build Core + HAL + ProGear (progear/build/libprogearsdk.a)
-make showcase     # Build and run showcase demo
+make showcase     # Build the showcase demo
 make docs         # Generate API documentation (requires Doxygen)
+make check        # Formatting, static analysis and host unit tests
+make test-rom     # Run test cartridges and the demos in headless MAME
+```
+
+A game's `Makefile` only needs a name and the path to the SDK. The build rules are
+in [`mk/game.mk`](mk/game.mk), which lists every setting and target:
+
+```make
+GAME_NAME = mygame
+
+SDK_PATH = ../../progear
+include $(SDK_PATH)/progear.mk
+include $(SDK_ROOT)/mk/game.mk
 ```
 
 ### Running Demos
@@ -74,6 +87,10 @@ make docs         # Generate API documentation (requires Doxygen)
 cd demos/showcase
 make mame         # Build and run in MAME emulator
 ```
+
+`make mame` needs a NeoGeo BIOS (`neogeo.zip`) in `bios/` at the top of this
+repository, or in the directory named by `NEOGEO_BIOS_PATH`. The ROM tests use a
+stub BIOS built from source and need no BIOS file.
 
 ## Project Structure
 
@@ -93,15 +110,22 @@ ProGearSDK/
 │   └── src/          # SDK implementation
 ├── demos/
 │   ├── showcase/     # Feature demonstration
-│   └── template/     # Starter template
-└── tools/            # Asset pipeline
+│   ├── template/     # Starter template
+│   └── hal-template/ # Starter template without the engine
+├── mk/               # Shared build rules
+├── tests/            # Host unit tests, and test cartridges in rom/
+└── tools/            # Asset pipeline and cartridge packer
 ```
 
 ## Requirements
 
-- **m68k-elf-gcc** - 68000 cross-compiler
+- **m68k-elf-gcc** - 68000 cross-compiler. A Linux-targeted compiler such as
+  `m68k-linux-gnu-gcc` will not do: it emits misaligned accesses that a 68000
+  cannot execute, and the build refuses it.
 - **SDCC** - Z80 assembler (sdasz80)
 - **Python 3.8+** with Pillow, PyYAML
+- **MAME** - to run games and the ROM tests (optional)
+- **clang-format 18+** and **cppcheck** - for `make check` (optional)
 
 ### macOS
 

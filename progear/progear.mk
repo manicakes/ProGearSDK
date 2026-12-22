@@ -1,77 +1,48 @@
-# ProGearSDK Shared Makefile Include
+# ProGear include for games built on the engine
 #
-# Include this file in your game's Makefile to use the SDK.
-# Before including, define SDK_PATH to point to the progear directory.
-#
-# Example:
 #   SDK_PATH = ../../progear
-#   include $(SDK_PATH)/progear.mk
+#   include $(SDK_PATH)/progear.mk    # toolchain, flags and library paths
+#   ...game settings...
+#   include $(SDK_ROOT)/mk/game.mk    # rules that build and run the cartridge
+#
+# See mk/game.mk for the settings. A game that prefers its own rules can stop
+# after the first include and use the SDK_* variables.
 
-# Verify SDK_PATH is set
 ifndef SDK_PATH
 $(error SDK_PATH must be defined before including progear.mk)
 endif
 
-# === Toolchain ===
-PREFIX ?= m68k-elf-
-CC = $(PREFIX)gcc
-AS = $(PREFIX)as
-LD = $(PREFIX)ld
-AR = $(PREFIX)ar
-OBJCOPY = $(PREFIX)objcopy
+SDK_ROOT = $(SDK_PATH)/..
+CORE_PATH = $(SDK_ROOT)/core
+HAL_PATH = $(SDK_ROOT)/hal
 
-# Z80 assembler (sdasz80 from SDCC)
-Z80ASM = sdasz80
+include $(SDK_PATH)/../mk/toolchain.mk
+include $(SDK_PATH)/../mk/paths.mk
 
-# === Core Paths ===
-CORE_PATH = $(SDK_PATH)/../core
-CORE_INCLUDE = $(CORE_PATH)/include
-CORE_LIB = $(CORE_PATH)/build/libneogeo_core.a
-
-# === HAL Paths ===
-HAL_PATH = $(SDK_PATH)/../hal
-HAL_INCLUDE = $(HAL_PATH)/include
-HAL_LIB = $(HAL_PATH)/build/libneogeo.a
-HAL_CRT0 = $(HAL_PATH)/build/crt0.o
-HAL_LINKER_SCRIPT = $(HAL_PATH)/rom/link.ld
-HAL_SFIX = $(HAL_PATH)/rom/sfix.bin
-HAL_Z80_DRIVER = $(HAL_PATH)/z80/driver.s
-
-# === SDK Paths ===
 SDK_INCLUDE = $(SDK_PATH)/include
 SDK_LIB = $(SDK_PATH)/build/libprogearsdk.a
 
-# === Aliases for backward compatibility ===
+SDK_CFLAGS = $(NG_CFLAGS) -I$(SDK_INCLUDE) -I$(CORE_INCLUDE) -I$(HAL_INCLUDE)
+SDK_ASFLAGS = $(NG_ASFLAGS)
+SDK_LDFLAGS = $(NG_LDFLAGS)
 SDK_CRT0 = $(HAL_CRT0)
 SDK_LINKER_SCRIPT = $(HAL_LINKER_SCRIPT)
 SDK_SFIX = $(HAL_SFIX)
 SDK_Z80_DRIVER = $(HAL_Z80_DRIVER)
-
-# === Common Compiler Flags ===
-SDK_CFLAGS = -m68000 -O2 -fomit-frame-pointer -ffreestanding -ffunction-sections -fdata-sections
-SDK_CFLAGS += -Wall -Wextra -Wshadow -Wdouble-promotion -Wformat=2 -Wundef
-SDK_CFLAGS += -fno-common -Wconversion -Wno-sign-conversion
-SDK_CFLAGS += -I$(SDK_INCLUDE) -I$(CORE_INCLUDE) -I$(HAL_INCLUDE)
-
-SDK_ASFLAGS = -m68000
-
-SDK_LDFLAGS = -T$(SDK_LINKER_SCRIPT) -nostdlib -Wl,--gc-sections
-
-# === Libraries for linking (order matters: SDK first, then HAL, then Core) ===
+# Link order matters: ProGear, then HAL, then Core
 SDK_LIBS = $(SDK_LIB) $(HAL_LIB) $(CORE_LIB)
 
-# === Core Build Rule ===
-.PHONY: core
+# Used by mk/game.mk. The engine's own UI art always goes through the asset
+# pipeline, so a ProGear game has generated assets even without an assets.yaml.
+SDK_ASSETS = $(SDK_PATH)/assets/assets.yaml
+GAME_BASE_CFLAGS = $(SDK_CFLAGS)
+GAME_LIBS = $(SDK_LIBS)
+GAME_LIB_TARGET = progear
+
+.PHONY: core hal progear
 core:
-	@$(MAKE) -C $(CORE_PATH) all
-
-# === HAL Build Rule ===
-.PHONY: hal
+	@$(MAKE) --no-print-directory -C $(CORE_PATH) all
 hal: core
-	@$(MAKE) -C $(HAL_PATH) all
-
-# === ProGear Build Rule ===
-# Call this target to ensure Core, HAL, and ProGear libraries are built
-.PHONY: progear
+	@$(MAKE) --no-print-directory -C $(HAL_PATH) all
 progear: hal
-	@$(MAKE) -C $(SDK_PATH) all
+	@$(MAKE) --no-print-directory -C $(SDK_PATH) all

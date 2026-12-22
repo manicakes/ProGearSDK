@@ -28,8 +28,19 @@ cd demos/showcase && make mame
 make format       # Auto-format all source files
 make format-check # Check formatting (CI)
 make lint         # Static analysis with cppcheck
-make check        # Run all checks
+make test         # Host unit tests
+make check        # format-check + lint + test
+make test-rom     # Test cartridges and demos in headless MAME
 ```
+
+Shared build rules live in `mk/`: `toolchain.mk` (compiler flags, the only place
+to change them), `lib.mk` (library rules) and `game.mk` (cartridge rules). The
+compiler must be a bare-metal `m68k-elf-gcc`; Linux-targeted ones emit misaligned
+accesses and are refused.
+
+ROM tests are in `tests/rom/src/test_*.c`. Each is a cartridge that checks real
+VRAM and palette state with `RT_CHECK` and times code with `RT_TIME`. Add a case
+there for any change that touches hardware state.
 
 ## Architecture
 
@@ -77,8 +88,8 @@ The codebase is split into three libraries:
 - `actor.h` - Scene actors (sprites with animation)
 - `scene.h` - World management and rendering
 - `camera.h` - Viewport into the scene
-- `backdrop.h` - Parallax background layers
-- `terrain.h` - Tile-based levels with collision
+- `parallax.h` - Parallax background layers
+- `tilemap.h` - Tile-based levels with collision
 - `physics.h` - Rigid body physics
 - `lighting.h` - Palette effects (day/night, flash)
 - `graphic.h` - Low-level sprite rendering
@@ -130,8 +141,11 @@ ProGearSDK/
 │   └── build/            # Output: libprogearsdk.a
 ├── demos/
 │   ├── showcase/         # Feature demo
-│   └── template/         # Starter template
-└── tools/                # Asset pipeline tools
+│   ├── template/         # Starter template
+│   └── hal-template/     # Starter template without the engine
+├── mk/                   # Shared build rules
+├── tests/                # Host unit tests; rom/ holds MAME test cartridges
+└── tools/                # Asset pipeline and cartridge packer
 ```
 
 ### Demo Structure
@@ -155,4 +169,4 @@ demos/showcase/
 - `u8`, `u16`, `u32`: unsigned integers
 - `s8`, `s16`, `s32`: signed integers
 - `fixed`, `fixed16`: fixed-point types
-- `NGActorHandle`, `NGTerrainHandle`: opaque handles to SDK objects
+- `NGActorHandle`, `NGTilemapHandle`: opaque handles to SDK objects

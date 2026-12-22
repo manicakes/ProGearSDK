@@ -4,7 +4,7 @@ HOST_CC ?= cc
 HOST_CFLAGS = -Wall -Wextra -Werror -Wno-int-to-pointer-cast -std=c11 -I../core/include -I../hal/include -I../progear/include
 BUILD_DIR = build
 
-.PHONY: all test clean
+.PHONY: all test clean format format-check
 
 all: test
 
@@ -37,3 +37,12 @@ test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(B
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+SOURCES = $(wildcard *.c)
+format:
+	@clang-format -i $(SOURCES)
+	@echo "Host tests: formatted"
+
+format-check:
+	@clang-format --dry-run --Werror $(SOURCES)
+	@echo "Host tests: formatting OK"

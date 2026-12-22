@@ -1,0 +1,16 @@
+# Core and HAL file locations, shared by hal.mk and progear.mk
+
+CORE_INCLUDE = $(CORE_PATH)/include
+CORE_LIB = $(CORE_PATH)/build/libneogeo_core.a
+
+HAL_INCLUDE = $(HAL_PATH)/include
+HAL_LIB = $(HAL_PATH)/build/libneogeo.a
+HAL_CRT0 = $(HAL_PATH)/build/crt0.o
+HAL_LINKER_SCRIPT = $(HAL_PATH)/rom/link.ld
+HAL_SFIX = $(HAL_PATH)/rom/sfix.bin
+HAL_Z80_DRIVER = $(HAL_PATH)/z80/driver.s
+
+# P-ROM banks share one address window, so their sections overlap on purpose.
+# link.ld checks each bank's size itself.
+NG_LDFLAGS = -T$(HAL_LINKER_SCRIPT) -nostdlib -Wl,--gc-sections \
+             -Wl,--no-check-sections -Wl,--build-id=none

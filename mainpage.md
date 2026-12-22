@@ -23,7 +23,7 @@ Most games should use the SDK layer, which provides convenient abstractions whil
 int main(void) {
     NGEngineInit();
 
-    NGActorHandle player = NGActorCreate(&NGVisualAsset_player, 0, 0);
+    NGActorHandle player = NGActorCreate(&NGVisualAsset_player);
     NGActorAddToScene(player, FIX(160), FIX(112), 0);
 
     for (;;) {
@@ -75,8 +75,8 @@ High-level game development abstractions.
 | @ref actor.h | Game objects with position, animation, and appearance |
 | @ref scene.h | World management and rendering |
 | @ref camera.h | Viewport control, zoom, shake, actor tracking |
-| @ref backdrop.h | Parallax scrolling background layers |
-| @ref terrain.h | Tile-based levels with collision detection |
+| @ref parallax.h | Parallax scrolling background layers |
+| @ref tilemap.h | Tile-based levels with collision detection |
 | @ref physics.h | 2D rigid body simulation |
 | @ref lighting.h | Palette-based visual effects (day/night, flashes) |
 | @ref ui.h | Menu system with spring animations |

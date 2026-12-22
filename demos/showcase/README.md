@@ -14,23 +14,16 @@ make clean    # Clean build artifacts
 
 ```bash
 make check        # Check demo code formatting and lint
-make check-all    # Check demo + SDK code
 ```
 
 ## Running in MAME
 
-Before running with `make mame`, you must configure the path to your NeoGeo BIOS:
+`make mame` needs your NeoGeo BIOS file, `neogeo.zip`, which is not included with
+ProGearSDK. Put it in `bios/` at the top of the SDK, or name its directory:
 
-1. Open `Makefile`
-2. Find the `NEOGEO_BIOS_PATH` variable near the top
-3. Set it to the directory containing your `neogeo.zip` BIOS file
-
-```makefile
-# Example: BIOS located in ~/roms/
-NEOGEO_BIOS_PATH = ~/roms
+```bash
+make mame NEOGEO_BIOS_PATH=~/roms
 ```
-
-The `neogeo.zip` BIOS is required by MAME to run NeoGeo games and is not included with ProGearSDK.
 
 ## Controls
 
@@ -49,7 +42,7 @@ The default scene demonstrating multiple SDK features working together.
 
 **Features demonstrated:**
 - `actor.h` - Animated ball sprites with physics
-- `backdrop.h` - Layered background with shadow effect
+- `parallax.h` - Layered background with shadow effect
 - `physics.h` - Ball collision and bouncing
 - `camera.h` - Circular camera motion and zoom effects
 - `audio.h` - Background music (ADPCM-B) and sound effects (ADPCM-A)
@@ -74,7 +67,7 @@ Every 10 seconds the scene transitions between day and night mode. During night 
 Demonstrates the backdrop scrolling system with multiple layers at different depths.
 
 **Features demonstrated:**
-- `backdrop.h` - Three-layer parallax scrolling (back, middle, front)
+- `parallax.h` - Three-layer parallax scrolling (back, middle, front)
 - `camera.h` - Auto-scrolling camera with vertical bobbing
 - `scene.h` - Z-ordering of backdrop layers
 
@@ -98,8 +91,8 @@ This scene serves as a starting point for new development.
 A platformer-style demo showcasing the terrain system with collision detection.
 
 **Features demonstrated:**
-- `terrain.h` - Tile-based terrain rendering with viewport windowing
-- `terrain.h` - AABB collision resolution with solid tiles
+- `tilemap.h` - Tile-based terrain rendering with viewport windowing
+- `tilemap.h` - AABB collision resolution with solid tiles
 - `camera.h` - Camera following the player with bounds clamping
 - `input.h` - Platformer controls (move, jump)
 

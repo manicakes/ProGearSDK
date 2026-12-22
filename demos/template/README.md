@@ -18,10 +18,12 @@ make clean    # Clean build artifacts
 
 ## Running in MAME
 
-Before running with `make mame`, configure the path to your NeoGeo BIOS:
+`make mame` needs your NeoGeo BIOS file, `neogeo.zip`. Put it in `bios/` at the top
+of the SDK, or name its directory:
 
-1. Open `Makefile`
-2. Set `NEOGEO_BIOS_PATH` to the directory containing your `neogeo.zip` BIOS file
+```bash
+make mame NEOGEO_BIOS_PATH=~/roms
+```
 
 ## Controls
 
@@ -34,7 +36,9 @@ Before running with `make mame`, configure the path to your NeoGeo BIOS:
 3. Edit `assets.yaml` to add your graphics and audio
 4. Edit `src/main.c` to implement your game logic
 5. Update the `GAME_NAME` in `Makefile`
-6. If moving outside the `demos/` directory, update `SDK_PATH` and `TOOLS_PATH` in the Makefile
+6. If moving outside the `demos/` directory, update `SDK_PATH` in the Makefile
+
+Every `.c` file under `src/` is compiled, so new files need no Makefile changes.
 
 ## Project Structure
 

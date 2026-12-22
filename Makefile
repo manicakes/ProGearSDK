@@ -15,9 +15,14 @@
 #   format       - Format all source files (Core + HAL + ProGear + demos)
 #   format-check - Check formatting for all source files
 #   lint         - Run static analysis on all source files
-#   check        - Run all checks (format-check + lint)
+#   test         - Run host unit tests
+#   test-rom     - Run test cartridges and demos in headless MAME
+#   check        - Run all checks that need no 68000 toolchain
+#                  (format-check + lint + test)
 
-.PHONY: all core hal progear showcase template hal-template clean docs format format-check lint check test help
+.PHONY: all core hal progear showcase template hal-template clean docs format format-check lint check test test-rom help
+
+MAKEFLAGS += --no-print-directory
 
 # Default target
 all: progear showcase template hal-template
@@ -64,6 +69,7 @@ clean:
 	@$(MAKE) -C demos/template clean
 	@$(MAKE) -C demos/hal-template clean
 	@$(MAKE) -C tests clean
+	@$(MAKE) -C tests/rom clean
 	@echo "Clean complete."
 
 # === Documentation ===
@@ -84,6 +90,10 @@ format:
 	@$(MAKE) -C hal format
 	@$(MAKE) -C progear format
 	@$(MAKE) -C demos/showcase format
+	@$(MAKE) -C demos/template format
+	@$(MAKE) -C demos/hal-template format
+	@$(MAKE) -C tests format
+	@$(MAKE) -C tests/rom format
 	@echo "All formatting complete."
 
 # Check formatting (fails if changes needed)
@@ -93,6 +103,10 @@ format-check:
 	@$(MAKE) -C hal format-check
 	@$(MAKE) -C progear format-check
 	@$(MAKE) -C demos/showcase format-check
+	@$(MAKE) -C demos/template format-check
+	@$(MAKE) -C demos/hal-template format-check
+	@$(MAKE) -C tests format-check
+	@$(MAKE) -C tests/rom format-check
 	@echo "All formatting checks passed."
 
 # Static analysis
@@ -102,11 +116,17 @@ lint:
 	@$(MAKE) -C hal lint
 	@$(MAKE) -C progear lint
 	@$(MAKE) -C demos/showcase lint
+	@$(MAKE) -C demos/template lint
+	@$(MAKE) -C demos/hal-template lint
 	@echo "All static analysis passed."
 
 # Run host unit tests
 test:
 	@$(MAKE) -C tests test
+
+# Run test cartridges in MAME (needs the 68000 toolchain, SDCC and mame)
+test-rom: progear
+	@$(MAKE) -C tests/rom
 
 # Run all checks
 check: format-check lint test
@@ -132,7 +152,9 @@ help:
 	@echo "  format       - Auto-format all source files"
 	@echo "  format-check - Check formatting (fails if changes needed)"
 	@echo "  lint         - Run static analysis with cppcheck"
-	@echo "  check        - Run all checks (format-check + lint)"
+	@echo "  test         - Run host unit tests"
+	@echo "  test-rom     - Run test cartridges and demos in headless MAME"
+	@echo "  check        - Run format-check, lint and test"
 	@echo ""
 	@echo "Run demos in MAME:"
 	@echo "  cd demos/showcase && make mame"

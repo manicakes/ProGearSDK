@@ -9,6 +9,12 @@ MEMORY
     BANK_ROM (rx) : ORIGIN = 0x200000, LENGTH = 1M      /* Switchable 1 MB P2 window (0x2FFFF0) */
 }
 
+/*
+ * Banked data and code (NG_BANKED_DATA(n) / NG_BANKED_CODE(n) in ng_bank.h).
+ * Every bank runs at 0x200000 and is stored in the P-ROM after the fixed 1 MB.
+ * Banks that hold nothing add nothing to the ROM image.
+ */
+
 SECTIONS
 {
     .text :
@@ -43,10 +49,29 @@ SECTIONS
         __bss_end = .;
     } > RAM
 
+    .bank0 0x200000 : AT(0x100000) { *(.bank0.text) *(.bank0.rodata) *(.bank0.*) } > BANK_ROM
+    .bank1 0x200000 : AT(0x200000) { *(.bank1.text) *(.bank1.rodata) *(.bank1.*) } > BANK_ROM
+    .bank2 0x200000 : AT(0x300000) { *(.bank2.text) *(.bank2.rodata) *(.bank2.*) } > BANK_ROM
+    .bank3 0x200000 : AT(0x400000) { *(.bank3.text) *(.bank3.rodata) *(.bank3.*) } > BANK_ROM
+    .bank4 0x200000 : AT(0x500000) { *(.bank4.text) *(.bank4.rodata) *(.bank4.*) } > BANK_ROM
+    .bank5 0x200000 : AT(0x600000) { *(.bank5.text) *(.bank5.rodata) *(.bank5.*) } > BANK_ROM
+    .bank6 0x200000 : AT(0x700000) { *(.bank6.text) *(.bank6.rodata) *(.bank6.*) } > BANK_ROM
+    .bank7 0x200000 : AT(0x800000) { *(.bank7.text) *(.bank7.rodata) *(.bank7.*) } > BANK_ROM
+
     /* Dynamic arena pool spans from __bss_end to __ram_free_end, leaving 4 KB
      * for the 68000 stack below BIOS RAM (SP initialized to 0x10F300 in crt0.s). */
     __ram_free_start = __bss_end;
     __ram_free_end   = 0x10E300;
     ASSERT(__ram_free_start <= __ram_free_end,
            "RAM overflow: .data + .bss exceeds 68000 Work RAM before stack")
+
+    /* Notes and unwind tables would otherwise be placed in front of the vectors */
+    /DISCARD/ :
+    {
+        *(.note)
+        *(.note.*)
+        *(.comment)
+        *(.eh_frame)
+        *(.eh_frame.*)
+    }
 }
