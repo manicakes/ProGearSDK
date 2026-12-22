@@ -71,6 +71,32 @@ u16 rt_sprite_height(const NGGraphic *g);
 s16 rt_sprite_x(u16 sprite);
 s16 rt_sprite_y(u16 sprite);
 
+/**
+ * What the sprite hardware shows, worked out from VRAM.
+ *
+ * rt_scan() follows the chains through all sprites. rt_tile_at() then finds the
+ * tile at a screen position, of the topmost sprite in a range that is not blank
+ * there. Tile numbers within a shrunk sprite are exact to about a line.
+ */
+void rt_scan(void);
+typedef struct {
+    u32 tile; /**< 0 = nothing there */
+    u8 palette;
+    u8 flip;
+    u16 sprite;
+} RtTile;
+RtTile rt_tile_at(s16 x, s16 y, u16 first, u16 count);
+RtTile rt_graphic_tile_at(const NGGraphic *g, s16 x, s16 y);
+
+/** Screen X of a sprite, following its chain. */
+s16 rt_scan_x(u16 sprite);
+
+/** Most sprites on one line, after rt_scan(). The hardware draws 96. */
+u16 rt_peak_load(void);
+
+/** Tile of an asset frame, counted in tiles from its top left. */
+u32 rt_asset_tile(const NGVisualAsset *asset, u16 frame, u16 col, u16 row);
+
 /** Rows on screen for an actor: 0 when it is not drawn. */
 u16 rt_actor_rows(NGActorHandle actor);
 

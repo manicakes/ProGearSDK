@@ -54,6 +54,7 @@
 
 /* Sprite hardware */
 #include <ng_sprite.h>
+#include <ng_vramq.h>
 
 /* Fix layer (text) */
 #include <ng_fix.h>

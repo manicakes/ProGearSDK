@@ -158,3 +158,121 @@ s16 rt_sprite_y(u16 sprite) {
 u16 rt_actor_rows(NGActorHandle actor) {
     return rt_sprite_height(NGActorGetGraphic(actor));
 }
+
+static struct {
+    s16 x[381];
+    s16 y[381];
+    u8 width[381];
+    u8 height[381];
+    u8 zoom_y[381];
+} scan;
+
+static u16 scan_line(u16 sprite, s16 y) {
+    return (u16)((y - scan.y[sprite]) & 0x1FF);
+}
+
+void rt_scan(void) {
+    s16 x = 0, y = 0;
+    u8 height = 0, zoom_y = 0, width = 0;
+    for (u16 i = 0; i < 381; i++) {
+        u16 scb2 = rt_vram_read((u16)(NG_SCB2_BASE + i));
+        u16 scb3 = rt_vram_read((u16)(NG_SCB3_BASE + i));
+        if (scb3 & NG_SPRITE_STICKY_BIT) {
+            x = (s16)((x + width) & 0x1FF);
+        } else {
+            x = (s16)(rt_vram_read((u16)(NG_SCB4_BASE + i)) >> 7);
+            y = (s16)((496 - (scb3 >> 7)) & 0x1FF);
+            height = (u8)(scb3 & 0x3F);
+            zoom_y = (u8)scb2;
+        }
+        width = (u8)(((scb2 >> 8) & 0x0F) + 1);
+        scan.x[i] = x;
+        scan.y[i] = y;
+        scan.width[i] = width;
+        scan.height[i] = height;
+        scan.zoom_y[i] = zoom_y;
+    }
+}
+
+/* Tile row a sprite shows on a screen line, or -1 */
+static s16 scan_row(u16 sprite, s16 y, u8 *flipped) {
+    u16 line = scan_line(sprite, y);
+    u16 height = scan.height[sprite];
+    u16 span = (u16)(scan.zoom_y[sprite] + 1);
+    *flipped = 0;
+    if (height == 0 || (height <= 32 && line >= height * 16))
+        return -1;
+    u8 lower = (u8)((line >> 8) & 1);
+    line &= 0xFF;
+    if (lower)
+        line ^= 0xFF;
+    if (height > 32) {
+        line = (u16)(line % (span * 2));
+        if (line >= span) {
+            line = (u16)(span * 2 - 1 - line);
+            lower ^= 1;
+        }
+    }
+    u16 source = (line < span) ? (u16)(((u32)line * 256) / span) : 255;
+    if (span == 256)
+        source = line;
+    u16 row = (u16)(source >> 4);
+    return (s16)(lower ? (row ^ 0x1F) : row);
+}
+
+RtTile rt_tile_at(s16 x, s16 y, u16 first, u16 count) {
+    RtTile found = {0, 0, 0, 0};
+    for (u16 i = (u16)(first + count); i-- > first;) {
+        s16 dx = (s16)((x - scan.x[i]) & 0x1FF);
+        if (dx >= scan.width[i])
+            continue;
+        u8 flipped;
+        s16 row = scan_row(i, y, &flipped);
+        if (row < 0)
+            continue;
+        u16 address = (u16)(NG_SCB1_BASE + i * 64 + row * 2);
+        u16 attr = rt_vram_read((u16)(address + 1));
+        found.tile = rt_vram_read(address) | ((u32)(attr & 0xF0) << 12);
+        if (found.tile == 0)
+            continue;
+        found.palette = (u8)(attr >> 8);
+        found.flip = attr & 3;
+        found.sprite = i;
+        break;
+    }
+    return found;
+}
+
+s16 rt_scan_x(u16 sprite) {
+    s16 x = scan.x[sprite];
+    return (x >= 0x1E0) ? (s16)(x - 0x200) : x;
+}
+
+RtTile rt_graphic_tile_at(const NGGraphic *g, s16 x, s16 y) {
+    RtTile none = {0, 0, 0, 0};
+    u16 first;
+    u8 count;
+    if (!NGGraphicGetSpriteRange(g, &first, &count))
+        return none;
+    return rt_tile_at(x, y, first, count);
+}
+
+u16 rt_peak_load(void) {
+    u16 peak = 0;
+    for (s16 y = 0; y < SCREEN_HEIGHT; y++) {
+        u16 load = 0;
+        for (u16 i = 1; i < 381; i++) {
+            if (scan.height[i] > 32 || scan_line(i, y) < scan.height[i] * 16)
+                load++;
+        }
+        if (load > peak)
+            peak = load;
+    }
+    return peak;
+}
+
+u32 rt_asset_tile(const NGVisualAsset *asset, u16 frame, u16 col, u16 row) {
+    u32 entry =
+        asset->tilemap[(u32)frame * asset->tiles_per_frame + col * asset->height_tiles + row];
+    return (entry >> 16) | ((entry & 0xF0) << 12);
+}

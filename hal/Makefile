@@ -14,6 +14,7 @@ EXTRA_TARGETS = $(CRT0)
 C_SOURCES = src/ng_color.c \
             src/ng_palette.c \
             src/ng_sprite.c \
+            src/ng_vramq.c \
             src/ng_fix.c \
             src/ng_input.c \
             src/ng_audio.c \

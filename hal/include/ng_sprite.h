@@ -31,6 +31,7 @@
 
 #include <ng_types.h>
 #include <ng_hardware.h>
+#include <ng_interrupt.h>
 
 /**
  * @defgroup sprite Sprite Hardware
@@ -156,7 +157,9 @@ static inline u16 NGSpriteSCB4(s16 screen_x) {
  * Hide a range of sprites by zeroing their SCB3 values.
  *
  * Setting SCB3 to 0 makes a sprite invisible (height = 0).
- * Uses optimized VRAM macros for fast clearing.
+ * Interrupts are held off meanwhile: a handler that moves the VRAM address
+ * would leave some of them on screen. Between frames, prefer
+ * NGVramQFill(NG_SCB3_BASE + first, 1, 0, count).
  *
  * @param first_sprite First sprite index to hide
  * @param count Number of sprites to hide (may span the whole sprite list)
@@ -164,9 +167,11 @@ static inline u16 NGSpriteSCB4(s16 screen_x) {
 static inline void NGSpriteHideRange(u16 first_sprite, u16 count) {
     if (count == 0)
         return;
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_SCB3_BASE + first_sprite, 1);
     NG_VRAM_CLEAR_FAST(count);
+    NGInterruptRestore(sr);
 }
 /** @} */
 
