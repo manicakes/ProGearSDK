@@ -68,6 +68,8 @@ make showcase     # Build the showcase demo
 make docs         # Generate API documentation (requires Doxygen)
 make check        # Formatting, static analysis and host unit tests
 make test-rom     # Run test cartridges and the demos in headless MAME
+
+make clean && make mame NG_DEBUG=1   # Debug build of a game: log, assertions, crash screen
 ```
 
 A game's `Makefile` only needs a name and the path to the SDK. The build rules are

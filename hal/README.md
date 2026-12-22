@@ -51,22 +51,19 @@ Or include individual modules as needed:
 
 ## Building HAL-Only Applications
 
-For applications that don't need the SDK game engine, include `hal.mk` in your Makefile:
+Copy [`demos/hal-template`](../demos/hal-template/), a game without the engine. Its
+Makefile is all that is needed to build a cartridge:
 
 ```makefile
+GAME_NAME = mygame
+
 HAL_PATH = path/to/hal
 include $(HAL_PATH)/hal.mk
-
-# Your application
-CFLAGS = $(HAL_CFLAGS) -Isrc
-LDFLAGS = $(HAL_LDFLAGS)
-
-my_app.elf: main.o $(HAL_LIB) $(HAL_CRT0)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(HAL_CRT0) main.o $(HAL_LIB) -lgcc -o $@
+include $(SDK_ROOT)/mk/game.mk
 ```
 
-The `hal.mk` provides:
-- `HAL_LIB` - Path to libneogeo.a
+If you prefer rules of your own, stop after `hal.mk`. It provides:
+- `HAL_LIB`, `CORE_LIB` - Paths to the libraries
 - `HAL_CRT0` - Path to crt0.o (startup code)
 - `HAL_LINKER_SCRIPT` - Path to link.ld
 - `HAL_SFIX` - Path to sfix.bin (S-ROM data)
@@ -83,17 +80,29 @@ The `hal.mk` provides:
 Direct access to NeoGeo hardware registers and memory.
 
 ```c
-// Hardware registers
-REG_VRAMADDR     // VRAM address register
-REG_VRAMRW       // VRAM read/write
-REG_SWPROM       // Switch to ROM bank
+NGWaitVBlank()                  // Wait for the next frame
+NGGetFrameCount()
 
-// VRAM access macros
-VRAM_WRITE(addr, val)
-VRAM_READ(addr)
+NG_REG_BACKDROP = color;        // Registers have names
 
-// Wait for vertical blank
+NG_VRAM_DECLARE_BASE();         // VRAM is reached through ports
+NG_VRAM_SETUP_FAST(address, 1); // Address and step
+NG_VRAM_WRITE_FAST(value);
+```
+
+The video chip needs time after each VRAM access. These macros keep the distances
+that SNK prescribes.
+
+### ng_vramq.h - VRAM Command Queue
+
+A program that writes to VRAM while the picture is drawn slows itself down and tears
+sprites. Queue the writes instead, and upload them in VBlank:
+
+```c
+u16 *run = NGVramQRun(NG_SCB4_BASE + first_sprite, 1, count);   // Fill in count words
+NGVramQPut(address, value)
 NGWaitVBlank()
+NGVramQFlush()                  // About 40 lines of time
 ```
 
 ### ng_color.h - Color Manipulation
@@ -119,17 +128,13 @@ NGColorAdjustBrightness(c, amount)      // -31 (darken) to +31 (lighten)
 The NeoGeo has 256 palettes of 16 colors each in Palette RAM.
 
 ```c
-// Set individual color
 NGPalSetColor(palette, index, color)
-
-// Load entire palette (16 colors)
-NGPalSet(palette, colors)
-
-// Set backdrop color (color 0 of palette 0)
+NGPalSet(palette, colors)                   // All 16
 NGPalSetBackdrop(color)
+NGPalFadeToColor(palette, target, amount)   // 0=no change, 31=target color
 
-// Palette effects
-NGPalFadeToColor(palette, target, amount)  // 0=no change, 31=target color
+u8 palette = NGPalAlloc(1);                 // One that no asset uses
+NGPalFree(palette, 1)
 ```
 
 ### ng_sprite.h - Sprite Hardware
@@ -137,17 +142,31 @@ NGPalFadeToColor(palette, target, amount)  // 0=no change, 31=target color
 Direct control over NeoGeo's sprite hardware via Sprite Control Blocks (SCB).
 
 ```c
-// Sprite attributes
-NGSprSetTile(sprite, tile)      // Set tile number
-NGSprSetPalette(sprite, pal)    // Set palette
-NGSprSetPos(sprite, x, y)       // Set screen position
-NGSprSetSize(sprite, h, sticky) // Set height and chain mode
-NGSprSetZoom(sprite, x, y)      // Set zoom (0-16)
-NGSprSetFlip(sprite, h, v)      // Set flip flags
+// A sprite is a column of tiles, 16 pixels wide
+NGSpriteTileBegin(sprite)
+NGSpriteTileWrite(tile, palette, h_flip, v_flip)    // From the top down
+NGSpriteTilePadTo32(rows)
 
-// Batch operations
-NGSprHide(sprite)               // Make sprite invisible
-NGSprShow(sprite)               // Make sprite visible
+NGSpriteXSet(sprite, x)
+NGSpriteYSet(sprite, y, height)                     // Height in tiles
+NGSpriteShrinkSet(sprite, 1, NG_SPRITE_SHRINK_NONE)
+NGSpriteHideRange(first_sprite, count)
+
+// Several columns side by side
+NGSpriteSetupGrid(first_sprite, columns, x, y, height, 16, NG_SPRITE_SHRINK_NONE)
+```
+
+### ng_copper.h - Changes From Line to Line
+
+A list of register writes, each at a scanline, run by the timer interrupt. With the
+engine, use `raster.h` instead.
+
+```c
+NGCopperListInit(&list, buffer_a, buffer_b, capacity)
+NGCopperBegin(&list, 0, 0)
+NGCopperSetBackdrop(&list, color)
+NGCopperAdvanceLines(&list, 8)
+NGCopperCommit(&list)
 ```
 
 ### ng_fix.h - Fix Layer (Text)
@@ -156,16 +175,27 @@ The fix layer is a 40x32 tile layer that renders above all sprites, perfect for 
 
 ```c
 // Print text
-NGFixPrint(x, y, palette, "Hello World")
-NGFixPrintf(x, y, palette, "Score: %d", score)
+NGTextPrint(NGFixLayoutXY(x, y), palette, "Hello World")
+NGTextPrintf(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), palette, "Score: %d", score)
 
 // Clear regions
 NGFixClear(x, y, width, height)
 NGFixClearAll()
 
-// Individual tiles
-NGFixSetTile(x, y, tile, palette)
+// Individual tiles, and pictures from assets.yaml
+NGFixPut(x, y, tile, palette)
+NGFixDrawImage(x, y, &NGFixImage_portrait)
 ```
+
+### ng_bank.h - Programs Over 1 MB
+
+```c
+NG_BANKED_DATA(2) const u8 table[] = { ... };       // Goes into bank 2
+u8 previous = NGBankOpen(table, 2);                 // Now it can be read
+NGBankClose(previous);
+```
+
+The asset tool banks large tile maps by itself, and the engine opens them.
 
 ### ng_input.h - Controller Input
 
@@ -187,6 +217,10 @@ NG_BTN_START, NG_BTN_SELECT
 
 // Player constants
 NG_PLAYER_1, NG_PLAYER_2
+
+// Fighting games
+NGInputBufferedPress(NG_PLAYER_1, NG_BTN_A, 6)                  // In the last 6 frames
+NGInputCheckMotion(NG_PLAYER_1, NG_MOTION_QCF, facing_right, 16) // Quarter circle forward
 ```
 
 ### ng_audio.h - Sound System
@@ -259,6 +293,11 @@ tells games apart by it: two games with the same number share their save data.
 `ng_memcard.h` has the memory card routines below this, `ng_bios.h` the system ROM
 calls, `ng_system.h` DIP switches and the clock, and `ng_sram.h` raw backup RAM
 access for test tools.
+
+### Debug Builds
+
+With `NG_DEBUG=1`, `NG_LOG()` and `NG_ASSERT()` from the Core library work, and errors
+lead to a crash screen. See [Core](../core/).
 
 ## Memory Map
 

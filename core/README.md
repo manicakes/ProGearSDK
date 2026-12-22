@@ -102,6 +102,16 @@ NGArenaUsed(&ng_arena_state)
 NGArenaRemaining(&ng_arena_state)
 ```
 
+### ng_log.h - Messages and Assertions
+
+For debug builds. They compile to nothing without `NG_DEBUG=1`.
+
+```c
+NG_LOG("%d enemies left", count)        // Shown in the terminal by make mame NG_DEBUG=1
+NG_LOG_ONCE("this only once")
+NG_ASSERT(count <= MAX_ENEMIES)         // Stops with the crash screen of the HAL
+```
+
 ## See Also
 
 - [HAL Documentation](../hal/) - Hardware abstraction layer

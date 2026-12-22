@@ -34,95 +34,36 @@ make mame NEOGEO_BIOS_PATH=~/roms
 
 ## Demo Scenes
 
-The demo includes four scenes that can be switched between using the in-game menu.
+Pick one in the menu that **Start** opens. The menu of each scene has its own settings
+as well.
 
-### Ball Demo
-
-The default scene demonstrating multiple SDK features working together.
-
-**Features demonstrated:**
-- `actor.h` - Animated ball sprites with physics
-- `parallax.h` - Layered background with shadow effect
-- `physics.h` - Ball collision and bouncing
-- `camera.h` - Circular camera motion and zoom effects
-- `audio.h` - Background music (ADPCM-B) and sound effects (ADPCM-A)
-- `ui.h` - Spring-animated menu system
-- `palette.h` - Multiple ball color palettes
-- `lighting.h` - Day/night cycle with lightning flashes
-
-**Day/Night Cycle:**
-Every 10 seconds the scene transitions between day and night mode. During night mode:
-- The scene takes on a blue tint with reduced brightness
-- Random lightning flashes occur, with varying intensity patterns
-- Lightning effects demonstrate the lighting system's layer stacking (flash on top of night mode)
-
-**Menu options:**
-- Add Ball - Spawn a new bouncing ball
-- Clear Balls - Remove all balls
-- Toggle Zoom - Switch between 100% and 75% zoom
-- Pause/Resume Music - Control background music
-
-### Scroll Demo
-
-Demonstrates the backdrop scrolling system with multiple layers at different depths.
-
-**Features demonstrated:**
-- `parallax.h` - Three-layer parallax scrolling (back, middle, front)
-- `camera.h` - Auto-scrolling camera with vertical bobbing
-- `scene.h` - Z-ordering of backdrop layers
-
-**Menu options:**
-- Toggle Zoom - Switch between zoom levels
-- Reset Camera - Return camera to starting position
-
-### Blank Scene
-
-A minimal scene template showing the basic structure for a ProGearSDK application.
-
-**Features demonstrated:**
-- `engine.h` - Basic game loop with `NGEngineInit/FrameStart/FrameEnd`
-- `ui.h` - Menu creation and handling
-- `fix.h` - Text display on the fix layer
-
-This scene serves as a starting point for new development.
-
-### Terrain Demo
-
-A platformer-style demo showcasing the terrain system with collision detection.
-
-**Features demonstrated:**
-- `tilemap.h` - Tile-based terrain rendering with viewport windowing
-- `tilemap.h` - AABB collision resolution with solid tiles
-- `camera.h` - Camera following the player with bounds clamping
-- `input.h` - Platformer controls (move, jump)
-
-**Controls:**
-- **Left/Right** - Move player
-- **A** - Jump (hold for higher jump)
-
-**Gameplay features:**
-- Variable jump height (tap for short hop, hold for full jump)
-- Smooth collision resolution against terrain
-- Camera tracks player position
-- World bounds from terrain dimensions
+| Scene | Shows |
+|---|---|
+| Ball Demo | Actors with physics, a layered background, day and night with lightning, music |
+| Scroll Demo | Three background layers at different depths, zoom |
+| Blank Scene | The least a scene needs, a place to start |
+| Tilemap Demo | A level from Tiled with walls and jumps, lit from several directions |
+| MVS Features | DIP switches, coins, credits, the clock |
+| Raster Effects | A gradient sky, water, scanlines, heat haze, rain, with `raster.h` |
+| Brawler | Waves of enemies from pools, frame data with hit boxes, depth, special moves |
+| Copper 3D Road | A road, a water mirror and a tunnel, with register writes at chosen lines (`ng_copper.h`) |
+| Dynamic Lighting | Reliefs shaded by moving lights, a backdrop with some 360 colors |
+| Skeletal Boss | A machine of jointed parts, arms that reach for a point, a swinging tail |
+| Super-Scaler 3D | A flight through a canyon of sprites placed in 3D |
+| Beat Visualizer | A sequenced song, a scene that moves with it, and a filter for its sound |
+| HUD and Text | Life bars, counters, dialog boxes, large text |
 
 ## Project Structure
 
 ```
 showcase/
 ├── src/
-│   ├── main.c                 # Entry point and scene switching
-│   ├── ball/
-│   │   ├── ball.c/h           # Ball physics system
-│   │   └── ball_demo.c/h      # Ball demo scene
-│   ├── scroll/
-│   │   └── scroll_demo.c/h    # Backdrop scroll demo scene
-│   ├── blank_scene/
-│   │   └── blank_scene.c/h    # Minimal blank scene
-│   └── tilemap_demo/
-│       └── tilemap_demo.c/h   # Terrain collision demo scene
-├── assets/                    # Graphics and audio assets
-├── assets.yaml                # Asset definitions for progear_assets.py
+│   ├── main.c        # Entry point, registers the scenes
+│   ├── demo_ids.h    # A number for each scene
+│   ├── scenemenu.c   # Entries of the menu that all scenes share
+│   └── */            # One directory per scene
+├── assets/           # Graphics and audio assets
+├── assets.yaml       # Asset definitions for progear_assets.py
 └── Makefile
 ```
 

@@ -201,7 +201,7 @@ asset's `tile_data` directly needs `NGBankOpen()` from `ng_bank.h`.
    - `ladder` (bool) - Climbable
 4. **Export TMX**: Save in Tiled's native format
 5. **Reference in assets.yaml**: Add to `tilemaps` section
-6. **Use in code**: `NGTerrainCreate(&NGTerrainAsset_level1)`
+6. **Use in code**: `NGTilemapCreate(&NGTilemapAsset_level1)`
 
 ## NeoGeo ROM Formats
 

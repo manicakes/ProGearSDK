@@ -52,6 +52,12 @@ Each actor has:
 
 The **Camera** is your viewport into the scene—a 320x224 window that determines what's visible on screen. The camera can track actors, shake, and zoom.
 
+### Limits
+
+A frame can have 64 actors, 381 sprites, and 96 sprites on a line. A sprite is 16
+pixels wide, so a 64 pixel wide actor takes 4 of each. Whatever is outside the
+camera takes none.
+
 ### How They Work Together
 
 ```
@@ -94,7 +100,7 @@ visual_assets:
 int main(void) {
     NGEngineInit();
 
-    NGActorHandle player = NGActorCreate(&NGVisualAsset_player, 0, 0);
+    NGActorHandle player = NGActorCreate(&NGVisualAsset_player);
     NGActorAddToScene(player, FIX(160), FIX(112), 0);
 
     for (;;) {
@@ -112,30 +118,38 @@ int main(void) {
 
 ## Modules
 
+Every function is documented in the headers in `include/`.
+
 ### engine.h - Game Loop
 
 ```c
-NGEngineInit()        // Initialize all subsystems
-NGEngineFrameStart()  // Begin frame (timing, input)
-NGEngineFrameEnd()    // End frame (render, vsync)
+NGEngineInit()              // Initialize all subsystems
+NGEngineFrameStart()        // Wait for VBlank, upload what changed, read the controllers
+NGEngineFrameEnd()          // Animate, move the camera, work out what changed on screen
+NGEngineSetFrameInterval(2) // 30 frames per second
+NGEnginePause()             // Freeze animations and physics, e.g. for a menu
 ```
+
+Setters such as `NGActorSetPos()` only take notes. Nothing appears until the next
+`NGEngineFrameStart()`, so a frame is never seen half finished, and objects that do
+not change cost next to nothing.
 
 ### actor.h - Game Objects
 
 ```c
 // Lifecycle
-NGActorHandle actor = NGActorCreate(&NGVisualAsset_player, width, height);
+NGActorHandle actor = NGActorCreate(&NGVisualAsset_player);
 NGActorAddToScene(actor, x, y, z);
 NGActorRemoveFromScene(actor);
 NGActorDestroy(actor);
 
-// Position
+// Position. The anchor is the point of the picture that sits on it
+NGActorSetAnchor(actor, NG_ANCHOR_BOTTOM);
 NGActorSetPos(actor, x, y);
 NGActorMove(actor, dx, dy);
-NGActorGetX(actor), NGActorGetY(actor);
+NGActorSetDepthFromY(actor, 1);         // Whoever stands lower is in front
 
 // Animation
-NGActorSetAnim(actor, index);
 NGActorSetAnimByName(actor, "walk");
 NGActorSetFrame(actor, frame);
 NGActorAnimDone(actor);
@@ -144,149 +158,237 @@ NGActorAnimDone(actor);
 NGActorSetVisible(actor, 1);
 NGActorSetPalette(actor, palette);
 NGActorSetHFlip(actor, 1);
-NGActorSetVFlip(actor, 1);
-NGActorSetScreenSpace(actor, 1);  // UI mode
+NGActorSetScale(actor, 128, 128);       // 256 is full size
+NGActorSetScreenSpace(actor, 1);        // Ignore the camera
+NGActorSetFlicker(actor, 1);            // Take turns when a line has too many sprites
 
-// Audio
-NGActorPlaySfx(actor, sfx_index);  // Spatial audio
+// Carry something: it follows, flips and scales with its parent
+NGActorAttach(sword, actor, 20, -30, 1);
+NGActorAttachBody(actor, body, 0, 0);   // Follow a physics body
+
+NGActorPlaySfx(actor, sfx_index);       // Panned by the place on screen
 ```
 
 ### camera.h - Viewport
 
 ```c
-// Position
 NGCameraSetPos(x, y);
-NGCameraGetX(), NGCameraGetY();
+NGCameraSetScale(192);                  // 0.75x: any value from 128 to 256
+NGCameraSetTargetZoom(NG_CAM_ZOOM_50);  // Zoom smoothly, 640x448 visible
 
-// Zoom (affects visible area)
-NGCameraSetZoom(NG_CAM_ZOOM_100);   // 1x (320x224)
-NGCameraSetZoom(NG_CAM_ZOOM_75);    // 0.75x (426x298 visible)
-NGCameraSetZoom(NG_CAM_ZOOM_50);    // 0.5x (640x448 visible)
-NGCameraSetTargetZoom(zoom);        // Smooth zoom
-
-// Actor tracking
 NGCameraTrackActor(actor);
-NGCameraStopTracking();
+NGCameraTrackActors(fighter_a, fighter_b, 48, 32);  // Zoom to keep both in view
 NGCameraSetDeadzone(width, height);
 NGCameraSetFollowSpeed(speed);
-NGCameraSetBounds(width, height);
+NGCameraSetLookAhead(40, 0, FIX(0.1));
+NGCameraSetBounds(world_width, world_height);       // 0 is unlimited
 
-// Effects
 NGCameraShake(intensity, duration);
 NGCameraWorldToScreen(wx, wy, &sx, &sy);
 ```
 
-### scene.h - World Management
+### parallax.h - Background Layers
 
 ```c
-// Terrain (tile-based levels)
-NGSceneSetTerrain(&NGTerrainAsset_level);
-NGSceneClearTerrain();
-NGSceneGetTerrainBounds(&width, &height);
+NGParallaxHandle hills = NGParallaxCreate(
+    &NGVisualAsset_hills,
+    NG_PARALLAX_WIDTH_INFINITE,         // Repeat sideways forever
+    0,                                  // Height of the picture
+    FIX(0.5), FIX(0.5));                // Half the speed of the camera
+NGParallaxAddToScene(hills, offset_x, offset_y, z);
+NGParallaxSetAutoScroll(hills, FIX(0.25), 0);       // Clouds
+```
 
-// Collision detection
-u8 hit = NGSceneResolveCollision(&x, &y, half_w, half_h, &vx, &vy);
+### tilemap.h - Levels
+
+Levels come from [Tiled](https://www.mapeditor.org), see [tools](../tools/).
+
+```c
+NGTilemapHandle level = NGTilemapCreate(&NGTilemapAsset_level1);
+NGTilemapAddToScene(level, 0, 0, 0);
+
+// Move a box and stop it at walls. Corrects position and speed
+u8 hit = NGTilemapResolveAABB(level, &x, &y, half_w, half_h, &vx, &vy);
 if (hit & NG_COLL_BOTTOM) { /* landed */ }
-if (hit & NG_COLL_LEFT)   { /* hit wall */ }
+
+// Change the level while the game runs: doors, bricks
+NGTilemapEnableMutable(level, &ng_arena_state);
+NGTilemapSetTile(level, tile_x, tile_y, tile_entry);
+NGTilemapSetCollision(level, tile_x, tile_y, 0);
 ```
 
-### backdrop.h - Parallax Layers
+### physics.h - Rigid Bodies
 
 ```c
-// Create scrolling background
-NGBackdropHandle bg = NGBackdropCreate(
-    &NGVisualAsset_mountains,
-    NG_BACKDROP_WIDTH_INFINITE,  // Tile horizontally
-    0,                           // Fixed height
-    FIX(0.5),        // X parallax (slower = further)
-    FIX(0.5)         // Y parallax
-);
-NGBackdropAddToScene(bg, x, y, z);
-NGBackdropRemoveFromScene(bg);
-NGBackdropDestroy(bg);
-```
-
-### terrain.h - Tile-Based Levels
-
-```c
-// Load from Tiled TMX (via assets.yaml)
-NGTerrainHandle level = NGTerrainCreate(&NGTerrainAsset_level1);
-NGTerrainAddToScene(level, x, y, z);
-
-// Collision
-u8 hit = NGTerrainResolveAABB(level, &x, &y, half_w, half_h, &vx, &vy);
-
-// Collision flags
-NG_COLL_TOP, NG_COLL_BOTTOM, NG_COLL_LEFT, NG_COLL_RIGHT
-
-// Cleanup
-NGTerrainRemoveFromScene(level);
-NGTerrainDestroy(level);
-```
-
-### physics.h - Rigid Body Simulation
-
-```c
-// Create physics world
 NGPhysWorldHandle world = NGPhysWorldCreate();
-NGPhysWorldSetGravity(world, 0, FIX(1));
-NGPhysWorldSetBounds(world, min_x, max_x, min_y, max_y);
+NGPhysWorldSetGravity(world, 0, FIX(0.2));
+NGPhysWorldSetBounds(world, left, right, top, bottom);
+NGPhysWorldSetTilemap(world, level);    // Bounce off walls and floors
 
-// Create bodies
-NGBodyHandle body = NGPhysBodyCreateAABB(world, x, y, half_w, half_h);
+NGBodyHandle body = NGPhysBodyCreateCircle(world, x, y, FIX(16));
 NGPhysBodySetVel(body, vx, vy);
 NGPhysBodySetRestitution(body, FIX(0.8));
 
-// Update (call each frame)
-NGPhysWorldUpdate(world, collision_callback, user_data);
-
-// Query
-NGVec2 pos = NGPhysBodyGetPos(body);
-NGVec2 vel = NGPhysBodyGetVel(body);
-
-// Cleanup
-NGPhysBodyDestroy(body);
-NGPhysWorldDestroy(world);
+NGPhysWorldUpdate(world, on_collision, user_data);  // Once per frame
 ```
 
-### lighting.h - Visual Effects
+### hitbox.h - Combat
+
+Boxes are drawn per frame in `assets.yaml`, and follow flips and scale.
 
 ```c
-// Instant effects
-NGLightingFlash(r, g, b, frames);  // Screen flash
-
-// Pre-baked presets (zero CPU cost)
-NGLightingLayerHandle night = NGLightingPushPreset(
-    NG_LIGHTING_PREBAKED_NIGHT, fade_frames);
-NGLightingPopPreset(night, fade_frames);
-NGLightingUpdatePrebakedFade();  // Call each frame
-NGLightingIsPrebakedFading();
+NGCombatBeginAttack(attacker);          // At the start of a move
+NGHit hit;
+if (NGCombatStrike(attacker, defender, &hit) == NG_STRIKE_HIT) {
+    spawn_spark(hit.contact_x, hit.contact_y);  // Once per attack and defender
+}
 ```
 
-### ui.h - Menu System
+### pool.h - Bullets, Enemies, Coins
 
 ```c
-// Create menu
-NGMenuHandle menu = NGMenuCreateDefault(&ng_arena_state, max_items);
+typedef struct {
+    NGActorHandle actor;                // Must be first. The pool fills this in
+    fixed x, y;
+} Bullet;
+
+NGPool bullets;
+NGPoolConfig cfg = {.arena = &ng_arena_state,
+                    .stride = sizeof(Bullet),
+                    .capacity = 24,
+                    .asset = &NGVisualAsset_bullet};
+NGPoolInit(&bullets, &cfg);
+Bullet *b = NGPoolSpawn(&bullets);      // NULL when all are in use
+for (Bullet *i = NGPoolFirst(&bullets); i; i = NGPoolNext(&bullets, i)) {
+    if (off_screen(i))
+        NGPoolRetire(&bullets, i);
+}
+```
+
+### screen.h - Title, Game, Game Over
+
+```c
+NGScreenRegister(SCREEN_TITLE, "Title", title_init, title_update, title_cleanup);
+NGScreenRegister(SCREEN_GAME, "Game", game_init, game_update, game_cleanup);
+NGScreenStart(SCREEN_TITLE);
+for (;;) {
+    NGEngineFrameStart();
+    NGScreenUpdate();                   // An update function returns the next screen
+    NGEngineFrameEnd();
+}
+```
+
+### lighting.h - Colors of the Whole Scene
+
+```c
+NGLightingFlash(20, 20, 20, 8);         // Lightning
+
+NGLightingLayerHandle dusk = NGLightingPush(NG_LIGHTING_PRIORITY_AMBIENT);
+NGLightingSetTint(dusk, 8, -4, -8);
+NGLightingFadeBrightness(dusk, FIX(0.7), 60);
+NGLightingExcludePalette(palette);      // Stays bright
+
+// Worked out in advance by the asset tool, so that it costs no time in the game
+NGLightingLayerHandle night = NGLightingPushPreset(NG_LIGHTING_PREBAKED_NIGHT, 60);
+NGLightingPopPreset(night, 60);
+```
+
+`dynlight.h` has lights at a place in the scene, which shade each object by its
+distance and by the direction that its colors face.
+
+### raster.h - Effects From Line to Line
+
+```c
+NGRasterInit(&ng_arena_persistent, 300);
+
+NGRasterAddGradient(0, 120, NG_RGB(4, 2, 12), NG_RGB(31, 18, 8));   // Sky
+NGRasterAddWave(graphic, 120, 104, 2, 3, 40, 4);                    // Water
+NGRasterHandle floor = NGRasterAddLean(floor_graphic, 160, 64, 2);  // Floor in perspective
+NGRasterSetLean(floor, FIX(0), camera_x);                           // Every frame
+```
+
+Several effects run at the same time. Each step costs about 330 cycles in the timer
+interrupt: a gradient over the whole screen with a step every 4 lines takes a tenth of
+the frame.
+
+### hud.h and sprite_text.h - Life Bars, Scores, Dialog
+
+```c
+NGGauge life;                           // A life bar on the fix layer, exact to the pixel
+NGGaugeInit(&life, 2, 4, 14, 100, 0);
+NGGaugeSetTrail(&life, 20, 1);          // What was lost shrinks a bit later
+NGGaugeSet(&life, health);
+NGGaugeUpdate(&life);
+
+NGCounter score;                        // Rolls up to its value
+NGCounterInit(&score, 28, 2, 7, 0);
+NGCounterSet(&score, points);
+NGCounterUpdate(&score);
+
+NGTextBox box;                          // Dialog, letter by letter, page by page
+NGTextBoxInit(&box, 3, 20, 34, 6, 0);
+NGTextBoxOpen(&box, "Who goes there?\fSpeak!");
+NGTextBoxUpdate(&box);
+
+// Large letters made of sprites, which can grow and shrink
+NGSpriteText *combo =
+    NGSpriteTextCreate(&ng_arena_state, &NGVisualAsset_big_font, 8, NG_GRAPHIC_LAYER_UI);
+NGSpriteTextSet(combo, "12 HITS");
+NGSpriteTextPlace(combo, 160, 60, 256);
+```
+
+### ui.h - Menus
+
+```c
+NGMenuHandle menu = NGMenuCreateDefault(&ng_arena_state, 10);
 NGMenuSetTitle(menu, "OPTIONS");
 NGMenuAddItem(menu, "Resume");
-NGMenuAddItem(menu, "Settings");
 NGMenuAddSeparator(menu, "---");
 NGMenuAddItem(menu, "Quit");
-
-// Update (call each frame)
-NGMenuUpdate(menu);
-
-// State
 NGMenuShow(menu);
-NGMenuHide(menu);
-if (NGMenuConfirmed(menu)) {
-    u8 sel = NGMenuGetSelection(menu);
-}
-if (NGMenuCancelled(menu)) { /* B pressed */ }
 
-// Cleanup
-NGMenuDestroy(menu);
+// Every frame
+NGMenuUpdate(menu);
+if (NGMenuConfirmed(menu)) {
+    u8 selected = NGMenuGetSelection(menu);
+}
+```
+
+`NGMenuCreateFix()` makes a menu without sprites.
+
+### graphic.h, rig.h, scaler3d.h, flipbook.h - Below and Beyond Actors
+
+- `graphic.h`: a rectangle of hardware sprites, which everything above is made of.
+  `NGGraphicSetBands()` divides the 381 sprites between the layers. A graphic whose
+  layer has no sprites left is not drawn: `NGGraphicGetDropped()` counts these.
+  `NGSpriteBatchPush()` draws single tiles, for particles.
+- `rig.h`: figures made of jointed parts, limbs that reach for a point, ropes.
+- `scaler3d.h`: sprites placed in a 3D world, sorted and scaled by distance.
+- `flipbook.h`: long pre-rendered animations.
+
+### debug.h - Where Does the Time Go?
+
+```c
+NGDebugSetEnabled(1);
+NGProfileBegin(0, "ENEMIES");
+update_enemies();
+NGProfileEnd(0);
+NGDebugDrawHUD(2);                      // Lines per frame, sprites per line, late frames
+NGDebugDrawProfile(4);                  // One row for each zone
+NGDebugDrawBoxes(actor, NG_BOX_HURT | NG_BOX_HIT);
+```
+
+A frame has 264 scanlines. Beyond that it comes late.
+
+### Debug Builds
+
+`make clean && make mame NG_DEBUG=1` turns on `NG_LOG()` and `NG_ASSERT()`
+(`ng_log.h`). The engine then also reports what it has run out of, such as actors or
+sprites, and an error of the program shows a crash screen with the registers and the
+callers instead of starting over. This turns their addresses into lines:
+
+```bash
+m68k-elf-addr2line -f -e build/mygame.elf 1A2C
 ```
 
 ### visual.h - Asset Structures
@@ -298,6 +400,7 @@ visual_assets:
   - name: player
     source: assets/player.png
     frame_size: [32, 32]
+    trim: true                          # Leave out the empty border of each frame
     animations:
       idle: { frames: [0], speed: 1, loop: true }
       walk: { frames: [0, 1, 2, 3], speed: 4, loop: true }
