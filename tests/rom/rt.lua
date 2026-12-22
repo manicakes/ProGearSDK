@@ -85,6 +85,36 @@ taps.exit = mem:install_write_tap(0x0FFFF2, 0x0FFFF3, "exit", function(_, data)
     finish((data ~= 0 or failed) and "fail" or "pass")
 end)
 
+-- The LSPC loses VRAM accesses that follow each other too fast. MAME does not, so
+-- check the limits that SNK gave, in 68000 cycles from one access to the next:
+-- data to data 12, data to address 16, address to a read 16.
+local vram = { data = -1, address = -1, bad = {}, count = 0 }
+local cpu = machine.devices[":maincpu"]
+local function vram_gap(since, least, what)
+    local cycles = math.floor((machine.time:as_double() - since) * CPU_HZ + 0.5)
+    if cycles >= least then return end
+    local key = string.format("%s after %d cycles, at least %d are needed, pc=%06X", what, cycles,
+        least, cpu.state["CURPC"].value)
+    if not vram.bad[key] then
+        vram.bad[key] = true
+        vram.count = vram.count + 1
+        if vram.count <= 10 then out("  VRAM FAIL " .. key) end
+    end
+    failed = true
+end
+taps.vram_write = mem:install_write_tap(0x3C0000, 0x3C0003, "vram_write", function(address)
+    if address == 0x3C0000 then
+        vram_gap(vram.data, 16, "address")
+        vram.address = machine.time:as_double()
+    else
+        vram_gap(vram.data, 12, "data")
+        vram.data = machine.time:as_double()
+    end
+end)
+taps.vram_read = mem:install_read_tap(0x3C0002, 0x3C0003, "vram_read", function()
+    vram_gap(vram.address, 16, "read")
+end)
+
 -- What the Z80 writes to the YM2610: rt_ym() asks for it and finds the answer in
 -- work RAM. Banks: 0 port A, 1 port B, 2 ADPCM-A starts per channel.
 local ym, ym_address = { [0] = {}, {}, {} }, { [0] = 0, 0 }
@@ -134,6 +164,6 @@ emu.register_frame_done(function()
             mem:read_u32(0x10FFF0), frame))
         finish("crash")
     elseif frame >= max_frames then
-        finish(os.getenv("RT_SMOKE") and "pass" or "timeout")
+        finish(not os.getenv("RT_SMOKE") and "timeout" or failed and "fail" or "pass")
     end
 end)
