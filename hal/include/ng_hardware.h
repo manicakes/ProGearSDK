@@ -231,17 +231,33 @@
 #define NG_BIOS_SYSTEM_MODE (*(vu8 *)0x10FD80) /**< System mode */
 #define NG_BIOS_MVS_FLAG    (*(vu8 *)0x10FD82) /**< 0=AES, 1=MVS */
 #define NG_BIOS_COUNTRY     (*(vu8 *)0x10FD83) /**< 0=Japan, 1=USA, 2=Europe */
-#define NG_BIOS_VBLANK_FLAG (*(vu8 *)0x10FD8E) /**< Set by VBlank handler */
 /** @} */
 
 /** @name System Functions */
 /** @{ */
 
 /**
- * Wait for vertical blank period.
- * Blocks until the next VBlank interrupt occurs.
+ * Wait for the start of the next vertical blank.
+ *
+ * If a VBlank already passed since the last call, the frame took too long.
+ * That counts as one lag frame, and the wait is for the following VBlank, so
+ * the caller always resumes at the start of the blanking period.
  */
 void NGWaitVBlank(void);
+
+/** Set by the VBlank interrupt, cleared by NGWaitVBlank() */
+extern volatile u8 ng_vblank_flag;
+
+/** Number of times NGWaitVBlank() was called too late */
+extern volatile u32 ng_lag_count;
+
+/**
+ * Get how many frames missed their VBlank since boot.
+ * @return Lag frame count
+ */
+static inline u32 NGGetLagCount(void) {
+    return ng_lag_count;
+}
 
 /** Monotonic 32-bit VBlank counter (incremented every VBlank in crt0.s) */
 extern volatile u32 ng_frame_count;

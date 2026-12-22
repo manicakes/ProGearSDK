@@ -10,6 +10,7 @@
 #include <ng_interrupt.h>
 #include <ng_fix.h>
 #include <camera.h>
+#include <engine.h>
 #include <hitbox.h>
 #include <ng_math.h>
 
@@ -33,17 +34,6 @@ static u16 g_peak_sprite_line;
 
 static u8 g_overran;        /* did the last frame miss its VBlank? */
 static u16 g_overrun_count; /* how many have since the last reset */
-
-/*
- * The VBlank ISR sets this flag and NGWaitVBlank clears it, so it is clear
- * for the whole of a frame's work. Finding it set at the end of that work
- * means the next VBlank already arrived and the frame is late.
- *
- * This matters because the scanline measurement saturates: a frame that runs
- * over wraps and reads just under the limit, indistinguishable from one that
- * fits. The flag answers the question directly.
- */
-#define NG_VBLANK_FLAG      (*(volatile u8 *)0x10FD8E)
 
 /*
  * The LSPC reports the scanline being drawn in the top nine bits of its mode
@@ -81,20 +71,24 @@ void _NGDebugFrameEnd(void) {
     /* The counter is offset by 0xF8 and cycles once per frame, so raw readings
      * stay congruent modulo the frame length across the wrap (511 + 1 = 512,
      * and 512 mod 264 = 248, the first value again). Differencing modulo the
-     * frame length is therefore correct without unpicking the offset.
-     *
-     * Note this saturates: work exceeding a whole frame wraps and is
-     * under-reported, so treat a reading near NG_DEBUG_FRAME_LINES as "at or
-     * over budget" rather than as an exact figure. */
-    u16 now = raster_line();
-    g_frame_lines = (u16)((now + NG_DEBUG_FRAME_LINES - g_frame_start_line) % NG_DEBUG_FRAME_LINES);
+     * frame length is therefore correct without unpicking the offset; VBlanks
+     * counted since the frame began supply the whole frames. */
+    u16 lines = (u16)(raster_line() + NG_DEBUG_FRAME_LINES - g_frame_start_line);
+    while (lines >= NG_DEBUG_FRAME_LINES)
+        lines = (u16)(lines - NG_DEBUG_FRAME_LINES);
+
+    u16 vblanks = _NGEngineElapsedVBlanks();
+    g_overran = (vblanks >= NGEngineGetFrameInterval()) ? 1 : 0;
+    if (g_overran)
+        g_overrun_count++;
+
+    /* The frame starts a few lines after its VBlank does. In that short stretch
+     * the next VBlank is already counted but a whole frame has not yet passed. */
+    if (vblanks > 0 && lines > NG_DEBUG_FRAME_LINES - 16)
+        vblanks--;
+    g_frame_lines = (vblanks > 3) ? (u16)999 : (u16)(vblanks * NG_DEBUG_FRAME_LINES + lines);
     if (g_frame_lines > g_peak_frame_lines) {
         g_peak_frame_lines = g_frame_lines;
-    }
-
-    g_overran = NG_VBLANK_FLAG ? 1 : 0;
-    if (g_overran) {
-        g_overrun_count++;
     }
 
     _NGGraphicPeakSpriteLoad(&g_sprites, &g_sprite_line);

@@ -22,6 +22,8 @@
 static NGMenuHandle g_active_menu = 0;
 static u8 g_paused = 0;
 static u8 g_paused_timer_was_enabled = 0;
+static u8 g_frame_interval = 1;
+static u32 g_last_frame_start = 0;
 
 // Weak default - games using progear_assets.py provide a strong definition that loads palette data
 __attribute__((weak)) void NGPalInitAssets(void) {}
@@ -41,6 +43,16 @@ void NGEngineInit(void) {
     g_active_menu = 0;
     g_paused = 0;
     g_paused_timer_was_enabled = 0;
+    g_frame_interval = 1;
+    g_last_frame_start = NGGetFrameCount();
+}
+
+void NGEngineSetFrameInterval(u8 vblanks) {
+    g_frame_interval = vblanks ? vblanks : 1;
+}
+
+u8 NGEngineGetFrameInterval(void) {
+    return g_frame_interval;
 }
 
 void NGEnginePause(void) {
@@ -81,8 +93,30 @@ u8 NGEngineIsPaused(void) {
     return g_paused;
 }
 
-void NGEngineFrameStart(void) {
+/**
+ * Wait until frame_interval VBlanks have passed since the previous frame began.
+ *
+ * With an interval above 1 the VBlanks in between are expected, so they are
+ * taken off the flag before NGWaitVBlank() would count them as lag.
+ */
+static void wait_for_frame(void) {
+    if (g_frame_interval > 1) {
+        u32 last_wait = g_last_frame_start + g_frame_interval - 1;
+        while ((s32)(NGGetFrameCount() - last_wait) < 0)
+            NGWatchdogKick();
+        if (NGGetFrameCount() == last_wait)
+            ng_vblank_flag = 0;
+    }
     NGWaitVBlank();
+    g_last_frame_start = NGGetFrameCount();
+}
+
+u16 _NGEngineElapsedVBlanks(void) {
+    return (u16)(NGGetFrameCount() - g_last_frame_start);
+}
+
+void NGEngineFrameStart(void) {
+    wait_for_frame();
     _NGDebugFrameStart();
     NGWatchdogKick();
 

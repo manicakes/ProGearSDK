@@ -118,8 +118,9 @@ u8 NGDebugIsEnabled(void);
  * Scanlines consumed by the last completed frame.
  *
  * Measured from the top of the frame to the end of the game's update. Compare
- * against NG_DEBUG_FRAME_LINES: at or above that, the frame overran and the
- * game is no longer running at full rate.
+ * against NG_DEBUG_FRAME_LINES: above that, the frame overran and the game is no
+ * longer running at full rate. A frame that takes several VBlank periods reads
+ * its full length, up to 999.
  *
  * @return Scanlines, or 0 if measurement is disabled
  */
@@ -139,12 +140,8 @@ u16 NGDebugPeakFrameLines(void);
 /**
  * Did the last frame miss its VBlank?
  *
- * The scanline measurement saturates at one frame, so a frame that overran
- * wraps and reads just under the limit - indistinguishable from one that
- * fitted. This asks the hardware instead: the VBlank flag is clear for the
- * duration of a frame's work, so finding it set at the end means the frame
- * was late. Trust this over the line count when deciding whether you are
- * within budget.
+ * With a frame interval of 2 (see NGEngineSetFrameInterval()) a frame has two
+ * VBlank periods to finish in, and only missing the second one counts.
  *
  * @return 1 if the last frame ran past its VBlank
  */

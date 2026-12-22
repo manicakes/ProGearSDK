@@ -64,6 +64,19 @@ void NGEngineFrameStart(void);
  * NGEngineFrameStart() during VBlank.
  */
 void NGEngineFrameEnd(void);
+
+/**
+ * Set how many VBlanks each frame lasts: 1 for 60 fps (default), 2 for 30 fps.
+ *
+ * A game that cannot always finish in one VBlank period runs more evenly at a
+ * steady 30 fps than when it drops from 60 now and then. A frame that is late
+ * for its VBlank waits for the next one and is counted by NGGetLagCount().
+ * @param vblanks VBlanks per frame (0 is treated as 1)
+ */
+void NGEngineSetFrameInterval(u8 vblanks);
+
+/** @return VBlanks per frame */
+u8 NGEngineGetFrameInterval(void);
 /** @} */
 
 /** @name Pause */
@@ -108,7 +121,7 @@ u8 NGEngineIsPaused(void);
 
 /**
  * Set the currently active menu for automatic drawing.
- * The engine will call NGMenuDraw() on this menu in NGEngineFrameEnd().
+ * The engine calls NGMenuDraw() on this menu in NGEngineFrameStart(), during VBlank.
  * @param menu Menu handle, or NULL to disable menu drawing
  */
 void NGEngineSetActiveMenu(NGMenuHandle menu);

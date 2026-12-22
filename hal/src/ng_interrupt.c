@@ -12,10 +12,12 @@
 #include <ng_interrupt.h>
 #include <ng_hardware.h>
 
-/* Custom interrupt handlers and VBlank counter (referenced from crt0.s) */
+/* Custom interrupt handlers and VBlank counters (referenced from crt0.s) */
 NGInterruptHandler ng_vblank_handler = 0;
 NGInterruptHandler ng_timer_handler = 0;
 volatile u32 ng_frame_count = 0;
+volatile u32 ng_lag_count = 0;
+volatile u8 ng_vblank_flag = 0;
 
 /* Software shadow of write-only REG_LSPCMODE (0x3C0006), shared with crt0.s.
  * Reading 0x3C0006 returns the raster beam counter, NOT mode bits, so all

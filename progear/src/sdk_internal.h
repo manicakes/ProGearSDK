@@ -62,6 +62,9 @@ void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line);
 void _NGDebugFrameStart(void);
 void _NGDebugFrameEnd(void);
 
+/** VBlanks since the current engine frame began (0 while it is on time). */
+u16 _NGEngineElapsedVBlanks(void);
+
 /** Hide (paused=1) or restore (paused=0) graphics marked NG_PAUSE_HIDE */
 void _NGGraphicApplyPause(u8 paused);
 

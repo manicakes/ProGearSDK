@@ -13,6 +13,8 @@
     .extern ng_vblank_handler
     .extern ng_timer_handler
     .extern ng_frame_count
+    .extern ng_vblank_flag
+    .extern ng_lag_count
     .extern ng_lspcmode_shadow
 
 | NeoCopper ASM raster command-list state (defined in ng_copper.c)
@@ -157,7 +159,7 @@ _vblank:
     move.w  #4, 0x3C000C        | Acknowledge VBlank interrupt
     move.b  %d0, 0x300001       | Kick watchdog
     addq.l  #1, ng_frame_count  | Increment 32-bit VBlank frame counter
-    move.b  #1, 0x10FD8E        | Set vblank flag for NGWaitVBlank
+    move.b  #1, ng_vblank_flag        | Set vblank flag for NGWaitVBlank
 
     | NeoCopper VBlank double-buffer swap, hardware auto-reset, and zero-drift RELOAD_ZERO arm
     tst.b   ng_copper_paused
@@ -329,13 +331,21 @@ _timer_c_handler:
     rte
 
 | ============================================================================
-| NGWaitVBlank - Wait for vertical blank
+| NGWaitVBlank - Wait for the start of the next vertical blank
+|
+| A flag that is already set on entry belongs to a VBlank that has passed: the
+| frame took too long. Returning at once would start the VRAM commit somewhere
+| in the visible picture, so count the lag and wait for a fresh VBlank.
 | ============================================================================
 NGWaitVBlank:
     move.b  %d0, 0x300001       | Kick watchdog
-1:  tst.b   0x10FD8E            | Check vblank flag
+    tst.b   ng_vblank_flag
+    beq.s   1f
+    addq.l  #1, ng_lag_count
+    clr.b   ng_vblank_flag
+1:  tst.b   ng_vblank_flag      | Set by _vblank
     beq.s   1b
-    clr.b   0x10FD8E            | Clear flag
+    clr.b   ng_vblank_flag
     rts
 
 | ============================================================================
@@ -348,8 +358,8 @@ _dummy_rts:
 | Startup loop (if reset hits here, just kick watchdog)
 | ============================================================================
 _start:
-    move.b  %d0, 0x300001
-    bra.s   _start
+1:  move.b  %d0, 0x300001
+    bra.s   1b
 
 | ============================================================================
 | ROM name for soft DIPs (16 bytes + padding)
