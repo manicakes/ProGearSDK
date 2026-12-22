@@ -1,0 +1,70 @@
+# Assets for the ROM tests, borrowed from the showcase demo
+
+palettes:
+  ball_red:
+    colors: [0x8000, 0x4F00, 0x2D00, 0x0A00, 0x0000, 0x0000, 0x0000, 0x0000,
+             0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000]
+
+visual_assets:
+  - name: ball
+    source: ../../demos/showcase/assets/ball.png
+    frame_size: [32, 32]
+    animations:
+      spin: { frames: [0-15], speed: 1, loop: true }
+
+  - name: fighter
+    source: ../../demos/showcase/assets/fighter.png
+    frame_size: [64, 128]
+    animations:
+      idle:  { frame: 16 }
+      walk:  { frames: [0-15], speed: 3, loop: true }
+      punch: { frames: [17, 16], speed: 6, loop: false }
+    boxes:
+      default:
+        hurt: auto
+        body: [18, 80, 28, 46]
+
+  - name: bullet
+    source: ../../demos/showcase/assets/bullet.png
+    boxes:
+      default:
+        hit: [4, 5, 8, 6]
+
+  - name: walker
+    source: ../../demos/showcase/assets/walker.png
+    frame_size: [32, 32]
+    animations:
+      walk: { frames: [0-1], speed: 12, loop: true }
+
+  # 320 pixels wide: exactly one screen
+  - name: vista
+    source: ../../demos/showcase/assets/highcolor_vista.png
+    mode: highcolor
+    max_palettes: 8
+
+  - name: tiles_simple
+    source: ../../demos/showcase/assets/tiles_simple.png
+
+  - name: tiles_cyber
+    source: ../../demos/showcase/assets/tiles_cyber_diffuse.png
+
+tilemaps:
+  - name: level_a
+    source: ../../demos/showcase/assets/tilemap_demo_level.tmx
+    layer: "Ground"
+    tileset: tiles_simple
+    default_palette: tiles_simple
+
+  - name: level_b
+    source: ../../demos/showcase/assets/tilemap_cyber_level.tmx
+    tileset: tiles_cyber
+
+sound_effects:
+  - name: kick
+    source: ../../demos/showcase/assets/kick.wav
+
+lighting_presets:
+  night:
+    brightness: 0.65
+    tint: [-8, -5, 12]
+    fade_steps: 8

@@ -22,3 +22,4 @@ nvram/
 
 # neogeo bios
 bios/
+!tests/rom/bios/

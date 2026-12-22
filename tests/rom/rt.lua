@@ -1,0 +1,119 @@
+-- MAME side of the ROM tests: prints what the cartridge reports, times marked
+-- sections, and exits with a result line that run.py reads.
+--
+-- Ports (see rt.c): 0x0FFFF0 characters, 0x0FFFF2 exit code, 0x0FFFF4 marks.
+
+local machine = manager.machine
+local mem = machine.devices[":maincpu"].spaces["program"]
+local max_frames = tonumber(os.getenv("RT_FRAMES") or "6000")
+local press = os.getenv("RT_PRESS")      -- "frame:button,..." scripted input
+local snap = os.getenv("RT_SNAP")
+
+local CPU_HZ, PIXEL_HZ, LINE_PIXELS = 12e6, 6e6, 384
+local line, frame, failed, finished = "", 0, false, false
+local mark_start, mark_end = 0, 0
+local watch_tap, watched = nil, {}
+taps = {}                                -- global: a collected tap stops firing
+
+local function out(text) print("RT " .. text) end
+
+local function finish(result)
+    if finished then return end
+    finished = true
+    if snap then machine.video:snapshot() end
+    out("@result " .. result)
+    machine:exit()
+end
+
+local function command(text)
+    local max, label = text:match("^@time (%d+) (.+)$")
+    if max then
+        local cycles = math.floor((mark_end - mark_start) * CPU_HZ + 0.5)
+        max = tonumber(max)
+        local over = max > 0 and cycles > max
+        out(string.format("  time %-34s %8d cycles %6.1f lines%s", label, cycles, cycles / 768,
+            over and string.format("  FAIL limit %d", max) or ""))
+        failed = failed or over
+        return
+    end
+    local address = text:match("^@watch (%d+)$")
+    if address then
+        watched = {}
+        address = tonumber(address)
+        watch_tap = mem:install_write_tap(address, address + 1, "watch", function(_, data)
+            watched[data] = machine.time:as_double()
+        end)
+        return
+    end
+    local first, last, limit, name = text:match("^@drift (%d+) (%d+) (%d+) (.+)$")
+    if first then
+        first, last, limit = tonumber(first), tonumber(last), tonumber(limit)
+        local worst, missing = 0, 0
+        for v = first, last do
+            if watched[v] and watched[first] then
+                local px = (watched[v] - watched[first]) * PIXEL_HZ - (v - first) * LINE_PIXELS
+                if math.abs(px) > math.abs(worst) then worst = px end
+            else
+                missing = missing + 1
+            end
+        end
+        local bad = math.abs(worst) > limit or missing > 0
+        out(string.format("  drift %-33s %8.1f pixels, %d missing%s", name, worst, missing,
+            bad and string.format("  FAIL limit %d", limit) or ""))
+        failed = failed or bad
+        return
+    end
+    out("unknown command: " .. text)
+    failed = true
+end
+
+taps.char = mem:install_write_tap(0x0FFFF0, 0x0FFFF1, "char", function(_, data)
+    if data == 10 then
+        local text = line
+        line = ""
+        if text:sub(1, 1) == "@" then command(text) else out(text) end
+    else
+        line = line .. string.char(data & 0x7F)
+    end
+end)
+
+taps.mark = mem:install_write_tap(0x0FFFF4, 0x0FFFF5, "mark", function(_, data)
+    if data == 0 then mark_start = machine.time:as_double()
+    else mark_end = machine.time:as_double() end
+end)
+
+taps.exit = mem:install_write_tap(0x0FFFF2, 0x0FFFF3, "exit", function(_, data)
+    finish((data ~= 0 or failed) and "fail" or "pass")
+end)
+
+local inputs = {}
+if press then
+    local buttons = { A = "P1 A", B = "P1 B", C = "P1 C", D = "P1 D",
+                      U = "P1 Up", J = "P1 Down", L = "P1 Left", R = "P1 Right",
+                      S = "1 Player Start" }
+    local function field(name)
+        for _, port in pairs(machine.ioport.ports) do
+            if port.fields[name] then return port.fields[name] end
+        end
+        error("no input field " .. name)
+    end
+    for at, key in press:gmatch("(%d+):(%a)") do
+        inputs[#inputs + 1] = { at = tonumber(at), field = field(buttons[key]) }
+    end
+end
+
+emu.register_frame_done(function()
+    frame = frame + 1
+    for _, i in ipairs(inputs) do
+        if frame == i.at then i.field:set_value(1)
+        elseif frame == i.at + 4 then i.field:clear_value() end
+    end
+    -- The stub BIOS leaves a register dump behind when the 68000 faults
+    if mem:read_u16(0x10FFF4) == 0xDEAD then
+        out(string.format("CRASH pc=%06X address=%06X frame=%d", mem:read_u32(0x10FFE0),
+            mem:read_u32(0x10FFF0), frame))
+        finish("crash")
+    elseif frame >= max_frames then
+        finish(os.getenv("RT_SMOKE") and "pass" or "timeout")
+    end
+end)
