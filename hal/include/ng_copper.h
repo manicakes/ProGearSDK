@@ -143,6 +143,23 @@ void NGCopperBegin(NGCopperList *list, u8 start_line, u8 vb_reset_flags);
 void NGCopperCommit(NGCopperList *list);
 
 /**
+ * Open the back buffer again as it was committed before, to change values in it: that is
+ * many times faster than building the list. Change only the val fields.
+ *
+ * The two buffers take turns, so what it holds is the list before the latest one, or the
+ * latest if that has not been shown yet: list->back_buf tells which one it is. Both have to
+ * have been built with the same commands.
+ *
+ * @param list List of which both buffers were built
+ * @return Its commands, NULL if the list has no room for any. Commands follow each other in
+ *         the order in which they were emitted, after the ones that NGCopperBegin() needs
+ */
+NGCopperCmd *NGCopperReopen(NGCopperList *list);
+
+/** Show the list that NGCopperReopen() has opened from the next VBlank on. */
+void NGCopperRecommit(NGCopperList *list);
+
+/**
  * Stop NeoCopper execution immediately, disable the LSPC timer, and restore
  * Palette Bank 0 and normal shadow state if auto-reset flags were active.
  */

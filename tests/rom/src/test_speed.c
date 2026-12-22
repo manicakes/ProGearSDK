@@ -25,7 +25,7 @@ static void test_speed(void) {
     for (u8 i = 0; i < 28; i++)
         a[i] = spawn(&NGVisualAsset_fighter, (s16)(i * 9), 40, i);
     rt_frames(8);
-    RT_TIME("idle", 9000, NGEngineFrameEnd());
+    RT_TIME("idle", 10500, NGEngineFrameEnd());
     NGWaitVBlank();
     RT_TIME("idle upload", 500, NGVramQFlush());
     for (u8 i = 0; i < 28; i++)

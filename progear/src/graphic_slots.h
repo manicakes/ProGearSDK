@@ -26,7 +26,7 @@ typedef struct {
 } NGSlot;
 
 /** Most graphics that can share a band */
-#define NG_SLOTS_MAX 64
+#define NG_SLOTS_MAX 128
 
 /**
  * Give each graphic a range of sprites in [begin, end), in order.

@@ -26,16 +26,17 @@
  * words of the queue are free, so many at once do not cost a frame. */
 #define FRAME_RESERVE 256
 
-NGGraphic _ng_graphics[NG_GRAPHIC_MAX];
+/* The tables have as many entries as NGEngineInitWith() asks for */
+NGGraphic *_ng_graphics;
+u8 _ng_graphic_limit;
 #define graphics _ng_graphics
-static NGGraphic *by_index[NG_GRAPHIC_MAX]; /* saves multiplying by their size */
+static NGGraphic **by_index; /* saves multiplying by their size */
 static u8 graphics_initialized;
 
 /* Graphics that changed since they were last drawn */
-u8 _ng_changed_list[NG_GRAPHIC_MAX];
-u8 _ng_changed_count;
-#define changed_list  _ng_changed_list
-#define changed_count _ng_changed_count
+static NGGraphic **changed_list;
+NGGraphic **_ng_changed_end;
+#define changed_end _ng_changed_end
 
 /* Hardware sprites have priority by index. Each layer has a band of its own,
  * so what happens in one never moves the sprites of another. */
@@ -47,7 +48,7 @@ typedef struct {
 #if NG_DEBUG
     u8 reported; /* the most of them so far */
 #endif
-    u16 order[NG_GRAPHIC_MAX]; /* back to front: z_order << 8 | index */
+    u16 *order; /* back to front: z_order << 8 | index */
 } Band;
 
 static Band bands[LAYER_COUNT];
@@ -90,6 +91,13 @@ static u16 rows_to_cover(u16 scale) {
     return (rows > MAX_ROWS) ? MAX_ROWS : rows;
 }
 
+/* The 512 pixels that X counts are full, and each line moves by itself */
+static inline u8 is_loop(const NGGraphic *g) {
+    return (g->line_effect && g->num_cols == 512 / TILE_SIZE && g->scale_x == NG_GRAPHIC_SCALE_ONE)
+               ? 1
+               : 0;
+}
+
 /**
  * Is any part of the graphic on the screen?
  *
@@ -97,7 +105,7 @@ static u16 rows_to_cover(u16 scale) {
  * right. What is off screen must not have visible sprites.
  */
 static u8 is_on_screen(const NGGraphic *g) {
-    s16 x = g->screen_x;
+    s16 x = is_loop(g) ? 0 : g->screen_x;
     s16 y = g->screen_y;
     if (g->terrain) {
         x = (s16)(x + scale_px((s16)-g->src_offset_x, g->scale_x));
@@ -184,6 +192,8 @@ static void release_sprites(NGGraphic *g) {
     if (!g->hw_first)
         return;
     NGVramQFill((u16)(NG_SCB3_BASE + g->hw_first), 1, 0, g->hw_cols);
+    if (g->flicker)
+        _ng_graphic_flickers--;
     g->hw_first = 0;
     g->hw_cols = 0;
 }
@@ -242,8 +252,8 @@ static u8 update_order(Band *band, u8 index) {
         insert_ordered(order, out++, g, &changed);
     }
 
-    for (u8 i = 0; i < changed_count; i++) {
-        NGGraphic *g = by_index[changed_list[i]];
+    for (NGGraphic **in = changed_list; in != changed_end; in++) {
+        NGGraphic *g = *in;
         if (g->active && g->wanted && g->band == NO_BAND && band_of(g) == index) {
             g->band = index;
             changed = 1;
@@ -256,12 +266,79 @@ static u8 update_order(Band *band, u8 index) {
     return (changed || (left && band->dropped)) ? 1 : 0;
 }
 
+/**
+ * Most changes are a bullet or a spark that appears or disappears while the others
+ * stay. These two do that alone, without looking at the whole band.
+ *
+ * It gets sprites if there are enough of them between its neighbours.
+ */
+static u8 slip_in(NGGraphic *g, u8 wanted) {
+    u8 index = band_of(g);
+    Band *band = &bands[index];
+    if (band->dropped)
+        return 0;
+    u16 key = (u16)(((u16)g->z_order << 8) | g->index);
+    u16 *order = band->order, *last = order + band->count, *at = last;
+    while (at != order && at[-1] > key)
+        at--;
+
+    u16 lo = band->first, hi = band->end;
+    if (at != order) {
+        const NGGraphic *left = by_index[(u8)at[-1]];
+        if (!left->hw_first)
+            return 0;
+        lo = (u16)(left->hw_first + left->hw_cols);
+    }
+    if (at != last) {
+        const NGGraphic *right = by_index[(u8)*at];
+        if (!right->hw_first)
+            return 0;
+        hi = right->hw_first;
+    }
+    s16 spare = (s16)(hi - lo - wanted);
+    if (spare < 0)
+        return 0;
+
+    /* Leave room where the next ones may need it, like _NGSlotsAssign() */
+    if ((at != order) == (at != last))
+        lo = (u16)(lo + (spare >> 1));
+    else if (at == order)
+        lo = (u16)(lo + spare);
+    for (u16 *to = last; to != at; to--)
+        *to = to[-1];
+    *at = key;
+    band->count++;
+    g->band = index;
+    g->wanted = wanted;
+    g->hw_first = lo;
+    g->hw_cols = wanted;
+    if (g->flicker)
+        _ng_graphic_flickers++;
+    touch(g, DIRTY_RANGE);
+    return 1;
+}
+
+static u8 slip_out(NGGraphic *g) {
+    Band *band = &bands[g->band];
+    if (band->dropped)
+        return 0; /* There is room for another one now */
+    release_sprites(g);
+    u16 *last = band->order + --band->count, *at = last;
+    while ((u8)*at != g->index)
+        at--;
+    for (; at != last; at++)
+        *at = at[1];
+    g->band = NO_BAND;
+    g->wanted = 0;
+    return 1;
+}
+
 static void assign_sprites(u8 index) {
     Band *band = &bands[index];
     if (!update_order(band, index))
         return;
 
-    NGSlot slots[NG_GRAPHIC_MAX];
+    NGSlot slots[NG_ENGINE_LIMIT];
     NGSlot *slot = slots;
     const u16 *last = band->order + band->count;
     for (const u16 *in = band->order; in != last; in++, slot++) {
@@ -286,6 +363,8 @@ static void assign_sprites(u8 index) {
             continue;
         release_sprites(g);
         if (slot->first) {
+            if (g->flicker)
+                _ng_graphic_flickers++;
             g->hw_first = slot->first;
             g->hw_cols = slot->cols;
             touch(g, DIRTY_RANGE);
@@ -301,7 +380,7 @@ u8 NGGraphicSetBands(const NGSpriteBands *sizes) {
     if (total > SPRITE_COUNT - 1)
         return 0;
 
-    for (u8 i = 0; i < NG_GRAPHIC_MAX; i++) {
+    for (u8 i = 0; i < _ng_graphic_limit; i++) {
         NGGraphic *g = &graphics[i];
         if (g->active) {
             leave_band(g);
@@ -518,7 +597,7 @@ static void draw_fixed(NGGraphic *g) {
 
     if (g->dirty & (DIRTY_X | DIRTY_Y | DIRTY_SHRINK | DIRTY_RANGE)) {
         /* Only wide ones can reach both ends of the 512 pixels */
-        if (g->hw_cols > MAX_SIMPLE_COLS &&
+        if (g->hw_cols > MAX_SIMPLE_COLS && !is_loop(g) &&
             (g->screen_x < -192 ||
              g->screen_x + scale_px((s16)(g->hw_cols * TILE_SIZE), g->scale_x) > 512))
             place_part(g, step);
@@ -843,8 +922,17 @@ static void draw_graphic(NGGraphic *g) {
  * ============================================================ */
 
 /* A graphic that moved, and has all its columns in one chain */
-static inline void move_simple(NGGraphic *g) {
+static inline __attribute__((always_inline)) void move_now(NGGraphic *g) {
     u16 sprite = g->hw_first;
+    if ((g->dirty & (DIRTY_X | DIRTY_Y)) == (DIRTY_X | DIRTY_Y)) {
+        u16 scb3 = NGSpriteSCB3((s16)(g->screen_y + g->offset_y), (u8)(g->scb3 & 0x3F));
+        s16 x = (s16)(g->screen_x + g->offset_x);
+        g->scb3 = scb3;
+        g->head_x = x;
+        NGVramQPut2((u16)(NG_SCB3_BASE + sprite), scb3, (u16)(NG_SCB4_BASE + sprite),
+                    NGSpriteSCB4(x));
+        return;
+    }
     if (g->dirty & DIRTY_Y) {
         u16 scb3 = NGSpriteSCB3((s16)(g->screen_y + g->offset_y), (u8)(g->scb3 & 0x3F));
         g->scb3 = scb3;
@@ -856,34 +944,45 @@ static inline void move_simple(NGGraphic *g) {
     }
 }
 
+static void move_simple(NGGraphic *g) {
+    move_now(g);
+}
+
 void NGGraphicSystemDraw(void) {
     if (!graphics_initialized)
         return;
 
     /* Which graphics need sprites, and how many. Those that only moved, which
      * is most of them, are done here. */
-    u8 left = 0;
-    for (u8 i = 0; i < changed_count; i++) {
-        NGGraphic *g = by_index[changed_list[i]];
+    NGGraphic **end = changed_end;
+    NGGraphic **left = changed_list;
+    for (NGGraphic **in = changed_list; in != end; in++) {
+        NGGraphic *g = *in;
         if (g->simple && g->hw_first && !(g->dirty & (u8) ~(DIRTY_X | DIRTY_Y)) &&
             is_simple_on_screen(g)) {
-            move_simple(g);
+            move_now(g);
             g->dirty = 0;
             g->queued = 0;
             continue;
         }
-        changed_list[left++] = g->index;
+        *left++ = g;
         if (!g->active)
             continue;
         if (g->dirty & (DIRTY_WANTED | DIRTY_X | DIRTY_Y | DIRTY_SHRINK)) {
             u8 wanted = sprites_wanted(g);
             if (wanted != g->wanted) {
+                u8 bit = (u8)(1u << band_of(g));
+                u8 alone = !(bands_changed & bit);
+                if (alone && g->band == NO_BAND && slip_in(g, wanted))
+                    continue;
+                if (alone && !wanted && g->hw_first && slip_out(g))
+                    continue;
                 g->wanted = wanted;
-                bands_changed |= (u8)(1u << band_of(g));
+                bands_changed |= bit;
             }
         }
     }
-    changed_count = left;
+    changed_end = left;
 
     for (u8 i = 0; bands_changed; i++) {
         u8 bit = (u8)(1u << i);
@@ -894,9 +993,9 @@ void NGGraphicSystemDraw(void) {
     }
 
     /* Upload everything but new animation frames, which can wait */
-    u8 waiting = 0;
-    for (u8 i = 0; i < changed_count; i++) {
-        NGGraphic *g = by_index[changed_list[i]];
+    NGGraphic **waiting = changed_list;
+    for (NGGraphic **in = changed_list; in != changed_end; in++) {
+        NGGraphic *g = *in;
         if (g->active && g->hw_first) {
             u8 new_frame = (g->dirty & (DIRTY_FRAME | DIRTY_TILES | DIRTY_RANGE)) == DIRTY_FRAME;
             if (new_frame && !g->ring) {
@@ -910,7 +1009,7 @@ void NGGraphicSystemDraw(void) {
                     }
                     g->dirty = DIRTY_FRAME;
                 }
-                changed_list[waiting++] = g->index;
+                *waiting++ = g;
                 continue;
             }
             draw_graphic(g);
@@ -922,14 +1021,14 @@ void NGGraphicSystemDraw(void) {
     _NGSpriteBatchDraw();
 
     /* The ones that waited longest are first on the list */
-    changed_count = 0;
-    for (u8 i = 0; i < waiting; i++) {
-        NGGraphic *g = by_index[changed_list[i]];
+    changed_end = changed_list;
+    for (NGGraphic **in = changed_list; in != waiting; in++) {
+        NGGraphic *g = *in;
         if (NGVramQFree() < (u16)(g->frame_cost + FRAME_RESERVE) && !NGVramQIsEmpty()) {
             if (g->dirty != DIRTY_FRAME)
                 move_simple(g);
             g->dirty = DIRTY_FRAME;
-            changed_list[changed_count++] = g->index;
+            *changed_end++ = g;
             continue;
         }
         g->cut_rows = 0;
@@ -949,8 +1048,18 @@ void NGGraphicSystemDraw(void) {
     _NGGraphicShareLines();
 }
 
+void _NGGraphicSystemReserve(u8 count) {
+    graphics = NGArenaSystemReserve(NGMulu16(count, sizeof(NGGraphic)));
+    by_index = NGArenaSystemReserve((u32)count * sizeof(by_index[0]));
+    changed_list = NGArenaSystemReserve((u32)count * sizeof(changed_list[0]));
+    u16 *order = NGArenaSystemReserve((u32)count * LAYER_COUNT * sizeof(order[0]));
+    _ng_graphic_limit = order ? count : 0;
+    for (u8 i = 0; i < LAYER_COUNT; i++, order += count)
+        bands[i].order = order;
+}
+
 void NGGraphicSystemInit(void) {
-    for (u8 i = 0; i < NG_GRAPHIC_MAX; i++) {
+    for (u8 i = 0; i < _ng_graphic_limit; i++) {
         by_index[i] = &graphics[i];
         graphics[i].index = i;
         graphics[i].active = 0;
@@ -959,7 +1068,7 @@ void NGGraphicSystemInit(void) {
         graphics[i].band = NO_BAND;
     }
     _ng_graphic_flickers = 0;
-    changed_count = 0;
+    changed_end = changed_list;
     for (u8 i = 0; i < LAYER_COUNT; i++) {
         bands[i].count = 0;
         bands[i].dropped = 0;
@@ -974,14 +1083,14 @@ void NGGraphicSystemReset(void) {
     NGVramQClear();
     NGSpriteHideRange(0, SPRITE_COUNT);
 
-    for (u8 i = 0; i < NG_GRAPHIC_MAX; i++) {
+    for (u8 i = 0; i < _ng_graphic_limit; i++) {
         graphics[i].active = 0;
         graphics[i].queued = 0;
         graphics[i].hw_first = 0;
         graphics[i].band = NO_BAND;
     }
     _ng_graphic_flickers = 0;
-    changed_count = 0;
+    changed_end = changed_list;
     for (u8 i = 0; i < LAYER_COUNT; i++) {
         bands[i].count = 0;
         bands[i].dropped = 0;
@@ -1020,11 +1129,12 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
         return NULL;
 
     NGGraphic *g = graphics;
-    while (g->active) {
-        if (++g == graphics + NG_GRAPHIC_MAX) {
-            NG_LOG("no graphic: all %d are in use", NG_GRAPHIC_MAX);
-            return NULL;
-        }
+    const NGGraphic *end = graphics + _ng_graphic_limit;
+    while (g != end && g->active)
+        g++;
+    if (g == end) {
+        NG_LOG("no graphic: all %d are in use, see NGEngineInitWith()", _ng_graphic_limit);
+        return NULL;
     }
 
     g->active = 1;
@@ -1034,6 +1144,7 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
 
     g->flicker = 0;
     g->left_out = 0;
+    g->line_effect = 0;
     g->visible = 1;
     g->pause_behavior = NG_PAUSE_KEEP;
     g->pause_hidden = 0;
@@ -1148,7 +1259,7 @@ static void collect_palettes(const NGGraphic *g, u8 *mask) {
 }
 
 void _NGGraphicCollectPalettes(u8 *mask) {
-    for (u8 i = 0; i < NG_GRAPHIC_MAX; i++) {
+    for (u8 i = 0; i < _ng_graphic_limit; i++) {
         if (graphics[i].active && graphics[i].layer != NG_GRAPHIC_LAYER_UI)
             collect_palettes(&graphics[i], mask);
     }
@@ -1304,13 +1415,16 @@ void NGGraphicInvalidateSource(NGGraphic *g) {
 void NGGraphicDirtyTile(NGGraphic *g, u16 tile_x, u16 tile_y) {
     if (!g || !g->hw_first || (g->dirty & (DIRTY_TILES | DIRTY_RANGE)))
         return;
-    if (!g->terrain) {
-        touch(g, DIRTY_TILES);
-        return;
-    }
     /* Tiles that are not loaded are read from the map when they are */
     s16 col = (s16)tile_x;
     s16 row = (s16)tile_y;
+    if (!g->terrain) {
+        if (!g->ring || g->tile_mode != NG_GRAPHIC_TILE_CLIP || g->src_offset_x || g->flip)
+            touch(g, DIRTY_TILES);
+        else if (col >= g->col_first && col < g->col_end)
+            load_columns(g, col, (s16)(col + 1));
+        return;
+    }
     if (col >= g->col_first && col < g->col_end && row >= g->row_first && row < g->row_end &&
         tile_y < g->src_tiles_h)
         _NGGraphicLoadTile(g, col, row);
@@ -1325,10 +1439,11 @@ void NGGraphicSetPosition(NGGraphic *g, s16 x, s16 y) {
         graphic_move(g, x, y);
 }
 
-void _NGGraphicPlace(NGGraphic *g, s16 x, s16 y, u16 scale_x, u16 scale_y) {
-    graphic_move(g, x, y);
-    if (g->scale_x != scale_x || g->scale_y != scale_y)
-        NGGraphicSetScaleXY(g, scale_x, scale_y);
+void _NGGraphicSetLineEffect(NGGraphic *g, u8 on) {
+    if (g->line_effect == on)
+        return;
+    g->line_effect = on;
+    touch(g, DIRTY_X | DIRTY_WANTED);
 }
 
 void NGGraphicSetSize(NGGraphic *g, u16 width, u16 height) {
@@ -1336,7 +1451,6 @@ void NGGraphicSetSize(NGGraphic *g, u16 width, u16 height) {
         return;
     g->display_width = width;
     g->display_height = height;
-    release_sprites(g);
     source_changed(g);
 }
 
@@ -1393,7 +1507,8 @@ void NGGraphicSetFlicker(NGGraphic *g, u8 enabled) {
         NGVramQPut((u16)(NG_SCB3_BASE + g->hw_first), g->scb3);
     g->left_out = 0;
     g->flicker = enabled ? 1 : 0;
-    _ng_graphic_flickers = (u8)(_ng_graphic_flickers + (enabled ? 1 : -1));
+    if (g->hw_first)
+        _ng_graphic_flickers = (u8)(_ng_graphic_flickers + (enabled ? 1 : -1));
 }
 
 void NGGraphicSetLayer(NGGraphic *g, NGGraphicLayer layer) {
@@ -1446,7 +1561,7 @@ void NGGraphicSetPauseBehavior(NGGraphic *g, u8 behavior) {
 }
 
 void _NGGraphicApplyPause(u8 paused) {
-    for (u8 i = 0; i < NG_GRAPHIC_MAX; i++) {
+    for (u8 i = 0; i < _ng_graphic_limit; i++) {
         NGGraphic *g = &graphics[i];
         u8 hidden = (paused && g->pause_behavior == NG_PAUSE_HIDE) ? 1 : 0;
         if (g->active && g->pause_hidden != hidden) {

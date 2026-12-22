@@ -9,9 +9,18 @@
 
 #include "sdk_internal.h"
 
-#define HIT_SET_BYTES ((NG_ACTOR_MAX + 7) / 8)
+/* A bit for each pair of attacker and defender: has this attack hit already? */
+static u8 *g_hit_set;
+static u8 hit_set_bytes; /* per attacker */
 
-static u8 g_hit_set[NG_ACTOR_MAX][HIT_SET_BYTES];
+void _NGHitSystemReserve(u8 actors) {
+    hit_set_bytes = (u8)((actors + 7) >> 3);
+    g_hit_set = NGArenaSystemReserve(NGMulu16(actors, hit_set_bytes));
+}
+
+static inline u8 *hits_of(u8 atk_slot) {
+    return &g_hit_set[NGMulu16(atk_slot, hit_set_bytes)];
+}
 
 /* ============================================================
  * Box resolution
@@ -137,20 +146,19 @@ u8 NGActorOverlap(NGActorHandle a, u8 kinds_a, NGActorHandle b, u8 kinds_b, NGRe
  * ============================================================ */
 
 static u8 hit_set_test(u8 atk_slot, u8 def_slot) {
-    return (u8)((g_hit_set[atk_slot][def_slot >> 3] >> (def_slot & 7)) & 1u);
+    return (u8)((hits_of(atk_slot)[def_slot >> 3] >> (def_slot & 7)) & 1u);
 }
 
 static void hit_set_mark(u8 atk_slot, u8 def_slot) {
-    g_hit_set[atk_slot][def_slot >> 3] |= (u8)(1u << (def_slot & 7));
+    hits_of(atk_slot)[def_slot >> 3] |= (u8)(1u << (def_slot & 7));
 }
 
 void NGCombatBeginAttack(NGActorHandle attacker) {
     if (!NGActorIsValid(attacker))
         return;
-    u8 slot = NGHandleIndex(attacker);
-    for (u8 i = 0; i < HIT_SET_BYTES; i++) {
-        g_hit_set[slot][i] = 0;
-    }
+    u8 *hits = hits_of(NGHandleIndex(attacker));
+    for (u8 i = 0; i < hit_set_bytes; i++)
+        hits[i] = 0;
 }
 
 void NGCombatClearPair(NGActorHandle attacker, NGActorHandle defender) {
@@ -158,7 +166,7 @@ void NGCombatClearPair(NGActorHandle attacker, NGActorHandle defender) {
         return;
     u8 atk_slot = NGHandleIndex(attacker);
     u8 def_slot = NGHandleIndex(defender);
-    g_hit_set[atk_slot][def_slot >> 3] &= (u8) ~(1u << (def_slot & 7));
+    hits_of(atk_slot)[def_slot >> 3] &= (u8) ~(1u << (def_slot & 7));
 }
 
 static u8 strike_against_ctx(const NGActorBoxSnap *atk_ctx, const NGActorBoxSnap *def_ctx, u8 kind,

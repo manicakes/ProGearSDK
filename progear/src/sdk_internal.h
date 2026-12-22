@@ -84,22 +84,38 @@ static inline s16 _NGScalePixels(s16 pixels, u16 scale) {
     return (scale == 256) ? pixels : (s16)(NGMuls16(pixels, (s16)scale) >> 8);
 }
 
+/** The same for a scale of 192, which is NG_CAM_SCALE_75 */
+static inline s16 _NGScalePixels75(s16 pixels) {
+    return (s16)(pixels - ((s16)(pixels + 3) >> 2));
+}
+
 /* ------------------------------------------------------------------------ */
 /* Graphic system internals                                                 */
 /* ------------------------------------------------------------------------ */
 
+/** Take RAM for this many graphics */
+void _NGGraphicSystemReserve(u8 count);
+
 /** Initialize graphics system (called by scene init) */
 void NGGraphicSystemInit(void);
+
+/**
+ * Tell a graphic that a raster effect moves its lines. If it is 512 pixels wide, it
+ * keeps all of its columns on screen then, wherever it is: each line is a loop.
+ */
+void _NGGraphicSetLineEffect(NGGraphic *g, u8 on);
 
 /** Queue the VRAM writes for all graphics that changed */
 void NGGraphicSystemDraw(void);
 
+/** Counts how often the adjustment of colors has changed */
+extern u8 _ng_lighting_version;
+
 /** Set by NGRasterInit(), so that games without raster effects do not link them */
 extern void (*_ng_raster_update)(void);
 extern void (*_ng_raster_clear)(void);
-
-/** Set position and scale, in 1/256 */
-void _NGGraphicPlace(NGGraphic *g, s16 x, s16 y, u16 scale_x, u16 scale_y);
+/** The command list that runs is that of the raster effects */
+extern u8 _ng_raster_active;
 
 /** Expect the graphic to be scaled down this far, so it gets enough sprites at once */
 void _NGGraphicPlanScale(NGGraphic *g, u16 scale);
@@ -125,6 +141,12 @@ void _NGGraphicApplyPause(u8 paused);
 /* ------------------------------------------------------------------------ */
 /* Actor internals                                                          */
 /* ------------------------------------------------------------------------ */
+
+/** Take RAM for this many actors */
+void _NGActorSystemReserve(u8 count);
+
+/** The same for what NGCombatStrike() remembers */
+void _NGHitSystemReserve(u8 actors);
 
 /** Initialize the actor subsystem (called by scene init) */
 void _NGActorSystemInit(void);

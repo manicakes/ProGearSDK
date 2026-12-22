@@ -15,6 +15,7 @@
 
 #include <raster.h>
 #include <engine.h>
+#include <lighting.h>
 #include <ng_copper.h>
 #include <ng_palette.h>
 #include <ng_vramq.h>
@@ -54,6 +55,11 @@ typedef struct {
     NGColor from, to; /* Gradient, if own table without a graphic */
     u8 is_gradient;
     u8 at_bottom; /* The current list leaves its last value in the register */
+    u8 is_lit;    /* table[] has the colors as lighting adjusts them */
+    u8 relight;
+    u8 stale; /* Bit for each buffer that has its old values */
+    u16 unlit_rest;
+    const NGColor *unlit;
     u16 table[TABLE_SIZE];
 } Effect;
 
@@ -76,9 +82,26 @@ typedef struct {
 
 static Effect effects[NG_RASTER_MAX];
 static u8 effect_count;
-static u8 changed; /* The list has to be built again */
+
+/* What has happened since the last list */
+enum { CHANGED_VALUES = 1, CHANGED_LINES = 2 /* The commands are others */ };
+static u8 changed;
+
+/* Where the values of an effect are in the list: when only values change, they are
+ * replaced and the list is not built again. Two buffers take turns. */
+typedef struct {
+    u16 at; /* Command */
+    u8 effect;
+    u8 steps; /* 0 = the value outside of the range */
+} Run;
+#define RUN_MAX 48
+static Run runs[RUN_MAX];
+static u8 run_count; /* RUN_MAX + 1 = too many, always build */
+static u8 layout;    /* Counts changes of the commands */
+static u8 buffer_layout[2];
+
 static u8 is_full;
-static u8 was_paused;
+static u8 lit_version;
 
 enum { LIST_OFF, LIST_ENDING, LIST_ON };
 static u8 list_state;
@@ -125,9 +148,10 @@ static Effect *add(Kind kind, u16 op, u16 address, s16 first, u8 step, u16 count
         e->graphic = NULL;
         e->x.count = 0;
         e->is_gradient = 0;
+        e->is_lit = 0;
         e->at_bottom = 0;
         effect_count++;
-        changed = 1;
+        changed |= CHANGED_LINES;
         return e;
     }
     NG_LOG("no raster effect: all %d are in use", NG_RASTER_MAX);
@@ -136,6 +160,12 @@ static Effect *add(Kind kind, u16 op, u16 address, s16 first, u8 step, u16 count
 
 static NGRasterHandle handle_of(const Effect *e) {
     return e ? NGHandleMake((u8)(e - effects), e->gen) : NG_RASTER_INVALID;
+}
+
+/* Other values, but the same commands */
+static void change_values(Effect *e) {
+    e->stale = 3;
+    changed |= CHANGED_VALUES;
 }
 
 static u16 steps_of(u16 lines, u8 step) {
@@ -148,11 +178,7 @@ static u8 blend_channel(u8 from, u8 to, u16 i, u16 last) {
     return (u8)(from + (change + ((change < 0) ? -half : half)) / (s16)last);
 }
 
-static void make_gradient(Effect *e, u16 lines) {
-    e->step = (u8)((lines + TABLE_SIZE - 1) / TABLE_SIZE);
-    if (e->step == 0)
-        e->step = 1;
-    e->count = steps_of(lines, e->step);
+static void mix_gradient(Effect *e) {
     u16 last = (e->count > 1) ? (u16)(e->count - 1) : 1;
     for (u16 i = 0; i < e->count; i++) {
         e->table[i] =
@@ -160,6 +186,15 @@ static void make_gradient(Effect *e, u16 lines) {
                    blend_channel(NGColorGetGreen(e->from), NGColorGetGreen(e->to), i, last),
                    blend_channel(NGColorGetBlue(e->from), NGColorGetBlue(e->to), i, last));
     }
+}
+
+static void make_gradient(Effect *e, u16 lines) {
+    e->step = (u8)((lines + TABLE_SIZE - 1) / TABLE_SIZE);
+    if (e->step == 0)
+        e->step = 1;
+    e->count = steps_of(lines, e->step);
+    e->relight = 1;
+    mix_gradient(e);
 }
 
 NGRasterHandle NGRasterAddGradient(s16 first, u16 lines, NGColor top, NGColor bottom) {
@@ -209,6 +244,21 @@ NGRasterHandle NGRasterAddShadow(s16 first, u16 lines) {
     return add_switch(first, lines, 0x0010, 0x0000);
 }
 
+static void attach(Effect *e, NGGraphic *graphic) {
+    e->graphic = graphic;
+    _NGGraphicSetLineEffect(graphic, 1);
+}
+
+static void detach(const Effect *e) {
+    if (!e->graphic)
+        return;
+    for (u8 i = 0; i < NG_RASTER_MAX; i++) {
+        if (effects[i].active && effects[i].graphic == e->graphic)
+            return;
+    }
+    _NGGraphicSetLineEffect(e->graphic, 0);
+}
+
 NGRasterHandle NGRasterAddPalBank(s16 first, u16 lines) {
     return add_switch(first, lines, 0x000E, 0x001E);
 }
@@ -219,7 +269,7 @@ NGRasterHandle NGRasterAddWave(NGGraphic *graphic, s16 first, u16 lines, u8 step
         return NG_RASTER_INVALID;
     Effect *e = add(KIND_WAVE, NG_COPPER_OP_VRAM, 0, first, step, steps_of(lines, step));
     if (e) {
-        e->graphic = graphic;
+        attach(e, graphic);
         e->phase = 0;
         u32 per_line = 65536u / length;
         e->phase_step = (u16)(per_line * step);
@@ -238,7 +288,7 @@ NGRasterHandle NGRasterAddShift(NGGraphic *graphic, s16 first, u8 step, const s1
         return NG_RASTER_INVALID;
     Effect *e = add(KIND_SHIFT, NG_COPPER_OP_VRAM, 0, first, step, count);
     if (e) {
-        e->graphic = graphic;
+        attach(e, graphic);
         e->values = (const u16 *)offsets;
     }
     return handle_of(e);
@@ -249,7 +299,7 @@ NGRasterHandle NGRasterAddLean(NGGraphic *graphic, s16 first, u16 lines, u8 step
         return NG_RASTER_INVALID;
     Effect *e = add(KIND_LEAN, NG_COPPER_OP_VRAM, 0, first, step, steps_of(lines, step));
     if (e) {
-        e->graphic = graphic;
+        attach(e, graphic);
         e->position = 0;
         e->position_step = 0;
         e->top = 0;
@@ -282,14 +332,14 @@ void NGRasterSetLean(NGRasterHandle handle, fixed top, fixed bottom) {
     e->top = top;
     e->bottom = bottom;
     update_lean(e);
-    changed = 1;
+    change_values(e);
 }
 
 void NGRasterSetLines(NGRasterHandle handle, s16 first, u16 lines) {
     Effect *e = resolve(handle);
     if (!e)
         return;
-    changed = 1;
+    changed |= CHANGED_LINES;
     e->first = first;
     if (e->kind == KIND_SWITCH) {
         /* One step, as high as the range: that has to be on screen */
@@ -309,8 +359,11 @@ void NGRasterSetLines(NGRasterHandle handle, s16 first, u16 lines) {
 }
 
 void NGRasterChanged(NGRasterHandle handle) {
-    if (resolve(handle))
-        changed = 1;
+    Effect *e = resolve(handle);
+    if (!e)
+        return;
+    change_values(e);
+    e->relight = 1;
 }
 
 /* Put back what the last write of an effect left behind */
@@ -332,11 +385,14 @@ static void restore(const Effect *e) {
 }
 
 static void remove_effect(Effect *e) {
+    if (e->is_lit)
+        e->rest = e->unlit_rest;
     restore(e);
     e->active = 0;
+    detach(e);
     e->gen = NGHandleNextGen(e->gen);
     effect_count--;
-    changed = 1;
+    changed |= CHANGED_LINES;
 }
 
 void NGRasterRemove(NGRasterHandle handle) {
@@ -433,41 +489,38 @@ static inline u32 target_of(u16 op, u16 address) {
     return ((u32)op << 16) | address;
 }
 
-static NGCopperCmd *write_rest(NGCopperCmd *out, const Stream *s) {
-    const Effect *e = s->effect;
-    if (s->no_rest)
-        return out;
-    if (!e->graphic)
-        return emit(out, target_of(s->op, e->rest_address), e->rest, 0);
-    for (u8 i = 0; i < s->registers; i++)
-        out = emit(out, target_of(s->op, s->address[i]), s->base[i], 0);
-    return out;
+/* What the steps of an effect need, in registers */
+typedef struct {
+    const u16 *values;
+    u32 position;
+    u32 position_step;
+} Steps;
+
+static inline __attribute__((always_inline)) u16 next_value(Steps *at, Kind kind) {
+    if (kind == KIND_WAVE) {
+        u16 value = at->values[(u16)at->position / (65536u / TABLE_SIZE)];
+        at->position = (u16)((u16)at->position + (u16)at->position_step);
+        return value;
+    }
+    if (kind == KIND_LEAN) {
+        u16 value = (u16)((at->position >> 16) & 0xFF80);
+        at->position += at->position_step;
+        return value;
+    }
+    u16 value = *at->values++;
+    return (kind == KIND_SHIFT) ? (u16)(value << 7) : value;
 }
 
 /* Write count steps, each to a line of its own unless count is 1. wait goes into
  * the last command of each. */
 static inline __attribute__((always_inline)) NGCopperCmd *
 write_kind(NGCopperCmd *out, Stream *s, u16 count, u16 wait, Kind kind, u8 registers) {
-    const u16 *values = s->values;
-    u32 position = s->position;
-    u32 position_step = s->position_step;
-    u16 base = s->base[0];
+    Steps at = {s->values, s->position, s->position_step};
+    u16 base = s->base[0], base2 = s->base[1];
     u32 target = target_of(s->op, s->address[0]);
     u32 target2 = target_of(s->op, s->address[1]);
-    u16 base2 = s->base[1];
     do {
-        u16 value;
-        if (kind == KIND_WAVE) {
-            value = values[(u16)position / (65536u / TABLE_SIZE)];
-            position = (u16)((u16)position + (u16)position_step);
-        } else if (kind == KIND_LEAN) {
-            value = (u16)((position >> 16) & 0xFF80);
-            position += position_step;
-        } else {
-            value = *values++;
-            if (kind == KIND_SHIFT)
-                value = (u16)(value << 7);
-        }
+        u16 value = next_value(&at, kind);
         if (registers > 1) {
             out = emit(out, target, (u16)(value + base), 0);
             out = emit(out, target2, (u16)(value + base2), wait);
@@ -475,14 +528,41 @@ write_kind(NGCopperCmd *out, Stream *s, u16 count, u16 wait, Kind kind, u8 regis
             out = emit(out, target, (u16)(value + base), wait);
         }
     } while (--count);
-    s->values = values;
-    s->position = position;
+    s->values = at.values;
+    s->position = at.position;
     return out;
+}
+
+/* The same steps again, in a list that has them already */
+static inline __attribute__((always_inline)) void replace_kind(NGCopperCmd *cmd, Stream *s,
+                                                               u16 count, Kind kind, u8 registers) {
+    Steps at = {s->values, s->position, s->position_step};
+    u16 base = s->base[0], base2 = s->base[1];
+    do {
+        u16 value = next_value(&at, kind);
+        cmd++->val = (u16)(value + base);
+        if (registers > 1)
+            cmd++->val = (u16)(value + base2);
+    } while (--count);
+    s->values = at.values;
+    s->position = at.position;
+}
+
+static void add_run(const NGCopperCmd *out, const Stream *s, u8 steps) {
+    if (run_count >= RUN_MAX) {
+        run_count = RUN_MAX + 1;
+        return;
+    }
+    Run *run = &runs[run_count++];
+    run->at = (u16)(out - list.buf[list.back_buf]);
+    run->effect = (u8)(s->effect - effects);
+    run->steps = steps;
 }
 
 static NGCopperCmd *write_steps(NGCopperCmd *out, Stream *s, u16 count, u16 wait) {
     s->left = (u16)(s->left - count);
     s->line = (u16)(s->line + NGMulu16(count, s->step));
+    add_run(out, s, (u8)count);
     switch (s->kind) {
         case KIND_WAVE:
             return (s->registers > 1) ? write_kind(out, s, count, wait, KIND_WAVE, 2)
@@ -495,6 +575,54 @@ static NGCopperCmd *write_steps(NGCopperCmd *out, Stream *s, u16 count, u16 wait
                                       : write_kind(out, s, count, wait, KIND_SHIFT, 1);
         default:
             return write_kind(out, s, count, wait, KIND_VALUES, 1);
+    }
+}
+
+static void replace_steps(NGCopperCmd *cmd, Stream *s, u16 count) {
+    switch (s->kind) {
+        case KIND_WAVE:
+            if (s->registers > 1)
+                replace_kind(cmd, s, count, KIND_WAVE, 2);
+            else
+                replace_kind(cmd, s, count, KIND_WAVE, 1);
+            break;
+        case KIND_LEAN:
+            if (s->registers > 1)
+                replace_kind(cmd, s, count, KIND_LEAN, 2);
+            else
+                replace_kind(cmd, s, count, KIND_LEAN, 1);
+            break;
+        case KIND_SHIFT:
+            if (s->registers > 1)
+                replace_kind(cmd, s, count, KIND_SHIFT, 2);
+            else
+                replace_kind(cmd, s, count, KIND_SHIFT, 1);
+            break;
+        default:
+            replace_kind(cmd, s, count, KIND_VALUES, 1);
+            break;
+    }
+}
+
+static NGCopperCmd *write_rest(NGCopperCmd *out, const Stream *s) {
+    const Effect *e = s->effect;
+    if (s->no_rest)
+        return out;
+    add_run(out, s, 0);
+    if (!e->graphic)
+        return emit(out, target_of(s->op, e->rest_address), e->rest, 0);
+    for (u8 i = 0; i < s->registers; i++)
+        out = emit(out, target_of(s->op, s->address[i]), s->base[i], 0);
+    return out;
+}
+
+static void replace_rest(NGCopperCmd *cmd, const Stream *s) {
+    const Effect *e = s->effect;
+    if (e->graphic) {
+        for (u8 i = 0; i < s->registers; i++)
+            cmd[i].val = s->base[i];
+    } else {
+        cmd->val = e->rest;
     }
 }
 
@@ -591,6 +719,7 @@ static void write_streams(Stream *streams, u8 count) {
 static void build(void) {
     Stream streams[NG_RASTER_MAX];
     u8 count = 0;
+    run_count = 0;
     for (u8 i = 0; i < NG_RASTER_MAX; i++) {
         Effect *e = &effects[i];
         if (!e->active)
@@ -616,41 +745,116 @@ static void build(void) {
     NGCopperCommit(&list);
 }
 
+/* Put new values into the list that was built for the same commands, return 0 if there is
+ * none */
+static u8 replace(void) {
+    NGCopperCmd *commands = NGCopperReopen(&list);
+    if (!commands || run_count > RUN_MAX || buffer_layout[list.back_buf] != layout)
+        return 0;
+
+    Stream streams[NG_RASTER_MAX];
+    u8 mask = (u8)(1u << list.back_buf);
+    u8 replaced = 0; /* Bit for each effect */
+    for (u8 i = 0; i < NG_RASTER_MAX; i++) {
+        Effect *e = &effects[i];
+        if (!e->active || !(e->stale & mask))
+            continue;
+        e->stale &= (u8)~mask;
+        if (start_stream(&streams[i], e))
+            replaced |= (u8)(1u << i);
+    }
+    const Run *run = runs;
+    for (u8 left = run_count; left > 0; left--, run++) {
+        if (!(replaced & (1u << run->effect)))
+            continue;
+        Stream *s = &streams[run->effect];
+        if (run->steps)
+            replace_steps(&commands[run->at], s, run->steps);
+        else
+            replace_rest(&commands[run->at], s);
+    }
+    NGCopperRecommit(&list);
+    return 1;
+}
+
+static void show_effects(void) {
+    if (changed & CHANGED_LINES)
+        layout++;
+    else if (replace())
+        return;
+    build();
+    u8 built = list.back_buf ^ 1u;
+    buffer_layout[built] = layout;
+    for (u8 i = 0; i < NG_RASTER_MAX; i++)
+        effects[i].stale &= (u8) ~(1u << built);
+}
+
+u8 NGRasterSetLit(NGRasterHandle handle, u8 lit) {
+    Effect *e = resolve(handle);
+    if (!e || e->op != NG_COPPER_OP_PAL || e->count > TABLE_SIZE)
+        return 0;
+    if (lit && !e->is_lit) {
+        e->unlit = e->values;
+        e->unlit_rest = e->rest;
+        e->values = e->table;
+        e->relight = 1;
+    } else if (!lit && e->is_lit) {
+        e->values = e->unlit;
+        e->rest = e->unlit_rest;
+        if (e->is_gradient)
+            mix_gradient(e);
+        change_values(e);
+    }
+    e->is_lit = lit ? 1 : 0;
+    return 1;
+}
+
+static void light(Effect *e) {
+    if (e->is_gradient)
+        mix_gradient(e); /* Lighting replaced its colors */
+    NGLightingAdjustColors(e->table, e->is_gradient ? e->table : e->unlit, e->count);
+    NGLightingAdjustColors(&e->rest, &e->unlit_rest, 1);
+    e->relight = 0;
+    change_values(e);
+}
+
+static void light_effects(void) {
+    u8 all = lit_version != _ng_lighting_version;
+    lit_version = _ng_lighting_version;
+    for (u8 i = 0; i < NG_RASTER_MAX; i++) {
+        Effect *e = &effects[i];
+        if (e->active && e->is_lit && (all || e->relight))
+            light(e);
+    }
+}
+
 /* Move the waves, and find out where the graphics are now */
 static void advance(void) {
+    u8 paused = NGEngineIsPaused();
     for (u8 i = 0; i < NG_RASTER_MAX; i++) {
         Effect *e = &effects[i];
         if (!e->active || !e->graphic)
             continue;
-        if (e->kind == KIND_WAVE && e->phase_speed) {
+        if (e->kind == KIND_WAVE && e->phase_speed && !paused) {
             e->phase = (u16)(e->phase + (u16)e->phase_speed);
-            changed = 1;
+            change_values(e);
         }
         NGGraphicRasterXInfo now;
         if (!NGGraphicGetRasterXInfo(e->graphic, &now))
             now.count = 0;
-        if (now.count != e->x.count ||
-            (now.count && (now.sprite[0] != e->x.sprite[0] || now.x[0] != e->x.x[0])) ||
-            (now.count > 1 && (now.sprite[1] != e->x.sprite[1] || now.x[1] != e->x.x[1]))) {
-            e->x = now;
-            changed = 1;
-        }
+        const NGGraphicRasterXInfo *old = &e->x;
+        if (now.count != old->count || (now.count && now.sprite[0] != old->sprite[0]) ||
+            (now.count > 1 && now.sprite[1] != old->sprite[1]))
+            changed |= CHANGED_LINES;
+        else if ((now.count && now.x[0] != old->x[0]) || (now.count > 1 && now.x[1] != old->x[1]))
+            change_values(e);
+        else
+            continue;
+        e->x = now;
     }
 }
 
 static void update(void) {
-    u8 paused = NGEngineIsPaused();
-    if (paused) {
-        /* The list has stopped somewhere in the picture */
-        for (u8 i = 0; !was_paused && i < NG_RASTER_MAX; i++) {
-            if (effects[i].active)
-                restore(&effects[i]);
-        }
-        was_paused = 1;
-        return;
-    }
-    was_paused = 0;
-
     if (effect_count == 0) {
         /* An empty list first: stopping in the middle of a picture would show */
         if (list_state == LIST_ON) {
@@ -660,15 +864,18 @@ static void update(void) {
         } else if (list_state == LIST_ENDING) {
             NGCopperDisable();
             list_state = LIST_OFF;
+            _ng_raster_active = 0;
         }
         changed = 0;
         return;
     }
 
+    light_effects();
     advance();
     if (changed || !NGCopperIsActive()) {
-        build();
+        show_effects();
         list_state = LIST_ON;
+        _ng_raster_active = 1;
         changed = 0;
     }
 }
@@ -678,11 +885,13 @@ u8 NGRasterInit(NGArena *arena, u16 commands) {
     if (list_state != LIST_OFF) {
         NGCopperDisable();
         list_state = LIST_OFF;
+        _ng_raster_active = 0;
     }
     commands = (u16)(commands + NG_COPPER_OVERHEAD + 2 * NG_RASTER_MAX);
     NGCopperCmd *buffers = NGArenaAlloc(arena, (u32)commands * 2 * sizeof(NGCopperCmd));
     NGCopperListInit(&list, buffers, buffers ? buffers + commands : NULL, commands);
     is_full = 0;
+    buffer_layout[0] = buffer_layout[1] = (u8)(layout - 1);
     _ng_raster_update = update;
     _ng_raster_clear = NGRasterClear;
     return buffers ? 1 : 0;

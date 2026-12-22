@@ -27,8 +27,8 @@
 /** @name Constants */
 /** @{ */
 
-#define NG_ACTOR_MAX            64                /**< Maximum active actors */
-#define NG_ACTOR_WIDTH_INFINITE 0xFFFF            /**< Infinite width value */
+#define NG_ACTOR_MAX            64     /**< Actors, unless NGEngineInitWith() says more */
+#define NG_ACTOR_WIDTH_INFINITE 0xFFFF /**< Infinite width value */
 #define NG_ACTOR_INVALID        NG_INVALID_HANDLE /**< Invalid actor handle */
 /** @} */
 
@@ -227,6 +227,10 @@ u8 NGActorAnimDone(NGActorHandle actor);
 /** @name Appearance */
 /** @{ */
 
+/**
+ * Show or hide an actor. It stays where it is, and its boxes still count. While it is hidden,
+ * an animation that loops stands still, unless there is a frame callback.
+ */
 void NGActorSetVisible(NGActorHandle actor, u8 visible);
 void NGActorSetPalette(NGActorHandle actor, u8 palette);
 void NGActorSetHFlip(NGActorHandle actor, u8 flip);

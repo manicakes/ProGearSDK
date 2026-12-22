@@ -112,6 +112,7 @@ static struct {
     fixed preset_speed;
 } g_lighting;
 
+u8 _ng_lighting_version;
 u8 _ng_lighting_new; /* There are bits in the mask below */
 u8 _ng_lighting_new_palettes[NG_PAL_COUNT / 8];
 
@@ -633,6 +634,7 @@ static inline s16 clamp_channel(s16 v) {
 }
 
 static void set_transform(Transform t) {
+    _ng_lighting_version++;
     g_lighting.transform = t;
     g_lighting.neutral = (t.saturation == 256 && t.brightness == 256 && !t.r && !t.g && !t.b);
     if (g_lighting.neutral)
@@ -664,11 +666,10 @@ static void set_transform(Transform t) {
 }
 
 /* About 145 cycles per color */
-static void light_colors(NGColor *dst, const NGColor *src) {
+static void light_colors(NGColor *dst, const NGColor *src, u16 count) {
     const ColorTables *t = &g_lighting.tables;
-    *dst++ = *src++;
 #if defined(__m68k__) && !defined(__CPPCHECK__)
-    u16 count = NG_PAL_SIZE - 2;
+    count--;
     u16 color, bits, out;
     __asm__ volatile("1:  move.w  (%[src])+, %[color]\n"
                      "    move.w  %[color], %[bits]\n"
@@ -692,7 +693,7 @@ static void light_colors(NGColor *dst, const NGColor *src) {
                        [red_mask] "d"((u16)0x4F00), [green_mask] "d"((u16)0x20F0)
                      : "cc", "memory");
 #else
-    for (u8 i = NG_PAL_SIZE - 1; i > 0; i--) {
+    for (; count > 0; count--) {
         NGColor c = *src++;
         u16 r = (u16)(((c >> 8) & 0xF) + ((c & 0x4000) ? 64 : 0));
         u16 g = (u16)(((c >> 4) & 0xF) * 8 + ((c & 0x2000) ? 4 : 0) + 2);
@@ -704,7 +705,7 @@ static void light_colors(NGColor *dst, const NGColor *src) {
 
 /* Move colors towards gray, or away from it. The sums of the tables are the new
  * channel in 8.8: its share of the gray plus its share of the old channel. */
-static __attribute__((noinline)) void saturate_colors(NGColor *dst, const NGColor *src) {
+static __attribute__((noinline)) void saturate_colors(NGColor *dst, const NGColor *src, u16 count) {
     static u16 made_for = 0xFFFF;
     static s16 gray_r[32], gray_g[32], gray_b[32], own[32];
     s16 keep = (s16)g_lighting.transform.saturation;
@@ -725,8 +726,7 @@ static __attribute__((noinline)) void saturate_colors(NGColor *dst, const NGColo
             o = (s16)(o + keep);
         }
     }
-    *dst++ = *src++;
-    for (u16 i = NG_PAL_SIZE - 1; i > 0; i--) {
+    for (; count > 0; count--) {
         NGColor c = *src++;
         s16 r = (s16)((c >> 7) & 0x1E); /* signed, they make faster indices */
         s16 g = (s16)((c >> 3) & 0x1E);
@@ -750,6 +750,26 @@ static __attribute__((noinline)) void saturate_colors(NGColor *dst, const NGColo
     }
 }
 
+/* What the layers make of some colors */
+static void adjust_colors(NGColor *dst, const NGColor *src, u16 count) {
+    if (g_lighting.transform.saturation != 256) {
+        saturate_colors(dst, src, count);
+        src = dst;
+    }
+    light_colors(dst, src, count);
+}
+
+void NGLightingAdjustColors(NGColor *out, const NGColor *colors, u16 count) {
+    if (count == 0)
+        return;
+    if (g_lighting.initialized && !g_lighting.neutral) {
+        adjust_colors(out, colors, count);
+    } else {
+        while (count--)
+            *out++ = *colors++;
+    }
+}
+
 /* Queue a palette as it should be seen, return 0 if the queue is full */
 static u8 show_palette(NGPalShadow *shadow, u8 index) {
     const NGColor *src = shadow->colors;
@@ -763,13 +783,8 @@ static u8 show_palette(NGPalShadow *shadow, u8 index) {
         NGColor *dst = _NGPalQueueShown(shadow->palette);
         if (!dst)
             return 0;
-        if (g_lighting.transform.saturation == 256) {
-            light_colors(dst, src);
-        } else {
-            NGColor saturated[NG_PAL_SIZE];
-            saturate_colors(saturated, src);
-            light_colors(dst, saturated);
-        }
+        dst[0] = src[0];
+        adjust_colors(dst + 1, src + 1, NG_PAL_SIZE - 1);
     }
     shadow->changed = 0;
     return 1;

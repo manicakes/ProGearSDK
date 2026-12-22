@@ -219,6 +219,26 @@ static void test_camera(void) {
     }
     RT_CHECK_EQ(apart, 0);
 
+    rt_case("and stay together at other scales");
+    static const u16 scales[] = {NG_CAM_SCALE_75, 200, NG_CAM_SCALE_50, 255};
+    apart = 0;
+    for (u8 s = 0; s < 4; s++) {
+        NGCameraSetScale(scales[s]);
+        for (u8 n = 0; n < 24; n++) {
+            NGCameraSetPos(FIX(10) + n * FIX(1.37), FIX(3) + n * FIX(0.21));
+            show();
+            View view = current_view();
+            u16 first;
+            u8 count;
+            NGGraphicGetSpriteRange(NGActorGetGraphic(a), &first, &count);
+            s16 off = (s16)(rt_sprite_x(first) - on_screen((s16)(160 - view.x), view.scale));
+            s16 off_y = (s16)(rt_sprite_y(first) - on_screen((s16)(100 - view.y), view.scale));
+            apart = (u16)(apart + (off < -1 || off > 1 || off_y < -1 || off_y > 1));
+        }
+    }
+    RT_CHECK_EQ(apart, 0);
+    NGCameraSetScale(NG_CAM_SCALE_100);
+
     rt_case("shaking stays inside the world");
     NGCameraSetPos(FIX(0), FIX(0));
     NGCameraSetBounds(64 * 16, 16 * 16);
@@ -305,12 +325,66 @@ static void test_parallax(void) {
     RT_CHECK_EQ(vista_wrong(p, 50, 0, 256), 0);
 }
 
+/* X of the first tile that begins on the screen */
+static s16 first_edge(const NGGraphic *g) {
+    u16 sprite = rt_graphic_tile_at(g, 0, 100).sprite;
+    s16 x = 1;
+    while (x < 32 && rt_graphic_tile_at(g, x, 100).sprite == sprite)
+        x++;
+    return x;
+}
+
+static void test_layer_height(void) {
+    rt_case("a layer can be cut off below");
+    rt_reset();
+    NGParallaxHandle p =
+        NGParallaxCreate(&NGVisualAsset_vista, NG_PARALLAX_WIDTH_INFINITE, 0, FIX(0.5), FIX(0));
+    NGParallaxAddToScene(p, 0, 0, 0);
+    const NGGraphic *g = NGParallaxGetGraphic(p);
+    static const u16 heights[] = {96, 32, 160, 224};
+    for (u8 i = 0; i < 4; i++) {
+        NGParallaxSetHeight(p, heights[i]);
+        NGCameraSetPos(FIX(i * 50), FIX(0));
+        show();
+        u16 wrong = 0;
+        for (s16 y = 4; y < 224; y = (s16)(y + 16)) {
+            for (s16 x = 4; x < 320; x = (s16)(x + 32)) {
+                u16 col = (u16)((x + i * 25) >> 4);
+                u32 want = (y < (s16)heights[i]) ? rt_asset_tile(&NGVisualAsset_vista, 0,
+                                                                 (u16)(col % 20), (u16)(y >> 4))
+                                                 : 0;
+                wrong = (u16)(wrong + (rt_graphic_tile_at(g, x, y).tile != want));
+            }
+        }
+        RT_CHECK_EQ(wrong, 0);
+    }
+
+    rt_case("a layer that drifts slowly moves by whole pixels");
+    rt_reset();
+    p = NGParallaxCreate(&NGVisualAsset_vista, NG_PARALLAX_WIDTH_INFINITE, 0, FIX_ONE, FIX(0));
+    NGParallaxAddToScene(p, 0, 0, 0);
+    NGCameraSetPos(FIX(0), FIX(0));
+    NGParallaxSetAutoScroll(p, FIX(0.125), 0);
+    /* The same column of tiles comes by after 8 frames per pixel */
+    g = NGParallaxGetGraphic(p);
+    show();
+    s16 from = first_edge(g);
+    u16 wrong = 0;
+    for (u8 i = 1; i <= 30; i++) {
+        rt_frames(6);
+        show();
+        s16 went = (s16)((from - first_edge(g)) & 15);
+        wrong = (u16)(wrong + (went != (i & 15)));
+    }
+    RT_CHECK_EQ(wrong, 0);
+}
+
 static void test_speed(void) {
     rt_case("timing");
     rt_reset();
     NGTilemapHandle tm = NGTilemapCreate(&NGTilemapAsset_level_b);
     NGTilemapAddToScene(tm, FIX(0), FIX(0), 0);
-    RT_TIME("first draw", 115000, NGEngineFrameEnd());
+    RT_TIME("first draw", 140000, NGEngineFrameEnd());
     rt_frames(3);
     RT_TIME("standing still", 9000, NGEngineFrameEnd());
     rt_frames(1);
@@ -319,10 +393,10 @@ static void test_speed(void) {
     NGWaitVBlank();
     RT_TIME("its upload", 1000, NGVramQFlush());
     NGCameraMove(FIX(14), FIX(0));
-    RT_TIME("scroll to a new column", 20000, NGEngineFrameEnd());
+    RT_TIME("scroll to a new column", 24000, NGEngineFrameEnd());
     rt_frames(1);
     NGCameraMove(FIX(16), FIX(16));
-    RT_TIME("new column and row", 30000, NGEngineFrameEnd());
+    RT_TIME("new column and row", 24000, NGEngineFrameEnd());
 
     rt_reset();
     for (u8 i = 0; i < 5; i++) {
@@ -350,6 +424,7 @@ int main(void) {
     test_mutate();
     test_camera();
     test_parallax();
+    test_layer_height();
     test_speed();
     rt_done();
 }

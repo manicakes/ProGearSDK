@@ -56,7 +56,7 @@ void _NGGraphicPeakSpriteLoad(u16 *out_peak, u16 *out_line) {
         storage[i] = 0;
 
     const NGGraphic *g = _ng_graphics;
-    for (u8 i = NG_GRAPHIC_MAX; i > 0; i--, g++) {
+    for (u8 i = _ng_graphic_limit; i > 0; i--, g++) {
         s16 top, bottom;
         if (g->left_out || !lines_of(g, &top, &bottom))
             continue;
@@ -93,7 +93,7 @@ typedef struct {
 static u8 count_sprites(s16 *load, Candidate *candidates) {
     Candidate *candidate = candidates;
     NGGraphic *g = _ng_graphics;
-    for (u8 i = NG_GRAPHIC_MAX; i > 0; i--, g++) {
+    for (u8 i = _ng_graphic_limit; i > 0; i--, g++) {
         if (!g->hw_first)
             continue;
         s16 top = 0;

@@ -51,6 +51,8 @@ typedef struct {
     u8 plain; /* PLAIN_... */
     u8 in_scene;
     u8 active;
+    u8 index;        /* In actors[] */
+    u8 listed;       /* In busy[] */
     u8 gen;          /* Non-zero generational counter */
     u8 screen_space; /* If set, ignore camera (UI elements) */
 
@@ -83,21 +85,34 @@ typedef struct {
     NGGraphic *graphic;
 } Actor;
 
-static Actor actors[NG_ACTOR_MAX];
+static Actor *actors;
+static u8 actor_limit;
 static u8 actor_high_water = 0;
+
+/* Actors that are shown or animated. The others cost nothing, so a game can have large
+ * pools. They leave this list in the next update. */
+static Actor **busy;
+static u8 busy_count;
+
+static void make_busy(Actor *actor) {
+    if (actor->listed)
+        return;
+    actor->listed = 1;
+    busy[busy_count++] = actor;
+}
 
 /* Actors that follow others, parents before their children, and actors that
  * follow bodies */
-static u8 children[NG_ACTOR_MAX];
+static u8 children[NG_ENGINE_LIMIT];
 static u8 child_count = 0;
-static u8 on_bodies[NG_ACTOR_MAX];
+static u8 on_bodies[NG_ENGINE_LIMIT];
 static u8 on_body_count = 0;
 
 static Actor *resolve_actor(NGActorHandle handle) {
     if (handle == NG_ACTOR_INVALID)
         return NULL;
     u8 idx = NGHandleIndex(handle);
-    if (idx >= NG_ACTOR_MAX)
+    if (idx >= actor_limit)
         return NULL;
     Actor *actor = &actors[idx];
     if (!actor->active || actor->gen != NGHandleGen(handle))
@@ -105,8 +120,17 @@ static Actor *resolve_actor(NGActorHandle handle) {
     return actor;
 }
 
+void _NGActorSystemReserve(u8 count) {
+    actors = NGArenaSystemReserve(NGMulu16(count, sizeof(Actor)));
+    busy = NGArenaSystemReserve((u32)count * sizeof(busy[0]));
+    actor_limit = busy ? count : 0;
+    _NGHitSystemReserve(actor_limit);
+}
+
 void _NGActorSystemInit(void) {
-    for (u8 i = 0; i < NG_ACTOR_MAX; i++) {
+    for (u8 i = 0; i < actor_limit; i++) {
+        actors[i].index = i;
+        actors[i].listed = 0;
         actors[i].active = 0;
         actors[i].in_scene = 0;
         actors[i].graphic = NULL;
@@ -116,6 +140,7 @@ void _NGActorSystemInit(void) {
         }
     }
     actor_high_water = 0;
+    busy_count = 0;
     child_count = 0;
     on_body_count = 0;
 }
@@ -156,15 +181,18 @@ static void update_animating(Actor *actor) {
         !asset->anims || actor->anim_index >= asset->anim_count)
         return;
     const NGAnimDef *anim = &asset->anims[actor->anim_index];
-    if (anim->frame_count == 0 || (anim->frame_count == 1 && anim->loop))
+    /* Nobody sees where a hidden loop is */
+    if (anim->frame_count == 0 ||
+        (anim->loop && (anim->frame_count == 1 || (!actor->visible && !actor->frame_cb))))
         return;
     actor->anim_length = step_length(anim, actor->anim_frame);
     actor->animating = 1;
+    make_busy(actor);
 }
 
 /* Go on to the next step, or several at high speed. Each step is reported, so
  * that a hit frame is never skipped. */
-static void advance_animation(Actor *actor, u8 index, u32 accum) {
+static void advance_animation(Actor *actor, u32 accum) {
     const NGAnimDef *anim = &actor->asset->anims[actor->anim_index];
     u8 gen = actor->gen;
     u8 anim_index = actor->anim_index;
@@ -188,7 +216,7 @@ static void advance_animation(Actor *actor, u8 index, u32 accum) {
         actor->anim_length = step_length(anim, step);
         NGGraphicSetFrame(actor->graphic, abs_frame);
         if (actor->frame_cb) {
-            actor->frame_cb(NGHandleMake(index, gen), anim_index, step, abs_frame,
+            actor->frame_cb(NGHandleMake(actor->index, gen), anim_index, step, abs_frame,
                             actor->frame_cb_data);
             /* The callback may have started another animation */
             if (actor->gen != gen || !actor->animating || actor->anim_index != anim_index ||
@@ -202,17 +230,27 @@ static void advance_animation(Actor *actor, u8 index, u32 accum) {
 void _NGActorSystemUpdate(void) {
     u8 paused = NGEngineIsPaused();
 
-    Actor *actor = actors;
-    u8 count = actor_high_water;
-    for (u8 i = 0; i < count; i++, actor++) {
-        if (!actor->animating || (paused && !actor->screen_space))
-            continue;
-        u32 accum = (u32)actor->anim_accum + actor->anim_speed;
-        if (accum < actor->anim_length)
-            actor->anim_accum = (u16)accum;
-        else
-            advance_animation(actor, i, accum);
+    Actor **kept = busy;
+    Actor **end = busy + busy_count;
+    for (Actor **next = busy; next != end; next++) {
+        Actor *actor = *next;
+        if (!actor->animating) {
+            if (!actor->shown) {
+                actor->listed = 0;
+                continue;
+            }
+        } else if (!paused || actor->screen_space) {
+            u32 accum = (u32)actor->anim_accum + actor->anim_speed;
+            if (accum < actor->anim_length) {
+                actor->anim_accum = (u16)accum;
+            } else {
+                advance_animation(actor, accum);
+                end = busy + busy_count; /* A frame callback may have added some */
+            }
+        }
+        *kept++ = actor;
     }
+    busy_count = (u8)(kept - busy);
 }
 
 /* Call when the scale, depth_from_y or follows has changed */
@@ -227,6 +265,8 @@ static void update_plain(Actor *actor) {
 /* Call when what they depend on has changed */
 static void update_state(Actor *actor) {
     actor->shown = (actor->in_scene && actor->visible) ? 1 : 0;
+    if (actor->shown)
+        make_busy(actor);
     update_plain(actor);
 }
 
@@ -243,6 +283,32 @@ static inline void sync_plain(Actor *actor, const NGCameraView *view) {
     graphic_move(g, x, y);
     if ((g->scale_x & g->scale_y) != NG_GRAPHIC_SCALE_ONE) /* the camera was zoomed */
         NGGraphicSetScale(g, NG_GRAPHIC_SCALE_ONE);
+}
+
+/* The same with a camera that is zoomed */
+static inline __attribute__((always_inline)) void
+sync_plain_zoomed(Actor *actor, const NGCameraView *view, u8 is_75) {
+    actor->moved = 0;
+    u16 scale = is_75 ? NG_CAM_SCALE_75 : view->scale;
+    s16 x = FIX_INT(actor->x);
+    s16 y = FIX_INT(actor->y);
+    if (actor->screen_space) {
+        scale = NG_GRAPHIC_SCALE_ONE;
+        x = (s16)(x - actor->anchor_x);
+        y = (s16)(y - actor->anchor_y);
+    } else if (is_75) {
+        x = (s16)(_NGScalePixels75((s16)(x - view->x)) - _NGScalePixels75(actor->anchor_x));
+        y = (s16)(_NGScalePixels75((s16)(y - view->y)) - _NGScalePixels75(actor->anchor_y));
+    } else {
+        x = (s16)(_NGScalePixels((s16)(x - view->x), scale) -
+                  _NGScalePixels(actor->anchor_x, scale));
+        y = (s16)(_NGScalePixels((s16)(y - view->y), scale) -
+                  _NGScalePixels(actor->anchor_y, scale));
+    }
+    NGGraphic *g = actor->graphic;
+    graphic_move(g, x, y);
+    if (g->scale_x != scale || g->scale_y != scale)
+        NGGraphicSetScale(g, scale);
 }
 
 static u16 combine_scale(u16 camera, u16 actor) {
@@ -285,7 +351,10 @@ static void sync_actor_graphic(Actor *actor, const NGCameraView *view) {
 
     screen_x = (s16)(screen_x - _NGScalePixels(actor->anchor_x, scale_x));
     screen_y = (s16)(screen_y - _NGScalePixels(actor->anchor_y, scale_y));
-    _NGGraphicPlace(actor->graphic, screen_x, screen_y, scale_x, scale_y);
+    NGGraphic *g = actor->graphic;
+    graphic_move(g, screen_x, screen_y);
+    if (g->scale_x != scale_x || g->scale_y != scale_y)
+        NGGraphicSetScaleXY(g, scale_x, scale_y);
 }
 
 static u16 actor_display_w(const Actor *actor) {
@@ -313,7 +382,7 @@ static void remove_index(u8 *list, u8 *count, u8 index) {
 
 /* Add an actor to the list, or move it, with everything attached to it behind it */
 static void add_child(u8 index) {
-    u8 family[NG_ACTOR_MAX];
+    u8 family[NG_ENGINE_LIMIT];
     u8 size = 0;
     u8 kept = 0;
     family[size++] = index;
@@ -333,7 +402,7 @@ static void add_child(u8 index) {
 }
 
 static void remove_from_lists(const Actor *actor) {
-    u8 index = (u8)(actor - actors);
+    u8 index = actor->index;
     if (actor->follows == FOLLOWS_ACTOR)
         remove_index(children, &child_count, index);
     else if (actor->follows == FOLLOWS_BODY)
@@ -453,6 +522,8 @@ static inline void follow_picture(Actor *actor) {
     u8 shown = parent->shown & actor->visible;
     if (shown != actor->shown) {
         actor->shown = shown;
+        if (shown)
+            make_busy(actor);
         actor->moved = 1;
         NGGraphicSetVisible(g, shown);
     }
@@ -476,15 +547,16 @@ NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 heig
     if (!asset)
         return NG_ACTOR_INVALID;
 
-    u8 slot = NG_ACTOR_MAX;
-    for (u8 i = 0; i < NG_ACTOR_MAX; i++) {
+    u8 slot = actor_limit;
+    for (u8 i = 0; i < actor_limit; i++) {
         if (!actors[i].active) {
             slot = i;
             break;
         }
     }
-    if (slot >= NG_ACTOR_MAX) {
-        NG_LOG("no actor for %s: all %d are in use", asset->name, NG_ACTOR_MAX);
+    if (slot >= actor_limit) {
+        NG_LOG("no actor for %s: all %d are in use, see NGEngineInitWith()", asset->name,
+               actor_limit);
         return NG_ACTOR_INVALID;
     }
 
@@ -1006,6 +1078,7 @@ void NGActorSetFrameCallback(NGActorHandle handle, NGActorFrameCallback cb, void
         return;
     actor->frame_cb = cb;
     actor->frame_cb_data = user_data;
+    update_animating(actor);
 }
 
 void NGActorSetFrame(NGActorHandle handle, u16 frame) {
@@ -1040,7 +1113,11 @@ void NGActorSetVisible(NGActorHandle handle, u8 visible) {
     Actor *actor = resolve_actor(handle);
     if (!actor)
         return;
-    actor->visible = visible ? 1 : 0;
+    visible = visible ? 1 : 0;
+    if (actor->visible == visible)
+        return;
+    actor->visible = visible;
+    update_animating(actor);
     if (actor->follows == FOLLOWS_ACTOR)
         return;
     update_state(actor); /* and place it: that was not kept up to date */
@@ -1114,17 +1191,25 @@ void _NGActorSyncGraphics(void) {
     for (u8 i = on_body_count; i > 0; i--)
         follow_body(&actors[on_bodies[i - 1]]);
 
-    Actor *actor = actors;
+    Actor *actor;
+    Actor **next = busy;
     u8 full_scale = (view.scale == NG_GRAPHIC_SCALE_ONE) ? 1 : 0;
-    for (u8 i = actor_high_water; i > 0; i--, actor++) {
+    for (u8 i = busy_count; i > 0; i--) {
+        actor = *next++;
         if (!actor->moved && (!camera_moved || actor->screen_space))
             continue;
         if (!actor->shown)
             continue;
-        if (full_scale && actor->plain == PLAIN) /* Most actors in most frames */
-            sync_plain(actor, &view);
-        else if (actor->follows != FOLLOWS_ACTOR)
+        if (actor->plain == PLAIN) { /* Most actors in most frames */
+            if (full_scale)
+                sync_plain(actor, &view);
+            else if (view.scale == NG_CAM_SCALE_75)
+                sync_plain_zoomed(actor, &view, 1);
+            else
+                sync_plain_zoomed(actor, &view, 0);
+        } else if (actor->follows != FOLLOWS_ACTOR) {
             sync_actor_graphic(actor, &view);
+        }
     }
 
     for (u8 i = 0; i < child_count; i++) {

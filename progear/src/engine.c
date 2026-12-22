@@ -33,11 +33,26 @@ static u32 g_reported_lag = 0;
 
 void (*_ng_raster_update)(void);
 void (*_ng_raster_clear)(void);
+u8 _ng_raster_active;
 
 // Weak default - games using progear_assets.py provide a strong definition that loads palette data
 __attribute__((weak)) void NGPalInitAssets(void) {}
 
+static u8 limit_or(u8 limit, u8 standard) {
+    if (!limit)
+        return standard;
+    return (limit > NG_ENGINE_LIMIT) ? NG_ENGINE_LIMIT : limit;
+}
+
 void NGEngineInit(void) {
+    static const NGEngineLimits standard = {0};
+    NGEngineInitWith(&standard);
+}
+
+void NGEngineInitWith(const NGEngineLimits *limits) {
+    NGArenaSystemRelease();
+    _NGActorSystemReserve(limit_or(limits->actors, NG_ACTOR_MAX));
+    _NGGraphicSystemReserve(limit_or(limits->graphics, NG_GRAPHIC_MAX));
     NGArenaSystemInit();
     NGPalInitDefault();
     NGTextSetFont(768); // Use game font at tile 768+ (BIOS uses 0-767)
@@ -73,15 +88,16 @@ void NGEnginePause(void) {
         return;
     g_paused = 1;
 
-    /* Stop raster effects. Their handlers reprogram VRAMADDR/VRAMMOD, so
-     * leaving them armed would corrupt the menu's fix-layer and sprite writes
-     * as well as keeping the effect animating. */
-    g_paused_timer_mode = NGTimerGetMode();
-    if (g_paused_timer_mode) {
-        NGTimerDisable();
-    }
-    if (NGCopperIsActive()) {
-        NGCopperSetPaused(1);
+    /* Stop the game's own timer handlers and command lists: they would go on moving.
+     * The effects of raster.c stand still by themselves. */
+    if (!_ng_raster_active) {
+        g_paused_timer_mode = NGTimerGetMode();
+        if (g_paused_timer_mode) {
+            NGTimerDisable();
+        }
+        if (NGCopperIsActive()) {
+            NGCopperSetPaused(1);
+        }
     }
 
     _NGGraphicApplyPause(1);

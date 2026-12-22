@@ -317,7 +317,7 @@ _vb_copper_done:
 | Used for raster effects (mid-frame register changes)
 | ============================================================================
 _timer:
-    movem.l %d0-%d1/%a0-%a1, -(%sp)  | Save registers
+    movem.l %d0/%a0-%a1, -(%sp)
     move.w  #2, 0x3C000C        | Acknowledge timer interrupt
 
     | Fast path: NeoCopper bare-metal command-list interpreter
@@ -335,20 +335,21 @@ _copper_loop:
     move.w  (%a0)+, (%a1)
     move.w  (%a0)+, %d0
     beq.s   _copper_loop        | No wait: next command for the same line
-    bra.s   _copper_wait
+
+_copper_wait:
+    | The timer already counts the wait up to the next group. Set the one after.
+    move.w  %d0, 0x3C000A
+    move.l  %a0, ng_copper_ptr
+    movem.l (%sp)+, %d0/%a0-%a1
+    rte
+
 _copper_vram:
     lea     0x3C0000, %a1
     move.w  %d0, (%a1)+         | VRAMADDR
     move.w  (%a0)+, (%a1)       | VRAMDATA
     move.w  (%a0)+, %d0
     beq.s   _copper_loop
-
-_copper_wait:
-    | The timer already counts the wait up to the next group. Set the one after.
-    move.w  %d0, 0x3C000A
-    move.l  %a0, ng_copper_ptr
-    movem.l (%sp)+, %d0-%d1/%a0-%a1
-    rte
+    bra.s   _copper_wait
 
 _copper_end:
     clr.l   ng_copper_ptr
@@ -363,7 +364,7 @@ _copper_end:
     clr.w   2(%a1)              | The LSPC loads this when VBlank starts, so that
     move.w  ng_copper_intro, 4(%a1)  | every picture starts at exactly the same time
     st      ng_copper_primed
-    movem.l (%sp)+, %d0-%d1/%a0-%a1
+    movem.l (%sp)+, %d0/%a0-%a1
     rte
 
 _timer_c_handler:
@@ -371,9 +372,11 @@ _timer_c_handler:
     move.l  ng_timer_handler, %a0
     cmp.l   #0, %a0
     beq.s   1f                  | No custom handler
+    move.l  %d1, -(%sp)         | The last one that C functions may change
     jsr     (%a0)               | Call custom handler
+    move.l  (%sp)+, %d1
 1:
-    movem.l (%sp)+, %d0-%d1/%a0-%a1  | Restore registers
+    movem.l (%sp)+, %d0/%a0-%a1
     rte
 
 | ============================================================================

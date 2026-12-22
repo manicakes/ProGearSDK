@@ -40,6 +40,25 @@
  * no-op default is used.
  */
 void NGEngineInit(void);
+
+/** The most that NGEngineLimits can ask for */
+#define NG_ENGINE_LIMIT 128
+
+/**
+ * How many objects the engine has room for. The tables take RAM that is otherwise left to
+ * ng_arena_state. Hidden actors count too, like those that wait in a pool.
+ */
+typedef struct {
+    u8 actors;   /**< NG_ACTOR_MAX by default. About 115 bytes each */
+    u8 graphics; /**< NG_GRAPHIC_MAX by default. One for each actor, parallax layer, tile map,
+                      sprite text and menu. About 155 bytes each */
+} NGEngineLimits;
+
+/**
+ * Like NGEngineInit(), for games that need more or fewer objects.
+ * @param limits Limits, up to NG_ENGINE_LIMIT each. A 0 stands for the default
+ */
+void NGEngineInitWith(const NGEngineLimits *limits);
 /** @} */
 
 /** @name Main Loop */
@@ -81,11 +100,9 @@ u8 NGEngineGetFrameInterval(void);
  * Pause world simulation.
  *
  * Intended for pause menus and cutscenes. While paused the engine:
- *  - disables the raster timer interrupt, stopping any handler installed with
- *    NGInterruptSetTimerHandler(). Beyond freezing the effect, this protects
- *    the fix layer and sprite VRAM: a raster handler that reprograms VRAMADDR
- *    mid-write will corrupt whatever the main loop was writing, which shows up
- *    as truncated text or misplaced sprites;
+ *  - stops your own command lists (ng_copper.h) and handlers installed with
+ *    NGInterruptSetTimerHandler(). The effects of raster.h stay on screen, but
+ *    stand still;
  *  - stops advancing actor animation for world actors and backdrop auto-scroll
  *    drift;
  *  - hides graphics marked NG_PAUSE_HIDE (see NGGraphicSetPauseBehavior),

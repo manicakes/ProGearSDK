@@ -26,6 +26,7 @@ typedef struct {
     u8 zone_count;
     u8 zone_width_tiles;
     u8 zone_split_row;
+    u8 low; /* See LOW_MAP_ROWS */
     u16 zone_last_amb;
     u32 zone_lit_mask[2];
     NGColor zone_amb_pal[NG_PAL_SIZE];
@@ -37,9 +38,14 @@ typedef struct {
 
 static Tilemap tilemaps[NG_TILEMAP_MAX];
 
+/* A map with no more rows than this is drawn with sprites of its height. Others, which
+ * may scroll up and down, take the full height of all 32 rows, and so they count on all
+ * lines of the screen. */
+#define LOW_MAP_ROWS 16
+
 /* Floor division by 16 (NG_TILE_SIZE) for signed pixel coordinates */
 static inline s16 px_to_tile(s16 px) {
-    return (px >= 0) ? (s16)(px >> 4) : (s16) - ((-(s32)px + 15) >> 4);
+    return (s16)(px >> 4); /* An arithmetic shift, so it rounds down */
 }
 
 static inline const u16 *tilemap_tiles(const Tilemap *tm) {
@@ -108,8 +114,13 @@ static void sync_tilemap_graphic(Tilemap *tm, const NGCameraView *view) {
     if (!tm->graphic || !tm->asset || !tm->visible)
         return;
 
-    NGGraphicSetSourceOffset(tm->graphic, (s16)(view->x - FIX_INT(tm->world_x)),
-                             (s16)(view->y - FIX_INT(tm->world_y)));
+    s16 left = (s16)(FIX_INT(tm->world_x) - view->x);
+    s16 top = (s16)(FIX_INT(tm->world_y) - view->y);
+    if (tm->low)
+        NGGraphicSetPosition(tm->graphic, _NGScalePixels(left, view->scale),
+                             _NGScalePixels(top, view->scale));
+    else
+        NGGraphicSetSourceOffset(tm->graphic, (s16)-left, (s16)-top);
     NGGraphicSetScale(tm->graphic, view->scale);
     _NGGraphicPlanScale(tm->graphic, view->plan_scale);
 }
@@ -134,6 +145,11 @@ NGTilemapHandle NGTilemapCreate(const NGTilemapAsset *asset) {
 
     u16 disp_w = (u16)(NG_TILEMAP_MAX_COLS * NG_TILE_SIZE);
     u16 disp_h = (u16)(NG_TILEMAP_MAX_ROWS * NG_TILE_SIZE);
+    tm->low = (asset->height_tiles <= LOW_MAP_ROWS) ? 1 : 0;
+    if (tm->low) {
+        disp_w = (u16)(asset->width_tiles * NG_TILE_SIZE);
+        disp_h = (u16)(asset->height_tiles * NG_TILE_SIZE);
+    }
 
     NGGraphicConfig cfg = {.width = disp_w,
                            .height = disp_h,
@@ -355,154 +371,143 @@ u8 NGTilemapTestAABB(NGTilemapHandle handle, fixed x, fixed y, fixed half_w, fix
     return (result & NG_TILE_SOLID) ? 1 : 0;
 }
 
+/* Flags of some cells next to each other or below each other, all in one */
+static inline u8 cell_flags(const u8 *cell, s16 count, u16 step) {
+    u8 flags = 0;
+    do {
+        flags |= *cell;
+        cell += step;
+    } while (--count > 0);
+    return flags;
+}
+
 u8 NGTilemapResolveAABB(NGTilemapHandle handle, fixed *x, fixed *y, fixed half_w, fixed half_h,
                         fixed *vel_x, fixed *vel_y) {
     Tilemap *tm = resolve_tilemap(handle);
     if (!tm || !tm->asset)
         return NG_COLL_NONE;
-    const u8 *coll_data = tilemap_collision(tm);
-    if (!coll_data)
+    const u8 *cells = tilemap_collision(tm);
+    if (!cells)
         return NG_COLL_NONE;
 
     u16 map_w = tm->asset->width_tiles;
-    u16 map_h = tm->asset->height_tiles;
-    s16 world_x_px = FIX_INT(tm->world_x);
-    s16 world_y_px = FIX_INT(tm->world_y);
+    s16 last_col = (s16)(map_w - 1);
+    s16 last_row = (s16)(tm->asset->height_tiles - 1);
+    s16 world_x = FIX_INT(tm->world_x);
+    s16 world_y = FIX_INT(tm->world_y);
 
-    u8 prev = NGBankOpen(coll_data, tm->asset->bank);
+    u8 prev = NGBankOpen(cells, tm->asset->bank);
     u8 result = NG_COLL_NONE;
-    fixed new_x = *x;
-    fixed new_y = *y + *vel_y;
+    fixed old_x = *x, old_y = *y;
+    fixed speed_x = *vel_x, speed_y = *vel_y;
+    fixed new_x = old_x;
+    fixed new_y = old_y + speed_y;
 
-    /* Vertical resolution first: swept directional check */
-    if (*vel_y != 0) {
-        s16 left_tile = px_to_tile(FIX_INT(*x - half_w) - world_x_px);
-        s16 right_tile = px_to_tile(FIX_INT(*x + half_w) - world_x_px);
-        s16 top_tile = px_to_tile(FIX_INT(((*vel_y > 0) ? *y : new_y) - half_h) - world_y_px);
-        s16 bottom_tile = px_to_tile(FIX_INT(((*vel_y > 0) ? new_y : *y) + half_h) - world_y_px);
-        clamp_tile_bounds(tm->asset, &left_tile, &right_tile, &top_tile, &bottom_tile);
-
-        u8 hit = 0;
-        s16 hit_ty = 0;
-
-        if (*vel_y > 0) {
-            s16 old_bottom_px = (s16)(FIX_INT(*y + half_h) - world_y_px);
-            for (s16 ty = top_tile; ty <= bottom_tile && !hit; ty++) {
-                u32 row_base = (u32)(u16)ty * map_w;
-                for (s16 tx = left_tile; tx <= right_tile && !hit; tx++) {
-                    u8 coll = coll_data[row_base + (u16)tx];
-                    if (coll & NG_TILE_SOLID) {
-                        hit = 1;
-                        hit_ty = ty;
-                    } else if (coll & NG_TILE_PLATFORM) {
-                        if (old_bottom_px <= (s16)(ty * NG_TILE_SIZE)) {
-                            hit = 1;
-                            hit_ty = ty;
-                        }
-                    }
-                }
+    /* Vertical first: the rows that the leading edge reaches, from where it was */
+    s16 left = px_to_tile((s16)(FIX_INT(old_x - half_w) - world_x));
+    s16 right = px_to_tile((s16)(FIX_INT(old_x + half_w) - world_x));
+    s16 first_col = (left < 0) ? 0 : left;
+    s16 cols = (s16)(((right > last_col) ? last_col : right) - first_col + 1);
+    if (speed_y > 0 && cols > 0) {
+        s16 edge = (s16)(FIX_INT(old_y + half_h) - world_y);
+        s16 row = px_to_tile(edge);
+        s16 last = px_to_tile((s16)(FIX_INT(new_y + half_h) - world_y));
+        if (row < 0)
+            row = 0;
+        if (last > last_row)
+            last = last_row;
+        const u8 *cell = cells + NGMulu16((u16)row, map_w) + first_col;
+        for (; row <= last; row++, cell += map_w) {
+            u8 flags = cell_flags(cell, cols, 1);
+            s16 top = (s16)(row << 4);
+            if ((flags & NG_TILE_SOLID) || ((flags & NG_TILE_PLATFORM) && edge <= top)) {
+                result = NG_COLL_BOTTOM;
+                new_y = FIX((s16)(top + world_y)) - half_h - 1;
+                *vel_y = speed_y = 0;
+                break;
             }
-            if (hit) {
-                result |= NG_COLL_BOTTOM;
-                s16 tile_top = (s16)(hit_ty * NG_TILE_SIZE + world_y_px);
-                new_y = FIX(tile_top) - half_h - 1;
-                *vel_y = 0;
-            }
-        } else {
-            for (s16 ty = bottom_tile; ty >= top_tile && !hit; ty--) {
-                u32 row_base = (u32)(u16)ty * map_w;
-                for (s16 tx = left_tile; tx <= right_tile && !hit; tx++) {
-                    if (coll_data[row_base + (u16)tx] & NG_TILE_SOLID) {
-                        hit = 1;
-                        hit_ty = ty;
-                    }
-                }
-            }
-            if (hit) {
-                result |= NG_COLL_TOP;
-                s16 tile_bottom = (s16)((hit_ty + 1) * NG_TILE_SIZE + world_y_px);
-                new_y = FIX(tile_bottom) + half_h + 1;
-                *vel_y = 0;
+        }
+    } else if (speed_y < 0 && cols > 0) {
+        s16 row = px_to_tile((s16)(FIX_INT(old_y - half_h) - world_y));
+        s16 last = px_to_tile((s16)(FIX_INT(new_y - half_h) - world_y));
+        if (row > last_row)
+            row = last_row;
+        if (last < 0)
+            last = 0;
+        const u8 *cell = cells + NGMulu16((u16)row, map_w) + first_col;
+        for (; row >= last; row--, cell -= map_w) {
+            if (cell_flags(cell, cols, 1) & NG_TILE_SOLID) {
+                result = NG_COLL_TOP;
+                new_y = FIX((s16)(((row + 1) << 4) + world_y)) + half_h + 1;
+                *vel_y = speed_y = 0;
+                break;
             }
         }
     }
 
-    /* Horizontal resolution using resolved Y position */
-    if (*vel_x != 0) {
-        new_x = *x + *vel_x;
-
-        s16 left_tile = px_to_tile(FIX_INT(((*vel_x > 0) ? *x : new_x) - half_w) - world_x_px);
-        s16 right_tile = px_to_tile(FIX_INT(((*vel_x > 0) ? new_x : *x) + half_w) - world_x_px);
-        s16 top_tile = px_to_tile(FIX_INT(new_y - half_h + FIX(2)) - world_y_px);
-        s16 bottom_tile = px_to_tile(FIX_INT(new_y + half_h - FIX(2)) - world_y_px);
-        clamp_tile_bounds(tm->asset, &left_tile, &right_tile, &top_tile, &bottom_tile);
-
-        u8 hit = 0;
-        s16 hit_tx = 0;
-
-        if (*vel_x > 0) {
-            for (s16 tx = left_tile; tx <= right_tile && !hit; tx++) {
-                for (s16 ty = top_tile; ty <= bottom_tile && !hit; ty++) {
-                    u32 idx = (u32)(u16)ty * map_w + (u16)tx;
-                    if (coll_data[idx] & NG_TILE_SOLID) {
-                        hit = 1;
-                        hit_tx = tx;
+    /* Then horizontal, at the resolved height: the columns that the leading edge reaches */
+    if (speed_x != 0) {
+        new_x = old_x + speed_x;
+        s16 top = px_to_tile((s16)(FIX_INT(new_y - half_h) + 2 - world_y));
+        s16 bottom = px_to_tile((s16)(FIX_INT(new_y + half_h) - 2 - world_y));
+        if (top < 0)
+            top = 0;
+        if (bottom > last_row)
+            bottom = last_row;
+        s16 rows = (s16)(bottom - top + 1);
+        if (rows > 0) {
+            const u8 *first = cells + NGMulu16((u16)top, map_w);
+            if (speed_x > 0) {
+                s16 col = right;
+                s16 last = px_to_tile((s16)(FIX_INT(new_x + half_w) - world_x));
+                if (col < 0)
+                    col = 0;
+                if (last > last_col)
+                    last = last_col;
+                for (; col <= last; col++) {
+                    if (cell_flags(first + col, rows, map_w) & NG_TILE_SOLID) {
+                        result |= NG_COLL_RIGHT;
+                        new_x = FIX((s16)((col << 4) + world_x)) - half_w - 1;
+                        *vel_x = 0;
+                        break;
                     }
                 }
-            }
-            if (hit) {
-                result |= NG_COLL_RIGHT;
-                s16 tile_left = (s16)(hit_tx * NG_TILE_SIZE + world_x_px);
-                new_x = FIX(tile_left) - half_w - 1;
-                *vel_x = 0;
-            }
-        } else {
-            for (s16 tx = right_tile; tx >= left_tile && !hit; tx--) {
-                for (s16 ty = top_tile; ty <= bottom_tile && !hit; ty++) {
-                    u32 idx = (u32)(u16)ty * map_w + (u16)tx;
-                    if (coll_data[idx] & NG_TILE_SOLID) {
-                        hit = 1;
-                        hit_tx = tx;
+            } else {
+                s16 col = left;
+                s16 last = px_to_tile((s16)(FIX_INT(new_x - half_w) - world_x));
+                if (col > last_col)
+                    col = last_col;
+                if (last < 0)
+                    last = 0;
+                for (; col >= last; col--) {
+                    if (cell_flags(first + col, rows, map_w) & NG_TILE_SOLID) {
+                        result |= NG_COLL_LEFT;
+                        new_x = FIX((s16)(((col + 1) << 4) + world_x)) + half_w + 1;
+                        *vel_x = 0;
+                        break;
                     }
                 }
-            }
-            if (hit) {
-                result |= NG_COLL_LEFT;
-                s16 tile_right = (s16)((hit_tx + 1) * NG_TILE_SIZE + world_x_px);
-                new_x = FIX(tile_right) + half_w + 1;
-                *vel_x = 0;
             }
         }
     }
 
-    /* 45-degree slope resolution */
-    if (*vel_y >= 0) {
-        s16 foot_x = (s16)(FIX_INT(new_x) - world_x_px);
-        s16 foot_y = (s16)(FIX_INT(new_y + half_h) - world_y_px);
-        s16 tx = px_to_tile(foot_x);
-        s16 ty = px_to_tile(foot_y);
-
-        if (tx >= 0 && tx < (s16)map_w) {
-            for (s16 check_ty = ty; check_ty >= (s16)(ty - 1); check_ty--) {
-                if (check_ty < 0 || check_ty >= (s16)map_h)
+    /* 45-degree slopes: in the cell at the feet, or the one above it */
+    if (speed_y >= 0) {
+        s16 foot_x = (s16)(FIX_INT(new_x) - world_x);
+        s16 foot_y = (s16)(FIX_INT(new_y + half_h) - world_y);
+        s16 col = px_to_tile(foot_x);
+        s16 row = px_to_tile(foot_y);
+        if (col >= 0 && col <= last_col && row >= 0 && row <= last_row + 1) {
+            const u8 *cell = cells + NGMulu16((u16)row, map_w) + col;
+            for (u8 tries = 2; tries > 0 && row >= 0; tries--, row--, cell -= map_w) {
+                if (row > last_row || !(*cell & (NG_TILE_SLOPE_L | NG_TILE_SLOPE_R)))
                     continue;
-                u8 coll = coll_data[(u32)(u16)check_ty * map_w + (u16)tx];
-                if (!(coll & (NG_TILE_SLOPE_L | NG_TILE_SLOPE_R)))
-                    continue;
-
-                s16 lx = (s16)(foot_x - tx * NG_TILE_SIZE);
-                if (lx < 0)
-                    lx = 0;
-                if (lx >= NG_TILE_SIZE)
-                    lx = NG_TILE_SIZE - 1;
-
-                s16 local_surface_y =
-                    (coll & NG_TILE_SLOPE_L) ? (s16)((NG_TILE_SIZE - 1) - lx) : lx;
-                s16 surface_y = (s16)(check_ty * NG_TILE_SIZE + local_surface_y);
-
-                s16 tile_bottom = (s16)((check_ty + 1) * NG_TILE_SIZE);
-                if (foot_y >= surface_y && foot_y <= tile_bottom) {
-                    new_y = FIX(surface_y + world_y_px) - half_h - 1;
+                s16 along = (s16)(foot_x & (NG_TILE_SIZE - 1));
+                if (*cell & NG_TILE_SLOPE_L)
+                    along = (s16)(NG_TILE_SIZE - 1 - along);
+                s16 surface = (s16)((row << 4) + along);
+                if (foot_y >= surface && foot_y <= (s16)((row + 1) << 4)) {
+                    new_y = FIX((s16)(surface + world_y)) - half_h - 1;
                     *vel_y = 0;
                     result |= NG_COLL_BOTTOM;
                     break;

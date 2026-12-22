@@ -135,15 +135,16 @@ struct NGGraphic {
     /* What the hardware sprites hold */
     u16 hw_first; /**< First sprite, 0 = has none */
     u8 hw_cols;
-    u8 pad_rows;  /**< Blank rows below the graphic */
-    u8 cut_rows;  /**< Rows at its top that are blank, see cut_top() */
-    u16 scb3;     /**< Y and height of the chains */
-    u8 left_out;  /**< Its sprites have no height, to make room on a line */
-    u8 head;      /**< Sprite of the leftmost visible column */
-    u8 shown;     /**< Visible columns */
-    s16 head_x;   /**< X of the leftmost visible column */
-    s16 second_x; /**< X of the second chain, if the ring wraps */
-    s16 offset_x; /**< From screen_x to the first column, for trimmed frames */
+    u8 pad_rows;    /**< Blank rows below the graphic */
+    u8 cut_rows;    /**< Rows at its top that are blank, see cut_top() */
+    u8 line_effect; /**< A raster effect moves its lines */
+    u16 scb3;       /**< Y and height of the chains */
+    u8 left_out;    /**< Its sprites have no height, to make room on a line */
+    u8 head;        /**< Sprite of the leftmost visible column */
+    u8 shown;       /**< Visible columns */
+    s16 head_x;     /**< X of the leftmost visible column */
+    s16 second_x;   /**< X of the second chain, if the ring wraps */
+    s16 offset_x;   /**< From screen_x to the first column, for trimmed frames */
     s16 offset_y;
     const NGFrameShape *hw_shape; /**< The trimmed frame that the sprites show */
 
@@ -157,8 +158,9 @@ struct NGGraphic {
 
 /** @name All graphics */
 /** @{ */
-extern NGGraphic _ng_graphics[NG_GRAPHIC_MAX];
-extern u8 _ng_graphic_flickers; /**< How many have flicker set */
+extern NGGraphic *_ng_graphics;
+extern u8 _ng_graphic_limit;
+extern u8 _ng_graphic_flickers; /**< How many of those with flicker have sprites */
 /** @} */
 
 static inline s16 scale_px(s16 px, u16 scale) {
@@ -176,14 +178,13 @@ static inline u8 changes_entries(const NGGraphic *g) {
 
 /** @name Changed graphics */
 /** @{ */
-extern u8 _ng_changed_list[NG_GRAPHIC_MAX];
-extern u8 _ng_changed_count;
+extern NGGraphic **_ng_changed_end; /**< Where the next one goes */
 
 static inline void touch(NGGraphic *g, u8 what) {
     g->dirty |= what;
     if (!g->queued) {
         g->queued = 1;
-        _ng_changed_list[_ng_changed_count++] = g->index;
+        *_ng_changed_end++ = g;
     }
 }
 

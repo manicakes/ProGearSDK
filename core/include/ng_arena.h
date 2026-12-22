@@ -172,6 +172,19 @@ void NGArenaSystemInit(void);
 void NGArenaSystemConfigure(u32 persistent_size, u32 frame_size);
 
 /**
+ * Take memory from the free Work RAM in front of the arenas. It never goes back, and it
+ * is zero. Call this before NGArenaSystemInit() or NGArenaSystemConfigure(). The engine
+ * keeps its tables of actors and graphics here.
+ *
+ * @param size Bytes
+ * @return The memory, or 0 if there is not enough
+ */
+void *NGArenaSystemReserve(u32 size);
+
+/** Forget everything that NGArenaSystemReserve() has given out. For a new start. */
+void NGArenaSystemRelease(void);
+
+/**
  * Partition an explicit memory buffer into the three standard arenas.
  * Useful for custom memory layouts and host unit tests.
  *

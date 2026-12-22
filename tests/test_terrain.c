@@ -465,9 +465,116 @@ static void test_terrain_collision_and_slopes(void) {
     NGTilemapDestroy(fresh);
 }
 
+/* Random boxes on random maps, compared with a search that goes pixel by pixel */
+enum { MAP_W = 24, MAP_H = 16 };
+static u8 random_cells[MAP_W * MAP_H];
+
+static u8 cell_at(int px, int py) {
+    if (px < 0 || py < 0 || px >= MAP_W * 16 || py >= MAP_H * 16)
+        return 0;
+    return random_cells[(py >> 4) * MAP_W + (px >> 4)];
+}
+
+/* What is on a line of pixels, from one end to the other */
+static u8 flags_between(int x0, int y0, int x1, int y1) {
+    u8 flags = 0;
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++)
+            flags |= cell_at(x, y);
+    }
+    return flags;
+}
+
+static void test_collision_with_random_maps(void) {
+    static u16 tiles[MAP_W * MAP_H];
+    static const NGTilemapAsset asset = {
+        .name = "random",
+        .width_tiles = MAP_W,
+        .height_tiles = MAP_H,
+        .tile_data = tiles,
+        .collision_data = random_cells,
+    };
+    NGTilemapHandle tm = NGTilemapCreate(&asset);
+    srand(1234);
+    int hits = 0, wrong = 0;
+    for (int n = 0; n < 200000; n++) {
+        if (n % 200 == 0) {
+            for (int i = 0; i < MAP_W * MAP_H; i++) {
+                int r = rand() % 20;
+                random_cells[i] = (r == 0) ? NG_TILE_SOLID : (r == 1) ? NG_TILE_PLATFORM : 0;
+            }
+        }
+        int half_w = 3 + rand() % 20, half_h = 4 + rand() % 20;
+        int px = rand() % (MAP_W * 16 + 80) - 40, py = rand() % (MAP_H * 16 + 80) - 40;
+        if (flags_between(px - half_w, py - half_h, px + half_w, py + half_h) & NG_TILE_SOLID)
+            continue;
+        int dx = rand() % 81 - 40, dy = rand() % 81 - 40;
+        if (rand() % 4 == 0)
+            dx = 0;
+
+        /* As it should be: down or up, then to the side */
+        int want_x = px, want_y = py;
+        u8 want = NG_COLL_NONE;
+        for (int i = 0; i < abs(dy) && !want; i++) {
+            int next = want_y + (dy > 0 ? 1 : -1);
+            int edge = next + (dy > 0 ? half_h : -half_h);
+            u8 flags = flags_between(px - half_w, edge, px + half_w, edge);
+            /* The upper edge of a platform stops, also what stood there before */
+            if (dy > 0 && i == 0 && ((edge - 1) & 15) == 0 &&
+                (flags_between(px - half_w, edge - 1, px + half_w, edge - 1) & NG_TILE_PLATFORM)) {
+                want = NG_COLL_BOTTOM;
+                want_y--;
+            } else if ((flags & NG_TILE_SOLID) ||
+                       (dy > 0 && (flags & NG_TILE_PLATFORM) && (edge & 15) == 0)) {
+                want = (dy > 0) ? NG_COLL_BOTTOM : NG_COLL_TOP;
+            } else {
+                want_y = next;
+            }
+        }
+        for (int i = 0; i < abs(dx); i++) {
+            int next = want_x + (dx > 0 ? 1 : -1);
+            int edge = next + (dx > 0 ? half_w : -half_w);
+            if (flags_between(edge, want_y - half_h + 2, edge, want_y + half_h - 2) &
+                NG_TILE_SOLID) {
+                want |= (dx > 0) ? NG_COLL_RIGHT : NG_COLL_LEFT;
+                break;
+            }
+            want_x = next;
+        }
+
+        fixed x = FIX(px) + FIX(0.5), y = FIX(py) + FIX(0.5), vx = FIX(dx), vy = FIX(dy);
+        u8 got = NGTilemapResolveAABB(tm, &x, &y, FIX(half_w), FIX(half_h), &vx, &vy);
+        hits += got != NG_COLL_NONE;
+        /* It stops just before the edge of the pixel */
+        int got_x =
+            (dx > 0) ? FIX_INT(x + FIX(half_w)) - half_w : FIX_INT(x - FIX(half_w)) + half_w;
+        int got_y =
+            (dy > 0) ? FIX_INT(y + FIX(half_h)) - half_h : FIX_INT(y - FIX(half_h)) + half_h;
+        if (got != want || got_x != want_x || got_y != want_y ||
+            vx != ((got & (NG_COLL_LEFT | NG_COLL_RIGHT)) ? 0 : FIX(dx)) ||
+            vy != ((got & (NG_COLL_TOP | NG_COLL_BOTTOM)) ? 0 : FIX(dy))) {
+            if (wrong++ < 5)
+                fprintf(stderr, "at %d,%d size %d,%d by %d,%d: got %d %d,%d, want %d %d,%d\n", px,
+                        py, half_w, half_h, dx, dy, got, got_x, got_y, want, want_x, want_y);
+        }
+    }
+    ASSERT_EQ(wrong, 0, "boxes on random maps");
+    ASSERT_EQ(hits > 20000, 1, "enough of them hit something");
+    NGTilemapDestroy(tm);
+}
+
+static void test_zoom_without_multiplying(void) {
+    int wrong = 0;
+    for (int pixels = -20000; pixels < 20000; pixels++)
+        wrong += _NGScalePixels75((s16)pixels) != (s16)((pixels * 192) >> 8);
+    ASSERT_EQ(wrong, 0, "75% of a distance");
+}
+
 int main(void) {
     test_dynamic_arenas();
     test_terrain_collision_and_slopes();
+    test_collision_with_random_maps();
+    test_zoom_without_multiplying();
 
     if (g_failures > 0) {
         fprintf(stderr, "FAILED: %d assertion(s) failed\n", g_failures);

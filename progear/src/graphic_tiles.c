@@ -343,10 +343,21 @@ static scb1_t *put_raw(scb1_t *out, const NGGraphic *g, u16 col) {
 }
 
 /* Tiles of a column of a terrain map used as an ordinary graphic */
-static scb1_t *put_terrain(scb1_t *out, const NGGraphic *g, const MapDecoder *d, u16 col) {
+static scb1_t *put_terrain(scb1_t *out, const NGGraphic *g, MapDecoder *d, u16 col) {
     const u16 *src = g->tilemap16 + col;
+    u8 upper = 0, lower = 0;
+    u16 split = 0xFFFF; /* the offset of the first row below the split */
+    if (g->zone_count) {
+        u8 zone = zone_of(g, (s16)col);
+        upper = zone_palette(g, zone, 0);
+        lower = zone_palette(g, zone, 1);
+        if (g->zone_split_row)
+            split = (u16)NGMulu16(g->zone_split_row, g->src_tiles_w);
+    }
     for (u16 i = 0; i < rows.count; i++) {
-        u32 entry = decode(d, src[rows.offset[i]]);
+        u16 offset = rows.offset[i];
+        d->zone_palette = (offset >= split) ? lower : upper;
+        u32 entry = decode(d, src[offset]);
         *out++ = entry ? (entry ^ g->flip) : 0;
     }
     return out;

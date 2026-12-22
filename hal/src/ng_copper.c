@@ -47,19 +47,45 @@ void NGCopperListInit(NGCopperList *list, NGCopperCmd *buf0, NGCopperCmd *buf1, 
     close_list(list);
 }
 
-void NGCopperBegin(NGCopperList *list, u8 start_line, u8 vb_reset_flags) {
-    if (!list || list->capacity == 0) {
-        return;
-    }
-
-    /* A list that has not been shown yet is replaced. The other one is in use. */
+/* A list that has not been shown yet is replaced. The other one is in use. */
+static void take_back(NGCopperList *list) {
     u16 sr = NGInterruptDisable();
     if (ng_copper_pending && ng_copper_pending == list->buf[list->back_buf ^ 1u]) {
         ng_copper_pending = 0;
         list->back_buf ^= 1u;
     }
     NGInterruptRestore(sr);
+}
 
+/* _vblank takes the list over and starts the timer */
+static void show_back(NGCopperList *list) {
+    u16 sr = NGInterruptDisable();
+    ng_copper_vb_flags = list->vb_reset_flags;
+    ng_copper_pending = list->buf[list->back_buf];
+    NGInterruptRestore(sr);
+    list->back_buf ^= 1u;
+}
+
+NGCopperCmd *NGCopperReopen(NGCopperList *list) {
+    if (!list || list->capacity == 0) {
+        return 0;
+    }
+    take_back(list);
+    return list->buf[list->back_buf];
+}
+
+void NGCopperRecommit(NGCopperList *list) {
+    if (list && list->capacity) {
+        show_back(list);
+    }
+}
+
+void NGCopperBegin(NGCopperList *list, u8 start_line, u8 vb_reset_flags) {
+    if (!list || list->capacity == 0) {
+        return;
+    }
+
+    take_back(list);
     list->vb_reset_flags = vb_reset_flags;
     list->next = list->buf[list->back_buf];
     list->limit = &list->next[list->capacity - 1u]; /* Leaves room for the end */
@@ -89,14 +115,7 @@ void NGCopperCommit(NGCopperList *list) {
     end->val = 0;
     end->wait = 0;
 
-    /* _vblank takes the list over and starts the timer */
-    u16 sr = NGInterruptDisable();
-    ng_copper_vb_flags = list->vb_reset_flags;
-    ng_copper_pending = list->buf[list->back_buf];
-    NGInterruptRestore(sr);
-
-    /* Flip back buffer for next frame's build */
-    list->back_buf ^= 1u;
+    show_back(list);
     close_list(list);
 }
 

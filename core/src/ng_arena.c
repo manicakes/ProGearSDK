@@ -19,6 +19,7 @@ NGArena ng_arena_state;
 NGArena ng_arena_frame;
 
 static u32 arena_total_free;
+static u32 reserved; /* bytes in front of the arenas */
 
 void NGArenaInit(NGArena *arena, void *buffer, u32 size) {
     arena->base = (u8 *)buffer;
@@ -98,15 +99,42 @@ void NGArenaSystemInitPool(void *pool, u32 pool_size, u32 persistent_size, u32 f
     NGArenaInit(&ng_arena_state, base + persistent_size + frame_size, state_size);
 }
 
-void NGArenaSystemConfigure(u32 persistent_size, u32 frame_size) {
+/* All RAM that the program does not use itself */
+static u8 *free_ram(u32 *size) {
 #if defined(__m68k__) && !defined(__CPPCHECK__)
-    unsigned long start = (unsigned long)&__ram_free_start[0];
+    unsigned long start = ((unsigned long)&__ram_free_start[0] + 3UL) & ~3UL;
     unsigned long end = (unsigned long)&__ram_free_end[0];
-    u32 total = (end > start) ? (u32)(end - start) : 0;
-    NGArenaSystemInitPool(__ram_free_start, total, persistent_size, frame_size);
+    *size = (end > start) ? (u32)(end - start) : 0;
+    return (u8 *)start;
 #else
-    NGArenaSystemInitPool(host_ram_pool, (u32)sizeof(host_ram_pool), persistent_size, frame_size);
+    *size = (u32)sizeof(host_ram_pool);
+    return host_ram_pool;
 #endif
+}
+
+void NGArenaSystemConfigure(u32 persistent_size, u32 frame_size) {
+    u32 size;
+    u8 *ram = free_ram(&size);
+    NGArenaSystemInitPool(ram + reserved, size - reserved, persistent_size, frame_size);
+}
+
+void *NGArenaSystemReserve(u32 size) {
+    u32 total;
+    u8 *ram = free_ram(&total);
+    size = (size + 3u) & ~3u;
+    if (size > total - reserved) {
+        NG_LOG("not enough RAM: %lu bytes wanted, %lu left", size, total - reserved);
+        return 0;
+    }
+    u32 *out = (u32 *)(void *)(ram + reserved);
+    reserved += size;
+    for (u32 i = 0; i < size / 4; i++)
+        out[i] = 0;
+    return out;
+}
+
+void NGArenaSystemRelease(void) {
+    reserved = 0;
 }
 
 void NGArenaSystemInit(void) {

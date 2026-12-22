@@ -63,7 +63,7 @@
 /** @name Types and Enums */
 /** @{ */
 
-/** Maximum graphics that can be active simultaneously */
+/** Graphics that can be active at the same time, unless NGEngineInitWith() says more */
 #define NG_GRAPHIC_MAX 64
 
 /** Scale value representing 1.0x (no scaling) */

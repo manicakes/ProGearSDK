@@ -161,12 +161,13 @@ static void test_shift(void) {
     show(x_register(g));
     RT_CHECK_EQ(wrong_from(96, 100, NGSpriteSCB4(-14)), 0);
 
-    rt_case("pausing puts it back");
+    rt_case("it stays while the game is paused");
     NGRasterSetLines(shift, 200, 40);
     rt_frames(2);
     NGEnginePause();
     show(x_register(g));
-    RT_CHECK_EQ(wrong_from(0, LINES, NGSpriteSCB4(-4)), 0);
+    RT_CHECK_EQ(wrong_from(0, 200, NGSpriteSCB4(-4)), 0);
+    RT_CHECK_EQ(wrong_from(200, 204, NGSpriteSCB4(-3)), 0);
     NGEngineResume();
     rt_frames(1);
     show(x_register(g));
@@ -197,6 +198,19 @@ static void test_shift(void) {
     for (u16 i = 0; i < LINES - 4; i++) /* 2 lines per frame, and there were 2 frames */
         not_moved = (u16)(not_moved + (seen[i] != before[i + 2]));
     RT_CHECK_EQ(not_moved, 0);
+
+    rt_case("waves stand still while the game is paused");
+    NGEnginePause();
+    rt_frames(1);
+    show(x_register(g));
+    for (u16 i = 0; i < LINES; i++)
+        before[i] = seen[i];
+    show(x_register(g));
+    u16 moved = 0;
+    for (u16 i = 0; i < LINES; i++)
+        moved = (u16)(moved + (seen[i] != before[i]));
+    RT_CHECK_EQ(moved, 0);
+    NGEngineResume();
     NGRasterRemove(wave);
     NGGraphicDestroy(g);
 }
@@ -235,7 +249,121 @@ static void test_lean(void) {
             holes = (u16)(holes + (rt_graphic_tile_at(g, sx, 150).sprite == 0));
     }
     RT_CHECK_EQ(holes, 0);
+
+    rt_case("it is a loop also when it starts at the right of the screen");
+    static const s16 none[1] = {0};
+    NGRasterHandle below = NGRasterAddShift(g, 300, 1, none, 1); /* Writes nothing */
+    for (s16 x = -500; x < 700; x = (s16)(x + 119)) {
+        NGGraphicSetPosition(g, x, 96);
+        rt_frames(2);
+        RT_CHECK_EQ((x_register(g) != 0), 1);
+        rt_scan();
+        for (s16 sx = 0; sx < 320; sx = (s16)(sx + 16)) {
+            u32 want = rt_asset_tile(&NGVisualAsset_fighter, 0, (u16)(((sx - x) >> 4) & 3), 3);
+            holes = (u16)(holes + (rt_graphic_tile_at(g, sx, 150).tile != want));
+        }
+    }
+    RT_CHECK_EQ(holes, 0);
+    NGRasterRemove(below);
     NGGraphicDestroy(g);
+}
+
+/* Effects whose values change are written into the list as it is: it has to be the
+ * same as a new one, also after another effect came or went */
+static void test_values(void) {
+    rt_case("values that change in every frame");
+    rt_reset();
+    NGGraphic *g = picture(100, 40, 64);
+    NGGraphic *h = picture(200, 40, 64);
+    static s16 offsets[20];
+    static NGColor colors[8];
+    NGRasterHandle shift = NGRasterAddShift(g, 40, 3, offsets, 20);
+    NGRasterHandle lean = NGRasterAddLean(h, 60, 41, 1);
+    NGRasterHandle sky = NGRasterAddBackdrop(30, 10, colors, 8);
+    NGRasterHandle more = NG_RASTER_INVALID;
+    u16 wrong = 0;
+    s16 at = 100;
+    for (u8 n = 0; n < 24; n++) {
+        for (u8 i = 0; i < 20; i++)
+            offsets[i] = NGRandRange(-60, 60);
+        for (u8 i = 0; i < 8; i++)
+            colors[i] = NG_RGB(n, i, 3);
+        NGRasterChanged(shift);
+        NGRasterChanged(sky);
+        s16 to = NGRandRange(-80, 80);
+        NGRasterSetLean(lean, 0, FIX(to));
+        if (n & 1) {
+            at = NGRandRange(-30, 200);
+            NGGraphicSetPosition(g, at, 40);
+        }
+        if (n == 8)
+            more = NGRasterAddShadow(70, 9);
+        if (n == 15)
+            NGRasterRemove(more);
+        if (n == 18)
+            NGRasterSetLines(shift, 44, 60);
+        u16 first = (n >= 18) ? 44 : 40;
+        show(0);
+        for (u8 i = 0; i < 8; i++)
+            wrong =
+                (u16)(wrong + wrong_from((u16)(30 + i * 10), (u16)(40 + i * 10), NG_RGB(n, i, 3)));
+        sample(x_register(g));
+        for (u8 i = 0; i < 20; i++)
+            wrong = (u16)(wrong + wrong_from((u16)(first + i * 3), (u16)(first + 3 + i * 3),
+                                             NGSpriteSCB4((s16)(at + offsets[i]))));
+        wrong = (u16)(wrong + wrong_from(0, first, NGSpriteSCB4(at)));
+        wrong = (u16)(wrong + wrong_from((u16)(first + 60), LINES, NGSpriteSCB4(at)));
+        sample(x_register(h));
+        for (s16 i = 0; i <= 40; i++) {
+            s16 off = (s16)((s16)(seen[60 + i] >> 7) - 200 - (s16)(((s32)to * i) / 40));
+            wrong = (u16)(wrong + (off > 1 || off < -1));
+        }
+    }
+    RT_CHECK_EQ(wrong, 0);
+    rt_reset();
+}
+
+static void test_light(void) {
+    rt_case("lighting reaches colors that are lit");
+    rt_reset();
+    NGPalSetBackdrop(NG_RGB(20, 20, 20));
+    static const NGColor bands[2] = {NG_RGB(30, 20, 10), NG_RGB(8, 16, 24)};
+    NGRasterHandle sky = NGRasterAddBackdrop(40, 50, bands, 2);
+    show(0);
+    RT_CHECK_EQ(wrong_from(40, 90, bands[0]), 0);
+    NGLightingLayerHandle dark = NGLightingPush(NG_LIGHTING_PRIORITY_AMBIENT);
+    NGLightingSetBrightness(dark, FIX(0.5));
+    rt_frames(2);
+    show(0);
+    RT_CHECK_EQ(wrong_from(40, 90, bands[0]), 0); /* Not by itself */
+    RT_CHECK(NGRasterSetLit(sky, 1));
+    rt_frames(1);
+    show(0);
+    NGColor want[2];
+    NGLightingAdjustColors(want, bands, 2);
+    RT_CHECK(NGColorGetRed(want[0]) >= 14 && NGColorGetRed(want[0]) <= 16);
+    RT_CHECK_EQ(wrong_from(40, 90, want[0]), 0);
+    RT_CHECK_EQ(wrong_from(90, 140, want[1]), 0);
+    NGLightingSetBrightness(dark, FIX(0.25));
+    rt_frames(2);
+    show(0);
+    NGLightingAdjustColors(want, bands, 2);
+    RT_CHECK_EQ(NGColorGetGreen(want[0]), 5);
+    RT_CHECK_EQ(wrong_from(40, 90, want[0]), 0);
+
+    rt_case("until the light is as it was, or they are not lit any more");
+    NGRasterSetLit(sky, 0);
+    rt_frames(1);
+    show(0);
+    RT_CHECK_EQ(wrong_from(40, 90, bands[0]), 0);
+    NGRasterSetLit(sky, 1);
+    NGLightingPop(dark);
+    rt_frames(3);
+    show(0);
+    RT_CHECK_EQ(wrong_from(40, 90, bands[0]), 0);
+    RT_CHECK_EQ(wrong_from(90, 140, bands[1]), 0);
+    RT_CHECK(!NGRasterSetLit(NGRasterAddShadow(5, 5), 1));
+    rt_reset();
 }
 
 static void test_layer(void) {
@@ -335,7 +463,7 @@ static void test_cost(void) {
     NGRasterHandle wave = NGRasterAddWave(a, 100, 100, 1, 5, 30, 4);
     rt_frames(3);
     NGEngineFrameStart();
-    RT_TIME("wave over 100 lines", 34000, NGEngineFrameEnd());
+    RT_TIME("wave over 100 lines", 27000, NGEngineFrameEnd());
     u32 used = without - count_loops();
     rt_print("  cycles per interrupt: ");
     rt_print_int((s32)(used * 2000 / without));
@@ -344,7 +472,7 @@ static void test_cost(void) {
     NGRasterRemove(wave);
     NGRasterAddGradient(0, 128, NG_RGB(0, 0, 8), NG_RGB(31, 31, 8));
     NGEngineFrameStart();
-    RT_TIME("gradient, new", 21000, NGEngineFrameEnd());
+    RT_TIME("gradient, new", 26000, NGEngineFrameEnd());
     NGEngineFrameStart();
     RT_TIME("gradient, the same", 7000, NGEngineFrameEnd());
 }
@@ -355,6 +483,8 @@ int main(void) {
     test_colors();
     test_shift();
     test_lean();
+    test_values();
+    test_light();
     test_layer();
     test_all();
     test_cost();

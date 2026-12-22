@@ -9,6 +9,7 @@
 #include <engine.h>
 #include <graphic.h>
 
+#include "graphic_internal.h"
 #include "sdk_internal.h"
 
 typedef struct {
@@ -32,6 +33,10 @@ typedef struct {
     u8 active;
     u8 gen;
     u8 moved; /* Has to be placed again even if the camera stands still */
+
+    /* What layer_scale() makes of the camera's scale, now and later */
+    u16 camera_scale, camera_plan; /* 0 = has to be computed */
+    u16 scale, plan_scale;
 
     NGGraphic *graphic;
 } Parallax;
@@ -108,7 +113,13 @@ static void sync_parallax_graphic(Parallax *p, const NGCameraView *view) {
                                      p->shake_scale) -
                       p->offset_y);
 
-    u16 scale = layer_scale(p, view->scale);
+    if (p->camera_scale != view->scale || p->camera_plan != view->plan_scale) {
+        p->camera_scale = view->scale;
+        p->camera_plan = view->plan_scale;
+        p->scale = layer_scale(p, view->scale);
+        p->plan_scale = layer_scale(p, view->plan_scale);
+    }
+    u16 scale = p->scale;
     s16 screen_x = 0;
     if (p->width == NG_PARALLAX_WIDTH_INFINITE)
         NGGraphicSetSourceOffset(p->graphic, off_x, 0);
@@ -117,7 +128,7 @@ static void sync_parallax_graphic(Parallax *p, const NGCameraView *view) {
 
     NGGraphicSetPosition(p->graphic, screen_x, _NGScalePixels((s16)-off_y, scale));
     NGGraphicSetScale(p->graphic, scale);
-    _NGGraphicPlanScale(p->graphic, layer_scale(p, view->plan_scale));
+    _NGGraphicPlanScale(p->graphic, p->plan_scale);
 }
 
 NGParallaxHandle NGParallaxCreate(const NGVisualAsset *asset, u16 width, u16 height,
@@ -160,11 +171,12 @@ NGParallaxHandle NGParallaxCreate(const NGVisualAsset *asset, u16 width, u16 hei
 
     p->asset = asset;
     p->width = width;
-    p->height = height;
+    p->height = disp_h;
     p->parallax_x = parallax_x;
     p->parallax_y = parallax_y;
     p->shake_scale = parallax_x;
     p->zoom_scale = FIX_ONE;
+    p->camera_scale = 0;
     p->scroll_vel_x = 0;
     p->scroll_vel_y = 0;
     p->scroll_x = 0;
@@ -298,6 +310,7 @@ void NGParallaxSetZoomScale(NGParallaxHandle handle, fixed zoom_scale) {
     if (!p)
         return;
     p->zoom_scale = zoom_scale;
+    p->camera_scale = 0;
     p->moved = 1;
 }
 
@@ -313,6 +326,14 @@ void NGParallaxSetVisible(NGParallaxHandle handle, u8 visible) {
     }
 }
 
+void NGParallaxSetHeight(NGParallaxHandle handle, u16 height) {
+    Parallax *p = resolve_parallax(handle);
+    if (!p || p->height == height)
+        return;
+    p->height = height;
+    NGGraphicSetSize(p->graphic, p->graphic->display_width, height);
+}
+
 void NGParallaxSetPalette(NGParallaxHandle handle, u8 palette) {
     Parallax *p = resolve_parallax(handle);
     if (!p)
@@ -326,6 +347,19 @@ void NGParallaxSetPalette(NGParallaxHandle handle, u8 palette) {
 struct NGGraphic *NGParallaxGetGraphic(NGParallaxHandle handle) {
     Parallax *p = resolve_parallax(handle);
     return p ? p->graphic : NULL;
+}
+
+/* The picture repeats, so the way it went does too. Returns whether it moved by a pixel */
+static inline u8 drift_by(fixed *scroll, fixed velocity, u16 size) {
+    fixed period = (fixed)((u32)size << 16);
+    fixed now = *scroll + velocity;
+    if (now >= period)
+        now -= period;
+    else if (now <= -period)
+        now += period;
+    u8 moved = FIX_INT(now) != FIX_INT(*scroll);
+    *scroll = now;
+    return moved;
 }
 
 void _NGParallaxSyncGraphics(void) {
@@ -345,32 +379,17 @@ void _NGParallaxSyncGraphics(void) {
 
     u8 drift = !NGEngineIsPaused();
 
-    for (u8 i = 0; i < parallax_high_water; i++) {
-        Parallax *p = &parallax_layers[i];
-        if (p->active && p->in_scene) {
-            if (drift && (p->scroll_vel_x | p->scroll_vel_y)) {
+    Parallax *p = parallax_layers;
+    for (u8 i = parallax_high_water; i > 0; i--, p++) {
+        if (!p->in_scene)
+            continue;
+        if (drift) {
+            if (p->scroll_vel_x && drift_by(&p->scroll_x, p->scroll_vel_x, p->asset->width_pixels))
                 p->moved = 1;
-                p->scroll_x += p->scroll_vel_x;
-                p->scroll_y += p->scroll_vel_y;
-                if (p->asset) {
-                    fixed period_x = FIX(p->asset->width_pixels);
-                    if (period_x > 0) {
-                        if (p->scroll_x >= period_x)
-                            p->scroll_x -= period_x;
-                        else if (p->scroll_x <= -period_x)
-                            p->scroll_x += period_x;
-                    }
-                    fixed period_y = FIX(p->asset->height_pixels);
-                    if (period_y > 0) {
-                        if (p->scroll_y >= period_y)
-                            p->scroll_y -= period_y;
-                        else if (p->scroll_y <= -period_y)
-                            p->scroll_y += period_y;
-                    }
-                }
-            }
-            if (camera_moved || p->moved)
-                sync_parallax_graphic(p, &view);
+            if (p->scroll_vel_y && drift_by(&p->scroll_y, p->scroll_vel_y, p->asset->height_pixels))
+                p->moved = 1;
         }
+        if (p->visible && (camera_moved || p->moved))
+            sync_parallax_graphic(p, &view);
     }
 }

@@ -107,6 +107,17 @@ static inline void NGVramQPut(u16 addr, u16 value) {
     p[2] = value;
 }
 
+/** Queue two single words, which is faster than one after the other. */
+static inline void NGVramQPut2(u16 addr, u16 value, u16 addr2, u16 value2) {
+    u16 *p = _NGVramQReserve(6);
+    p[0] = 0;
+    p[1] = addr;
+    p[2] = value;
+    p[3] = 0;
+    p[4] = addr2;
+    p[5] = value2;
+}
+
 /**
  * Queue a run of words. The caller must fill in all of them before queueing
  * anything else.

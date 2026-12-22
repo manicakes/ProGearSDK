@@ -361,7 +361,7 @@ void NGVerletUpdate(NGVerletChain *chain) {
         n->y = (s16)(n->y + vy + gy);
     }
 
-    /* 2. Distance constraint relaxation using fast octagonal + 1 Newton step */
+    /* 2. Distance constraint relaxation */
     s16 target_len = chain->seg_len;
     u8 iters = chain->iterations;
     if (iters == 0) {
@@ -381,20 +381,15 @@ void NGVerletUpdate(NGVerletChain *chain) {
             u16 hi = (adx >= ady) ? adx : ady;
             u16 lo = (adx >= ady) ? ady : adx;
 
-            /* Fast octagonal distance estimate (~3% error), refined by 1 Newton step */
-            u16 d0 = (u16)(hi + (((u16)(lo + (lo << 1))) >> 3));
-            if (d0 < 2) {
+            /* The distance: a polygon of 16 sides instead of a circle, 1% too long to
+             * 3% too short */
+            u16 dist = (u16)(hi + (lo >> 3));
+            u16 steep = (u16)(hi - (hi >> 3) + (lo >> 1));
+            if (steep > dist)
+                dist = steep;
+            if (dist < 2) {
                 b->y = (s16)(a->y + target_len);
                 continue;
-            }
-            u32 d_sq = NGMulu16(adx, adx) + NGMulu16(ady, ady);
-            u16 q_nr, r_nr;
-            /* Guard DIVU.W overflow: d_sq / d0 < 65536 whenever d0 >= hi >= 1 */
-            NG_DIVU16(d_sq, d0, q_nr, r_nr);
-            (void)r_nr;
-            u16 dist = (u16)((d0 + q_nr) >> 1);
-            if (dist < 2) {
-                dist = 2;
             }
 
             /* Correction factor in 8.8 signed fixed: ((dist - target_len) << 8) / dist */

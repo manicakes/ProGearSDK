@@ -120,6 +120,7 @@ typedef struct NGPhysWorld {
 
     NGBody bodies[NG_PHYS_MAX_BODIES]; /**< Body pool */
     u8 order[NG_PHYS_MAX_BODIES];      /**< Body indices from left to right (internal) */
+    u8 body_end;                       /**< No body from this index on is in use (internal) */
 } NGPhysWorld;
 
 /** World handle */

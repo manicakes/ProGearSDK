@@ -348,6 +348,16 @@ void NGLightingFadeTint(NGLightingLayerHandle handle, s8 r, s8 g, s8 b, u16 fram
 void NGLightingUpdate(void);
 
 /**
+ * Adjust colors that are in no palette as the layers adjust the palettes: for a raster
+ * effect of your own, for example. Pre-baked presets have no influence.
+ *
+ * @param out    Where they go, may be the same array
+ * @param colors The colors
+ * @param count  How many
+ */
+void NGLightingAdjustColors(NGColor *out, const NGColor *colors, u16 count);
+
+/**
  * Write all palettes again. Only needed after something else has written to
  * palette RAM (through NGPalGetPtr(), for example).
  */

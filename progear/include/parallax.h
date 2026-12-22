@@ -91,6 +91,15 @@ void NGParallaxDestroy(NGParallaxHandle parallax);
 /** Set base screen offset (measured cleanly from world origin, no anchor drift). */
 void NGParallaxSetOffset(NGParallaxHandle parallax, s16 offset_x, s16 offset_y);
 
+/**
+ * Set how much of the picture is displayed, from its upper edge on.
+ *
+ * Cuts away what other layers hide, for example when mountains sink behind the
+ * sea, so that it does not count for the 96 sprites that a line can have. Costs as
+ * much as a new layer, so do it in steps of 16 pixels.
+ */
+void NGParallaxSetHeight(NGParallaxHandle parallax, u16 height);
+
 /** Set Z-order within layer. */
 void NGParallaxSetZ(NGParallaxHandle parallax, u8 z);
 

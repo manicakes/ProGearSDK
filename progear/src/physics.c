@@ -43,6 +43,7 @@ void NGPhysWorldInit(NGPhysWorldHandle world) {
         world->bodies[j].serial++;
         world->order[j] = j;
     }
+    world->body_end = 0;
 }
 
 NGPhysWorldHandle NGPhysWorldCreate(void) {
@@ -100,6 +101,7 @@ void NGPhysWorldReset(NGPhysWorldHandle world) {
     for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
         world->bodies[i].active = 0;
     }
+    world->body_end = 0;
 }
 
 static u8 test_circle_circle(NGBody *a, NGBody *b, NGCollision *out) {
@@ -416,16 +418,17 @@ typedef struct {
  * Bodies move little from one frame to the next, so the order of the previous
  * frame is nearly right and the insertion sort hardly has to move anything.
  */
-static u8 collect_extents(NGPhysWorld *world, Extent *extents) {
+static u8 collect_extents(NGPhysWorld *world, u8 active, Extent *extents) {
     u8 count = 0;
-    u8 idle = NG_PHYS_MAX_BODIES;
+    u8 idle = 0;
     u8 idle_order[NG_PHYS_MAX_BODIES];
 
-    for (u8 i = 0; i < NG_PHYS_MAX_BODIES; i++) {
+    /* What follows the last active body stays as it is */
+    for (u8 i = 0; count < active; i++) {
         u8 index = world->order[i];
         NGBody *body = &world->bodies[index];
         if (!body->active) {
-            idle_order[--idle] = index;
+            idle_order[idle++] = index;
             continue;
         }
 
@@ -452,14 +455,15 @@ static u8 collect_extents(NGPhysWorld *world, Extent *extents) {
 
     for (u8 i = 0; i < count; i++)
         world->order[i] = extents[i].index;
-    for (u8 i = count; i < NG_PHYS_MAX_BODIES; i++)
-        world->order[i] = idle_order[i];
+    for (u8 i = 0; i < idle; i++)
+        world->order[count + i] = idle_order[i];
     return count;
 }
 
-static void collide_bodies(NGPhysWorld *world, NGCollisionCallback callback, void *callback_data) {
+static void collide_bodies(NGPhysWorld *world, u8 active, NGCollisionCallback callback,
+                           void *callback_data) {
     Extent extents[NG_PHYS_MAX_BODIES];
-    const Extent *end = &extents[collect_extents(world, extents)];
+    const Extent *end = &extents[collect_extents(world, active, extents)];
 
     for (const Extent *a = extents; a < end; a++) {
         s16 right = a->right, top = a->top, bottom = a->bottom;
@@ -489,10 +493,15 @@ void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, vo
     if (!world)
         return;
 
-    for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
-        NGBody *body = &world->bodies[i];
+    while (world->body_end && !world->bodies[world->body_end - 1].active)
+        world->body_end--;
+
+    u8 active = 0;
+    NGBody *end = &world->bodies[world->body_end];
+    for (NGBody *body = world->bodies; body != end; body++) {
         if (!body->active)
             continue;
+        active++;
         if (body->flags & NG_BODY_STATIC)
             continue;
 
@@ -527,12 +536,14 @@ void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, vo
         }
     }
 
-    collide_bodies(world, callback, callback_data);
+    if (active > 1)
+        collide_bodies(world, active, callback, callback_data);
 
-    for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
-        if (!world->bodies[i].active)
-            continue;
-        handle_bounds(world, &world->bodies[i]);
+    if (!world->bounds_enabled)
+        return;
+    for (NGBody *body = world->bodies; body != end; body++) {
+        if (body->active)
+            handle_bounds(world, body);
     }
 }
 
@@ -544,6 +555,8 @@ static NGBody *alloc_body(NGPhysWorldHandle world) {
         if (!world->bodies[i].active) {
             NGBody *body = &world->bodies[i];
             body->active = 1;
+            if (i >= world->body_end)
+                world->body_end = (u8)(i + 1);
             body->flags = 0;
             body->pos = (NGVec2){0, 0};
             body->vel = (NGVec2){0, 0};

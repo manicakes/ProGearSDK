@@ -54,9 +54,9 @@ The **Camera** is your viewport into the scene—a 320x224 window that determine
 
 ### Limits
 
-A frame can have 64 actors, 381 sprites, and 96 sprites on a line. A sprite is 16
-pixels wide, so a 64 pixel wide actor takes 4 of each. Whatever is outside the
-camera takes none.
+There is room for 64 actors, or up to 128 with `NGEngineInitWith()`. A frame can have
+381 sprites, and 96 sprites on a line. A sprite is 16 pixels wide, so a 64 pixel wide
+actor takes 4 of each. Whatever is outside the camera takes none.
 
 ### How They Work Together
 
@@ -124,6 +124,7 @@ Every function is documented in the headers in `include/`.
 
 ```c
 NGEngineInit()              // Initialize all subsystems
+NGEngineInitWith(limits)    // The same, for more or fewer actors than by default
 NGEngineFrameStart()        // Wait for VBlank, upload what changed, read the controllers
 NGEngineFrameEnd()          // Animate, move the camera, work out what changed on screen
 NGEngineSetFrameInterval(2) // 30 frames per second

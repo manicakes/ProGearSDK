@@ -26,13 +26,16 @@
  * ## What it costs
  *
  * Each step of an effect takes about 330 cycles in the interrupt while the picture
- * is drawn, and 230 more to build when something about it changes. That is 14% of
- * the CPU for a wave over 100 lines in steps of 2, and 10% for a gradient over the
- * whole screen, which has 56 steps.
+ * is drawn. When its values change, as those of a wave do in every frame, writing them
+ * takes 150 more, and 230 when lines or effects come and go. That is 12% of the CPU for
+ * a wave over 100 lines in steps of 2, and 10% for a gradient over the whole screen,
+ * which has 56 steps.
  *
  * The first two writes of a line are done before it begins. Each further one shows
  * about 40 pixels later, so do not put many effects on the same lines. A layer
  * that scrolls endlessly can take two writes.
+ *
+ * While the game is paused, the effects stay on screen but do not move.
  *
  * Effects belong to a scene. NGSceneReset() and screen changes remove them. Do not
  * use lists of your own (NGCopperCommit()) at the same time.
@@ -110,8 +113,8 @@ NGRasterHandle NGRasterAddBackdrop(s16 first, u8 step, const NGColor *colors, u8
  * Change one color of a palette every few lines: more colors for a large picture,
  * for example, or water that gets darker further down.
  *
- * Lighting does not reach these colors, so leave the palette out with
- * NGLightingExcludePalette() if you use both.
+ * Lighting does not reach these colors by itself: call NGRasterSetLit(), or leave the
+ * palette out with NGLightingExcludePalette() if you use both.
  *
  * @param palette Palette
  * @param index   Color in it (1-15)
@@ -131,6 +134,18 @@ NGRasterHandle NGRasterAddShadow(s16 first, u16 lines);
  * NGPalSetBank(1) and the NGPal functions, as long as nothing is on screen.
  */
 NGRasterHandle NGRasterAddPalBank(s16 first, u16 lines);
+
+/**
+ * Let lighting reach the colors of an effect: they get darker, tinted and flash
+ * like the palettes. The effect needs more CPU time in the frames of a fade.
+ *
+ * Pre-baked presets have no influence, because they know the colors of palettes only.
+ *
+ * @param effect Effect that changes the backdrop or a color, with at most 64 colors
+ * @param lit    1 = with lighting, 0 = the colors as they are (default)
+ * @return 1, or 0 if the effect has no colors or too many
+ */
+u8 NGRasterSetLit(NGRasterHandle effect, u8 lit);
 /** @} */
 
 /** @name Line Scrolling */
@@ -172,6 +187,10 @@ void NGRasterSetLean(NGRasterHandle effect, fixed top, fixed bottom);
 
 /**
  * Shift a graphic by your own table.
+ *
+ * A graphic that is exactly 512 pixels wide is a loop, as with the other effects that
+ * move lines: it fills the screen whatever the offsets are. So a sea or a road can scroll
+ * without an end, each line at the speed of its distance.
  *
  * @param graphic Graphic to shift
  * @param first   First line on screen

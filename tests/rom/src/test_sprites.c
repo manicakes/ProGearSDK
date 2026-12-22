@@ -259,20 +259,24 @@ static void test_batch(void) {
 }
 
 /* Random changes, compared with what each actor should show */
-static void test_random(void) {
+static void test_random(u8 full) {
     enum { COUNT = 24 };
     static NGActorHandle a[COUNT];
     static u8 kind[COUNT];
     static u16 frame[COUNT];
     static u8 z[COUNT];
 
-    rt_case("random changes");
+    rt_case(full ? "random changes with too few sprites" : "random changes");
     rt_reset();
+    NGSpriteBands bands = {.background = 42, .world = 42, .entity = 24, .batch = 30, .ui = 22};
+    if (full)
+        NGGraphicSetBands(&bands);
     NGRandSeed(12345);
     for (u8 i = 0; i < COUNT; i++)
         a[i] = NG_ACTOR_INVALID;
 
     s16 wrong_tile = 0, wrong_order = 0, missing = 0;
+    u16 wrong_count = 0;
     for (u16 step = 0; step < 150; step++) {
         for (u8 n = 0; n < 6; n++) {
             u8 i = (u8)NGRandRange(0, COUNT - 1);
@@ -306,11 +310,21 @@ static void test_random(void) {
         }
         rt_frames(4); /* frames may arrive later than the rest */
         rt_scan();
+        u8 without = 0;
+        u16 used = 0;
         for (u8 i = 0; i < COUNT; i++) {
             if (a[i] == NG_ACTOR_INVALID)
                 continue;
             const NGVisualAsset *asset = kind[i] ? &NGVisualAsset_fighter : &NGVisualAsset_ball;
             s16 x = FIX_INT(NGActorGetX(a[i])), y = FIX_INT(NGActorGetY(a[i]));
+            u16 first = first_sprite(a[i]);
+            u8 on =
+                x < 320 && x + asset->width_pixels > 0 && y < 224 && y + asset->height_pixels > 0;
+            used = (u16)(used + (first ? asset->width_tiles : 0));
+            if (full && on && !first) {
+                without++;
+                continue;
+            }
             for (u16 row = 0; row < asset->height_tiles; row++) {
                 for (u16 col = 0; col < asset->width_tiles; col++) {
                     s16 sx = (s16)(x + col * 16 + 5), sy = (s16)(y + row * 16 + 5);
@@ -321,9 +335,6 @@ static void test_random(void) {
                         wrong_tile++;
                 }
             }
-            u16 first = first_sprite(a[i]);
-            u8 on =
-                x < 320 && x + asset->width_pixels > 0 && y < 224 && y + asset->height_pixels > 0;
             if (on != (first != 0))
                 missing++;
             for (u8 j = 0; j < COUNT; j++) {
@@ -331,10 +342,15 @@ static void test_random(void) {
                     wrong_order++;
             }
         }
+        wrong_count = (u16)(wrong_count + (without != NGGraphicGetDropped()));
+        /* A fighter has four columns, so three may be left over */
+        wrong_count = (u16)(wrong_count + (without && used + 3 < 24));
     }
+    RT_CHECK_EQ(wrong_count, 0);
     RT_CHECK_EQ(wrong_tile, 0);
     RT_CHECK_EQ(wrong_order, 0);
     RT_CHECK_EQ(missing, 0);
+    NGGraphicSetBands(NULL);
 }
 
 /* Y counts 512 lines, so the top of a tall graphic comes back at the bottom of
@@ -453,7 +469,8 @@ int main(void) {
     test_edges();
     test_shrink();
     test_batch();
-    test_random();
+    test_random(0);
+    test_random(1);
     test_tall();
     test_flicker();
     rt_done();
