@@ -10,8 +10,10 @@
 #include <ng_sprite.h>
 
 /* From the timer's reload at the start of VBlank to the first line (39 lines and
- * a bit less), minus the time from the interrupt to the first write */
-#define LATENCY_TICKS 26u
+ * a bit less), minus the time from the interrupt to the first write. Depends on every
+ * instruction of _timer in crt0.s before that write: tests/rom/src/test_irq.c checks it.
+ * Writes come up to 12 pixels later when the interrupt has to wait for the program. */
+#define LATENCY_TICKS 22u
 
 /* The first two waits are the same in every list, as the timer is loaded with
  * the first one before the list for the next picture is known. They only have to

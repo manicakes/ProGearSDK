@@ -50,7 +50,7 @@ static void test_copper(void) {
     rt_watch(0x401FE2);
 
     rt_case("commands run just before the line they are for");
-    for (u8 line = 0; line < 187; line = (u8)(line + 37)) {
+    for (u8 line = 0; line < 224; line++) {
         RT_CHECK_EQ(copper_write(line, 0, 0), line);
         rt_watch_beam("write before the line", (s16)(line - 1), 350, 14);
     }

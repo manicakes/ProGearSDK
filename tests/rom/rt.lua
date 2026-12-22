@@ -14,6 +14,7 @@ local CPU_HZ, PIXEL_HZ, LINE_PIXELS, LINES, FIRST_LINE = 12e6, 6e6, 384, 264, 16
 local line, frame, failed, finished = "", 0, false, false
 local mark_start, mark_end = 0, 0
 local watch_tap, watched = nil, nil
+local beam_names = {}
 expect, expect_frames = nil, nil         -- text that ends the test: it did what it should
 taps = {}                                -- global: a collected tap stops firing
 
@@ -56,9 +57,13 @@ local function command(text)
     if at then
         local px = watched and watched - ((tonumber(at) + FIRST_LINE) * LINE_PIXELS + tonumber(first))
         local bad = not px or px < 0 or px > tonumber(tolerance)
-        out(string.format("  beam %-34s line %s + %s%s", name, at,
-            px and string.format("%d pixels", px + tonumber(first)) or "(no write)",
-            bad and string.format("  FAIL not within %s..%d", first, first + tolerance) or ""))
+        -- One line of output is enough for a check that is made in many places
+        if bad or not beam_names[name] then
+            out(string.format("  beam %-34s line %s + %s%s", name, at,
+                px and string.format("%d pixels", px + tonumber(first)) or "(no write)",
+                bad and string.format("  FAIL not within %s..%d", first, first + tolerance) or ""))
+        end
+        beam_names[name] = true
         failed = failed or bad
         watched = nil
         return
@@ -152,7 +157,7 @@ local inputs = {}
 if press then
     local buttons = { A = "P1 A", B = "P1 B", C = "P1 C", D = "P1 D",
                       U = "P1 Up", J = "P1 Down", L = "P1 Left", R = "P1 Right",
-                      S = "1 Player Start" }
+                      S = "1 Player Start", N = "Coin 1" }
     local function field(name)
         for _, port in pairs(machine.ioport.ports) do
             if port.fields[name] then return port.fields[name] end

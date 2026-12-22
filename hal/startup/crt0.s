@@ -317,6 +317,7 @@ _vb_copper_done:
 | Used for raster effects (mid-frame register changes)
 | ============================================================================
 _timer:
+    | The time up to the first write is part of LATENCY_TICKS in ng_copper.c
     movem.l %d0/%a0-%a1, -(%sp)
     move.w  #2, 0x3C000C        | Acknowledge timer interrupt
 
