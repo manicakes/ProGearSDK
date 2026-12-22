@@ -27,21 +27,7 @@ void NGFixPut(u8 x, u8 y, u16 tile, u8 palette) {
 }
 
 void NGFixClear(u8 x, u8 y, u8 w, u8 h) {
-    NG_VRAM_DECLARE_BASE();
-
-    for (u8 row = 0; row < h && (y + row) < NG_FIX_HEIGHT; row++) {
-        u16 sr = NGInterruptDisable();
-        NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + (y + row), 32);
-        /* Use optimized DBF loop for clearing columns */
-        if (w > 0) {
-            u8 count = w;
-            if ((x + w) > NG_FIX_WIDTH)
-                count = NG_FIX_WIDTH - x;
-            NG_VRAM_CLEAR_FAST(count);
-        }
-        NG_VRAM_SET_MOD_FAST(1);
-        NGInterruptRestore(sr);
-    }
+    NGFixFill(x, y, w, h, 0, 0);
 }
 
 void NGFixClearAll(void) {
@@ -153,13 +139,6 @@ u16 NGTextGetFont(void) {
     return font_base;
 }
 
-static u8 str_len(const char *str) {
-    u8 len = 0;
-    while (*str++)
-        len++;
-    return len;
-}
-
 static u8 calc_x(NGFixLayout layout, u8 text_len) {
     s16 x;
     switch (layout.h_align) {
@@ -202,6 +181,13 @@ static u8 calc_y(NGFixLayout layout) {
     if (y >= NG_FIX_HEIGHT)
         y = NG_FIX_HEIGHT - 1;
     return (u8)y;
+}
+
+static u8 str_len(const char *str) {
+    u8 len = 0;
+    while (*str++ && len < 0xFF)
+        len++;
+    return len;
 }
 
 void NGTextPrint(NGFixLayout layout, u8 palette, const char *str) {
@@ -307,87 +293,120 @@ static u8 int_to_str(s32 value, char *buf, u8 base, u8 is_signed) {
     return len;
 }
 
-static char *emit_padded_str(char *out, char *end, const char *str, u8 len, char pad_char,
-                             u8 width) {
-    while (len < width && out < end) {
-        *out++ = pad_char;
-        width--;
+/* Where formatted text goes. Counts on when the buffer is full. */
+typedef struct {
+    char *out;
+    char *end;
+} Output;
+
+static void emit(Output *o, char c) {
+    if (o->out < o->end)
+        *o->out++ = c;
+}
+
+static void emit_field(Output *o, const char *str, u8 width, u8 zeros, u8 left) {
+    u8 len = str_len(str);
+    if (zeros && !left) {
+        if (*str == '-') {
+            emit(o, *str++); /* the sign comes before the zeros */
+            len--;
+            if (width)
+                width--;
+        }
+        for (; width > len; width--)
+            emit(o, '0');
     }
-    while (*str && out < end)
-        *out++ = *str++;
-    return out;
+    if (!left) {
+        for (; width > len; width--)
+            emit(o, ' ');
+    }
+    while (*str)
+        emit(o, *str++);
+    for (; width > len; width--)
+        emit(o, ' ');
+}
+
+u16 NGTextFormatV(char *buf, u16 size, const char *fmt, va_list args) {
+    if (size == 0)
+        return 0;
+    Output o = {buf, buf + size - 1};
+
+    while (*fmt) {
+        if (*fmt != '%') {
+            emit(&o, *fmt++);
+            continue;
+        }
+        fmt++;
+
+        u8 zeros = 0, left = 0;
+        for (;; fmt++) {
+            if (*fmt == '0')
+                zeros = 1;
+            else if (*fmt == '-')
+                left = 1;
+            else
+                break;
+        }
+        u8 width = 0;
+        while (*fmt >= '0' && *fmt <= '9')
+            width = (u8)(width * 10 + (*fmt++ - '0'));
+        while (*fmt == 'l' || *fmt == 'h')
+            fmt++; /* int and long are the same size, and short is passed as int */
+
+        char tmp[12];
+        const char *text = tmp;
+        switch (*fmt) {
+            case 'd':
+            case 'i':
+                int_to_str(va_arg(args, s32), tmp, 10, 1);
+                break;
+            case 'u':
+                int_to_str(va_arg(args, s32), tmp, 10, 0);
+                break;
+            case 'x':
+            case 'X':
+                int_to_str(va_arg(args, s32), tmp, 16, 0);
+                break;
+            case 's':
+                text = va_arg(args, const char *);
+                if (!text)
+                    text = "";
+                zeros = 0;
+                break;
+            case 'c':
+                tmp[0] = (char)va_arg(args, int);
+                tmp[1] = '\0';
+                zeros = 0;
+                break;
+            case '\0':
+                continue; /* a lone % at the end */
+            default:
+                tmp[0] = *fmt;
+                tmp[1] = '\0';
+                break;
+        }
+        fmt++;
+        emit_field(&o, text, width, zeros, left);
+    }
+
+    *o.out = '\0';
+    return (u16)(o.out - buf);
+}
+
+u16 NGTextFormat(char *buf, u16 size, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    u16 length = NGTextFormatV(buf, size, fmt, args);
+    va_end(args);
+    return length;
 }
 
 void NGTextPrintf(NGFixLayout layout, u8 palette, const char *fmt, ...) {
-    char buf[128];
-    char *out = buf;
-    char *end = buf + sizeof(buf) - 1;
-
+    char buf[NG_FIX_WIDTH * 2];
     va_list args;
     va_start(args, fmt);
-
-    while (*fmt && out < end) {
-        if (*fmt != '%') {
-            *out++ = *fmt++;
-            continue;
-        }
-
-        fmt++;
-
-        char pad_char = ' ';
-        u8 width = 0;
-
-        if (*fmt == '0') {
-            pad_char = '0';
-            fmt++;
-        }
-        while (*fmt >= '0' && *fmt <= '9') {
-            width = (u8)(width * 10 + (*fmt - '0'));
-            fmt++;
-        }
-
-        switch (*fmt) {
-            case 'd':
-            case 'i': {
-                char tmp[12];
-                u8 len = int_to_str(va_arg(args, s32), tmp, 10, 1);
-                out = emit_padded_str(out, end, tmp, len, pad_char, width);
-                break;
-            }
-            case 'u': {
-                char tmp[12];
-                u8 len = int_to_str(va_arg(args, u32), tmp, 10, 0);
-                out = emit_padded_str(out, end, tmp, len, pad_char, width);
-                break;
-            }
-            case 'x':
-            case 'X': {
-                char tmp[12];
-                u8 len = int_to_str(va_arg(args, u32), tmp, 16, 0);
-                out = emit_padded_str(out, end, tmp, len, pad_char, width);
-                break;
-            }
-            case 's': {
-                const char *s = va_arg(args, const char *);
-                if (s)
-                    while (*s && out < end)
-                        *out++ = *s++;
-                break;
-            }
-            case 'c':
-                *out++ = (char)va_arg(args, int);
-                break;
-            case '%':
-                *out++ = '%';
-                break;
-            default:
-                break;
-        }
-        fmt++;
-    }
-
+    NGTextFormatV(buf, sizeof(buf), fmt, args);
     va_end(args);
-    *out = '\0';
 
     NGTextPrint(layout, palette, buf);
 }
@@ -412,6 +431,7 @@ void NGFixPrintU16(u8 x, u8 y, u8 palette, u16 value, u8 min_digits) {
     }
 
     u16 pal = (u16)palette << 12;
+    u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
     NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + y, 32);
 
@@ -421,6 +441,7 @@ void NGFixPrintU16(u8 x, u8 y, u8 palette, u16 value, u8 min_digits) {
     }
 
     NG_VRAM_SET_MOD_FAST(1);
+    NGInterruptRestore(sr);
 }
 
 void NGFixPrintS16(u8 x, u8 y, u8 palette, s16 value) {

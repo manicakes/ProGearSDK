@@ -30,6 +30,7 @@
 
 #define MENU_BLINK_COUNT  3
 #define MENU_BLINK_FRAMES 4
+#define MENU_DIM_FRAMES   8
 
 #define CURSOR_BOUNCE_SPEED     3
 #define CURSOR_BOUNCE_AMPLITUDE 2
@@ -56,6 +57,7 @@ typedef struct NGMenu {
     u8 item_count;
 
     u8 selection;
+    u8 selection_lost; /* The items were replaced: select the first one */
     u8 confirmed;
     u8 cancelled;
 
@@ -80,6 +82,7 @@ typedef struct NGMenu {
     u8 selected_pal;
 
     u8 dim_amount;
+    u8 dim_timer; /* Frames until the background is bright again */
     u8 use_hw_shadow;
     u8 hw_shadow_active;
     u8 player_mask;
@@ -134,6 +137,7 @@ static u8 find_first_selectable(NGMenu *menu) {
 }
 
 static void reset_selection(NGMenu *menu) {
+    menu->selection_lost = 0;
     menu->selection = find_first_selectable(menu);
 
     s16 offset = get_item_y_offset(menu->selection) + MENU_CURSOR_OFFSET_Y;
@@ -385,6 +389,7 @@ NGMenuHandle NGMenuCreate(NGArena *arena, const NGVisualAsset *panel_asset,
     menu->title = 0;
     menu->item_count = 0;
     menu->selection = 0;
+    menu->selection_lost = 0;
     menu->confirmed = 0;
     menu->cancelled = 0;
     menu->visible = 0;
@@ -404,6 +409,7 @@ NGMenuHandle NGMenuCreate(NGArena *arena, const NGVisualAsset *panel_asset,
     menu->selected_pal = 0;
 
     menu->dim_amount = dim_amount;
+    menu->dim_timer = 0;
     menu->use_hw_shadow = 0;
     menu->hw_shadow_active = 0;
     menu->player_mask = NG_MENU_PLAYER_BOTH;
@@ -484,6 +490,7 @@ void NGMenuClearItems(NGMenuHandle menu) {
 
     menu->item_count = 0;
     menu->selection = 0;
+    menu->selection_lost = 1;
     menu->blink_count = 0;
     menu->text_dirty = 1;
 }
@@ -530,11 +537,14 @@ void NGMenuShow(NGMenuHandle menu) {
         if (menu->use_hw_shadow) {
             NGPalSetShadow(1);
             menu->hw_shadow_active = 1;
-        } else if (menu->dim_layer == NG_LIGHTING_INVALID) {
-            menu->dim_layer = NGLightingPush(NG_LIGHTING_PRIORITY_OVERLAY);
+        } else {
+            /* There still is a layer if it was hidden a moment ago */
+            if (menu->dim_layer == NG_LIGHTING_INVALID)
+                menu->dim_layer = NGLightingPush(NG_LIGHTING_PRIORITY_OVERLAY);
             if (menu->dim_layer != NG_LIGHTING_INVALID) {
-                fixed target_brightness = FIX_ONE - FIX(menu->dim_amount) / 20;
-                NGLightingFadeBrightness(menu->dim_layer, target_brightness, 8);
+                fixed brightness =
+                    (menu->dim_amount < 20) ? FIX_ONE - FIX(menu->dim_amount) / 20 : 0;
+                NGLightingFadeBrightness(menu->dim_layer, brightness, MENU_DIM_FRAMES);
             }
         }
     }
@@ -591,7 +601,8 @@ void NGMenuHide(NGMenuHandle menu) {
     }
 
     if (menu->dim_layer != NG_LIGHTING_INVALID) {
-        NGLightingFadeBrightness(menu->dim_layer, FIX_ONE, 8);
+        NGLightingFadeBrightness(menu->dim_layer, FIX_ONE, MENU_DIM_FRAMES);
+        menu->dim_timer = MENU_DIM_FRAMES + 1;
     }
 
     if (menu->fix_mode) {
@@ -604,7 +615,7 @@ void NGMenuHide(NGMenuHandle menu) {
 }
 
 void NGMenuUpdate(NGMenuHandle menu) {
-    if (!menu)
+    if (!menu || (!menu->visible && !menu->showing))
         return;
 
     /* Rebuilt after NGMenuClearItems: recreate the panel at the new size */
@@ -612,16 +623,17 @@ void NGMenuUpdate(NGMenuHandle menu) {
         setup_panel_graphic(menu);
         update_panel_position(menu, NGSpringGetInt(&menu->panel_y_spring));
         show_panel_graphic(menu);
-        reset_selection(menu);
-    } else if (menu->fix_mode && menu->showing && menu->text_dirty && !menu->text_visible) {
-        reset_selection(menu);
     }
+    if (menu->selection_lost)
+        reset_selection(menu);
 
     NGSpringUpdate(&menu->panel_y_spring);
     NGSpringUpdate(&menu->cursor_y_spring);
 
     /* Check if we can clean up after hiding */
-    u8 dim_done = (menu->dim_layer == NG_LIGHTING_INVALID) || !NGLightingIsAnimating();
+    if (menu->dim_timer)
+        menu->dim_timer--;
+    u8 dim_done = (menu->dim_layer == NG_LIGHTING_INVALID) || menu->dim_timer == 0;
     if (!menu->visible && (menu->fix_mode || NGSpringSettled(&menu->panel_y_spring)) && dim_done) {
         if (menu->showing) {
             if (menu->dim_layer != NG_LIGHTING_INVALID) {
@@ -752,7 +764,7 @@ u8 NGMenuIsVisible(NGMenuHandle menu) {
 u8 NGMenuIsAnimating(NGMenuHandle menu) {
     if (!menu)
         return 0;
-    u8 lighting_animating = (menu->dim_layer != NG_LIGHTING_INVALID) && NGLightingIsAnimating();
+    u8 lighting_animating = (menu->dim_layer != NG_LIGHTING_INVALID) && menu->dim_timer;
     u8 spring_moving = !menu->fix_mode && !NGSpringSettled(&menu->panel_y_spring);
     return spring_moving || lighting_animating;
 }
@@ -764,9 +776,10 @@ u8 NGMenuGetSelection(NGMenuHandle menu) {
 }
 
 void NGMenuSetSelection(NGMenuHandle menu, u8 index) {
-    if (!menu || index >= menu->item_count)
+    if (!menu || index >= menu->item_count || !menu->item_selectable[index])
         return;
     menu->selection = index;
+    menu->selection_lost = 0;
 
     if (menu->visible) {
         s16 cursor_offset = get_item_y_offset(index) + MENU_CURSOR_OFFSET_Y;

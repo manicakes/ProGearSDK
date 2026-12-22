@@ -20,6 +20,7 @@
 #ifndef NG_FIX_H
 #define NG_FIX_H
 
+#include <stdarg.h>
 #include <ng_hardware.h>
 
 /**
@@ -95,8 +96,8 @@ NGFixLayout NGFixLayoutOffset(NGFixHAlign h, NGFixVAlign v, s8 offset_x, s8 offs
 
 /**
  * Create layout for exact position.
- * @param x X position (relative to safe area)
- * @param y Y position (relative to safe area)
+ * @param x Column (0-39)
+ * @param y Row (0-31); the first one on screen is NG_FIX_VISIBLE_TOP
  * @return Layout descriptor
  */
 static inline NGFixLayout NGFixLayoutXY(u8 x, u8 y) {
@@ -114,7 +115,7 @@ static inline NGFixLayout NGFixLayoutXY(u8 x, u8 y) {
  * @param x X position (0-39)
  * @param y Y position (0-31)
  * @param tile Tile index
- * @param palette Palette index (0-255)
+ * @param palette Palette index (0-15)
  */
 void NGFixPut(u8 x, u8 y, u16 tile, u8 palette);
 
@@ -199,14 +200,31 @@ u16 NGTextGetFont(void);
 void NGTextPrint(NGFixLayout layout, u8 palette, const char *str);
 
 /**
- * Print formatted text.
- * Supports: %d, %x, %s, %c
+ * Print formatted text, at most two lines' worth.
+ * See NGTextFormat() for what the format can contain.
  * @param layout Layout descriptor
  * @param palette Palette index
  * @param fmt Format string
  * @param ... Format arguments
  */
 void NGTextPrintf(NGFixLayout layout, u8 palette, const char *fmt, ...);
+
+/**
+ * Format text into a buffer.
+ *
+ * Supports %d %i %u %x %X %s %c %%, a minimum width, '0' to fill numbers with
+ * zeros and '-' to align left. The l and h modifiers are accepted.
+ *
+ * @param buf  Receives the text, always terminated
+ * @param size Size of the buffer in bytes. Text that does not fit is cut off.
+ * @param fmt  Format string
+ * @param ...  Format arguments
+ * @return Length of the text in the buffer
+ */
+u16 NGTextFormat(char *buf, u16 size, const char *fmt, ...);
+
+/** The same with a va_list. */
+u16 NGTextFormatV(char *buf, u16 size, const char *fmt, va_list args);
 
 /**
  * Fast unsigned 16-bit integer HUD printer (avoids printf format parsing and

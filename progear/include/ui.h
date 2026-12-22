@@ -184,7 +184,8 @@ void NGMenuSetPlayerMask(NGMenuHandle menu, u8 player_mask);
 
 /**
  * Show the menu with entrance animation.
- * Menu slides in from off-screen.
+ * Menu slides in from off-screen. The first item is selected; call
+ * NGMenuSetSelection() afterwards to select another.
  * @param menu Menu handle
  */
 void NGMenuShow(NGMenuHandle menu);
@@ -245,7 +246,7 @@ u8 NGMenuIsAnimating(NGMenuHandle menu);
 u8 NGMenuGetSelection(NGMenuHandle menu);
 
 /**
- * Set selected item index.
+ * Set selected item index. Separators can not be selected.
  * @param menu Menu handle
  * @param index Item index to select
  */
