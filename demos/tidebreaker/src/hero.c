@@ -439,7 +439,7 @@ static void move(void) {
 /* === Damage === */
 
 void HeroHurt(u8 damage, fixed from) {
-    if (hero.safe || !hero.life || hero.won || game.act == ACT_TITLE)
+    if (hero.safe || !hero.life || !GameIsAction())
         return;
     hero.life = (hero.life > damage) ? (u16)(hero.life - damage) : 0;
     hero.hurt = 18;
@@ -556,12 +556,15 @@ void HeroUpdate(void) {
         NGActorSetVisible(flash, 0);
 
     read_pad();
-    if (hero.hurt)
+    if (hero.hurt) {
         hero.hurt--;
-    else if (hero.controlled && hero.life)
+    } else if (hero.controlled && hero.life) {
         read_buttons();
-    else if (!hero.dash)
-        approach(&hero.vx, 0, RUN_ACCEL);
+    } else {
+        hero.charge = 0; /* Nobody holds the button any more */
+        if (!hero.dash)
+            approach(&hero.vx, 0, RUN_ACCEL);
+    }
     move();
     show();
     update_ghosts();
