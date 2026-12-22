@@ -18,6 +18,10 @@
  *   fixed ROM (0x000000-0x0FFFFF), never inside the banked window.
  * - Use NGBankPush() / NGBankPop() around nested banked accesses or from
  *   interrupt handlers so the previous bank is always restored.
+ *
+ * The maps of sprites and levels fill most of the program ROM of a big game.
+ * With `map_banks: [0, 1, 2]` in the game section of assets.yaml, the asset tool
+ * puts them into these banks, and the engine finds them there by itself.
  */
 
 #ifndef NG_BANK_H
@@ -41,10 +45,10 @@
 /** Size of each switchable P-ROM bank (1 MB) */
 #define NG_BANK_SIZE 0x100000u
 
-/** Place read-only data in a specific banked section (for custom multi-bank linker scripts) */
+/** Place read-only data in a bank (0-7) */
 #define NG_BANKED_DATA(bank) __attribute__((section(".bank" #bank ".rodata")))
 
-/** Place code in a specific banked section (for custom multi-bank linker scripts) */
+/** Place code in a bank (0-7) */
 #define NG_BANKED_CODE(bank) __attribute__((section(".bank" #bank ".text")))
 
 /**
@@ -86,6 +90,34 @@ u8 NGBankPush(u8 bank);
  * @param prev_bank Bank index returned by NGBankPush()
  */
 void NGBankPop(u8 prev_bank);
+
+/** No bank was switched, see NGBankOpen() */
+#define NG_BANK_NONE 0xFF
+
+/**
+ * Make data readable, wherever it is. Costs next to nothing for data in the
+ * fixed first megabyte.
+ *
+ * @code
+ * u8 prev = NGBankOpen(level->map, level->bank);
+ * ... read level->map ...
+ * NGBankClose(prev);
+ * @endcode
+ *
+ * @param data Address of the data
+ * @param bank Its bank, if it is in one
+ * @return What to give to NGBankClose()
+ */
+static inline u8 NGBankOpen(const void *data, u8 bank) {
+    u32 window = (u32)(__UINTPTR_TYPE__)data - NG_BANK_WINDOW_ADDR;
+    return (window < NG_BANK_SIZE) ? NGBankPush(bank) : NG_BANK_NONE;
+}
+
+/** Go back to the bank from before NGBankOpen() */
+static inline void NGBankClose(u8 prev) {
+    if (prev != NG_BANK_NONE)
+        NGBankPop(prev);
+}
 
 /** @} */ /* end of bank group */
 

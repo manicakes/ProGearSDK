@@ -879,6 +879,7 @@ static void set_source(NGGraphic *g, u32 base_tile, u16 tiles_w, u16 tiles_h, u8
     g->src_tiles_h = tiles_h;
     g->palette = palette;
     g->map_palette = palette;
+    g->bank = NGBankGetCurrent();
     g->anim_frame = 0;
     g->scb1_map = NULL;
     g->frame_scb1 = NULL;
@@ -911,6 +912,7 @@ static void collect_palettes(const NGGraphic *g, u8 *mask) {
     if (g->tile_to_palette)
         collect_table(mask, g->tile_to_palette, g->tile_to_palette_count);
     if (g->scb1_map && g->palette == NG_PAL_PER_TILE) {
+        u8 prev = NGBankOpen(g->frame_scb1, g->bank);
         const u16 *attr = (const u16 *)g->frame_scb1 + 1;
         u8 last = 0;
         for (u16 n = g->tiles_per_frame; n > 0; n--, attr += 2) {
@@ -920,6 +922,7 @@ static void collect_palettes(const NGGraphic *g, u8 *mask) {
                 last = palette;
             }
         }
+        NGBankClose(prev);
     }
 }
 
@@ -955,6 +958,7 @@ void NGGraphicSetSource(NGGraphic *g, const NGVisualAsset *asset, u8 palette) {
     g->frame_scb1 = asset->tilemap;
     g->tiles_per_frame = asset->tiles_per_frame;
     g->map_palette = asset->palette;
+    g->bank = asset->bank;
     source_changed(g);
 
     if (asset->palette_data && palette == asset->palette)

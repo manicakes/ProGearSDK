@@ -2263,13 +2263,50 @@ def _to_bcd(value):
     return value // 10 << 4 | value % 10
 
 
+P_BANK_SIZE = 1024 * 1024
+P_BANK_COUNT = 8
+
+
+def assign_map_banks(maps, banks):
+    """Give each tile map a P-ROM bank.
+
+    maps: [(name, bytes, bank asked for or None)]; banks: those that may be filled.
+    Returns {name: bank}. Maps that are not in it stay in the fixed megabyte.
+    """
+    for bank in list(banks) + [bank for _, _, bank in maps if bank is not None]:
+        if not isinstance(bank, int) or not 0 <= bank < P_BANK_COUNT:
+            raise ProgearAssetsError(f"P-ROM bank {bank} does not exist, use 0 to "
+                                     f"{P_BANK_COUNT - 1}")
+    placed = {name: bank for name, _, bank in maps if bank is not None}
+    free = {bank: P_BANK_SIZE for bank in list(banks) + list(placed.values())}
+    for name, size, bank in maps:
+        if bank is not None:
+            free[bank] -= size
+            if free[bank] < 0:
+                raise ProgearAssetsError(f"the maps in P-ROM bank {bank} exceed 1 MB")
+    if banks:
+        # Largest first leaves the smallest gaps
+        for name, size, bank in sorted(maps, key=lambda m: -m[1]):
+            if bank is not None:
+                continue
+            for candidate in banks:
+                if size <= free[candidate]:
+                    placed[name] = candidate
+                    free[candidate] -= size
+                    break
+            else:
+                raise ProgearAssetsError(f"no room for the map of '{name}' ({size} bytes) in "
+                                         f"P-ROM banks {', '.join(map(str, banks))}")
+    return placed
+
+
 def build_game_info(game):
     """Build the settings block of the cartridge header from the `game:` section.
 
     Returns (block, [(constant name, dip number), ...]). The block is the title,
     two times, two counts, ten choices, and the texts in that order.
     """
-    unknown = set(game) - {'title', 'soft_dips'}
+    unknown = set(game) - {'title', 'soft_dips', 'map_banks'}
     if unknown:
         raise ProgearAssetsError(f"unknown key(s) in 'game': {', '.join(sorted(unknown))}")
 
@@ -2414,8 +2451,20 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         "",
     ]
 
+    # === ROM banks of the maps ===
+    map_sizes = [(a['name'], 4 * len(a['tilemap']), a.get('bank')) for a in assets_info]
+    map_sizes += [('tilemap ' + tm['name'], 2 * len(tm['tile_data']) + len(tm['collision_data'] or ()),
+                   tm.get('bank')) for tm in tilemap_info]
+    map_banks = assign_map_banks(map_sizes, (game or {}).get('map_banks', []))
+
+    def in_bank(name):
+        return f" NG_BANKED_DATA({map_banks[name]})" if name in map_banks else ""
+
+    if map_banks:
+        c_lines.insert(4, "#include <ng_bank.h>")
+
     # === Cartridge header settings ===
-    if game:
+    if game and ('title' in game or 'soft_dips' in game):
         block, soft_dips = build_game_info(game)
         c_lines.append("// === Title and soft DIPs, see crt0.s ===")
         c_lines.append(f"const u8 ng_soft_dips[{len(block)}] = {{")
@@ -2514,7 +2563,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
                          if palette_name is not None else None)
         tilemap = pack_columns(asset['tilemap'], asset['width_tiles'], asset['height_tiles'],
                                palette_index)
-        c_lines.append(f"static const u32 _{name}_tilemap[] = {{")
+        c_lines.append(f"static const u32 _{name}_tilemap[]{in_bank(name)} = {{")
         for i in range(0, len(tilemap), 8):
             chunk = tilemap[i:i + 8]
             c_lines.append("    " + ", ".join(f"0x{t:08X}u" for t in chunk) + ",")
@@ -2548,6 +2597,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         c_lines.append(f"    .width_tiles = {asset['width_tiles']},")
         c_lines.append(f"    .height_tiles = {asset['height_tiles']},")
         c_lines.append(f"    .tilemap = _{name}_tilemap,")
+        c_lines.append(f"    .bank = {map_banks.get(name, 0)},")
         if palette_name is not None:
             c_lines.append(f"    .palette = NGPAL_{palette_name.upper()},")
             c_lines.append(f"    .palette_data = NGPal_{palette_name},")
@@ -2657,7 +2707,8 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             h_lines.append(f"extern const NGTilemapAsset NGTilemapAsset_{name};")
 
             tile_data = tm['tile_data']
-            c_lines.append(f"static const u16 _{name}_tile_data[] = {{")
+            bank = in_bank('tilemap ' + name)
+            c_lines.append(f"static const u16 _{name}_tile_data[]{bank} = {{")
             for i in range(0, len(tile_data), 16):
                 chunk = tile_data[i:i + 16]
                 c_lines.append("    " + ", ".join(f"0x{b:04X}" for b in chunk) + ",")
@@ -2666,7 +2717,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
 
             collision_data = tm['collision_data']
             if collision_data:
-                c_lines.append(f"static const u8 _{name}_collision_data[] = {{")
+                c_lines.append(f"static const u8 _{name}_collision_data[]{bank} = {{")
                 for i in range(0, len(collision_data), 32):
                     chunk = collision_data[i:i + 32]
                     c_lines.append("    " + ", ".join(f"0x{b:02X}" for b in chunk) + ",")
@@ -2694,6 +2745,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append(f"    .tile_to_palette = _{name}_tile_to_palette,")
             c_lines.append(f"    .tile_to_palette_count = {tm['tile_to_palette_count']},")
             c_lines.append(f"    .default_palette = {tm['default_palette']},")
+            c_lines.append(f"    .bank = {map_banks.get('tilemap ' + name, 0)},")
             c_lines.append("};")
             c_lines.append("")
         h_lines.append("")
@@ -3102,6 +3154,7 @@ def main():
             palette, info, unique_tiles = process_visual_asset(
                 asset_def, yaml_dir, tile_pool, palette_registry, is_tileset=is_ts
             )
+            info['bank'] = asset_def.get('bank')
             assets_info.append(info)
 
             if args.verbose:
@@ -3189,6 +3242,7 @@ def main():
             tilemap_info = process_tilemap_asset(
                 tilemap_def, yaml_dir, assets_info, palette_registry
             )
+            tilemap_info['bank'] = tilemap_def.get('bank')
             tilemap_info_list.append(tilemap_info)
 
             if args.verbose:

@@ -7,7 +7,7 @@
 /* The cartridge header and everything done together with the system ROM. The game
  * gives control back several times, and bios.s starts it again each time. */
 
-#include "../rt.h"
+#include "rt.h"
 
 /* See bios.s */
 #define STUB_INPUT      (*(vu8 *)0x10FFEC)

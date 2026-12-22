@@ -231,6 +231,7 @@ void NGGraphicSetSourceRaw(NGGraphic *g, u32 base_tile, u16 src_width, u16 src_h
 /**
  * Set source from a 16-bit tilemap (row-major layout, supports flips & auto-anim).
  * Used for terrain, UI panels, and other tilemap-based content.
+ * If the map is in a switchable ROM bank, select that bank before the call.
  *
  * @param g Graphic
  * @param base_tile Base 20-bit tile index (added to tilemap offsets)

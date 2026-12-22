@@ -66,6 +66,7 @@ typedef struct NGTilemapAsset {
     const u8 *tile_to_palette; /**< Palette lookup table (tile_to_palette_count entries) */
     u16 tile_to_palette_count; /**< Number of entries in tile_to_palette */
     u8 default_palette;        /**< Fallback palette for unmapped tiles */
+    u8 bank;                   /**< P-ROM bank of both kinds of data, if in one (ng_bank.h) */
 } NGTilemapAsset;
 /** @} */
 

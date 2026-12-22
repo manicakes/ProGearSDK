@@ -226,6 +226,19 @@ class TestProgearAssets(unittest.TestCase):
             self.assertEqual(uniq, 2)
             self.assertEqual((ts_info["tilemap"][1] >> 16) & 0xFFFF, start_t + 1)
 
+    def test_map_banks(self):
+        """Maps fill the banks they may use, and those with a bank stay there."""
+        kb = 1024
+        assign = progear_assets.assign_map_banks
+        maps = [('small', 100 * kb, None), ('big', 900 * kb, None), ('mine', 1000 * kb, 5),
+                ('medium', 200 * kb, None)]
+        self.assertEqual(assign(maps, [0, 2]), {'big': 0, 'medium': 2, 'small': 0, 'mine': 5})
+        self.assertEqual(assign(maps, []), {'mine': 5})
+        with self.assertRaises(progear_assets.ProgearAssetsError):
+            assign(maps, [0])
+        with self.assertRaises(progear_assets.ProgearAssetsError):
+            assign([('x', 1, 8)], [])
+
     def test_soft_dips(self):
         """The settings block of the cartridge header, as the system ROM reads it."""
         block, constants = progear_assets.build_game_info({

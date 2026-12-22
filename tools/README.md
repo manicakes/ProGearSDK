@@ -121,6 +121,25 @@ game:
 
 Read them with `NGSoftDipGet(NG_SOFT_DIP_TIME_LIMIT)` and so on.
 
+### Games With More Than 1 MB of Program ROM
+
+Only the first megabyte of program ROM is always visible to the 68000. The rest is
+switched in 1 MB banks, 0 to 7. The maps of sprites and levels are what grows most in
+a big game, so the asset tool can put them there:
+
+```yaml
+game:
+  map_banks: [0, 1, 2]     # The tool fills these banks with all maps
+
+visual_assets:
+  - name: boss
+    source: assets/boss.png
+    bank: 3                # Or choose the bank of one asset yourself
+```
+
+The engine switches banks by itself. Code that reads `asset->tilemap` or a terrain
+asset's `tile_data` directly needs `NGBankOpen()` from `ng_bank.h`.
+
 ### Terrain Workflow
 
 1. **Create tileset**: Design 16x16 tiles in your image editor, define as a visual asset

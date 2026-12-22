@@ -42,6 +42,13 @@ static u8 g_pal_queue_ids[64];
 static s16 g_dynlight_x[32];
 static s16 g_dynlight_y[32];
 
+u8 NGBankPush(u8 bank) {
+    (void)bank;
+    return 0;
+}
+void NGBankPop(u8 prev_bank) {
+    (void)prev_bank;
+}
 NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     (void)config;
     return (NGGraphic *)&g_dummy_graphic;

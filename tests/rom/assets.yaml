@@ -23,6 +23,7 @@ visual_assets:
 
   - name: fighter
     source: ../../demos/showcase/assets/fighter.png
+    bank: 1
     frame_size: [64, 128]
     animations:
       idle:  { frame: 16 }
@@ -49,6 +50,7 @@ visual_assets:
   - name: vista
     source: ../../demos/showcase/assets/highcolor_vista.png
     mode: highcolor
+    bank: 2
     max_palettes: 8
 
   - name: tiles_simple
@@ -66,6 +68,7 @@ tilemaps:
 
   - name: level_b
     source: ../../demos/showcase/assets/tilemap_cyber_level.tmx
+    bank: 2
     tileset: tiles_cyber
 
 sound_effects:

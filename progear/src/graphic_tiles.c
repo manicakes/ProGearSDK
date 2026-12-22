@@ -243,6 +243,7 @@ static void load_terrain_column(const NGGraphic *g, MapDecoder *d, u16 sprite, s
 }
 
 void _NGGraphicLoadRow(const NGGraphic *g, s16 row, s16 first, s16 end) {
+    u8 prev = NGBankOpen(g->tilemap16, g->bank);
     MapDecoder d;
     init_decoder(&d, g);
 
@@ -289,6 +290,7 @@ void _NGGraphicLoadRow(const NGGraphic *g, s16 row, s16 first, s16 end) {
         for (u16 i = 0; i < count; i++)
             *out++ = attr[i];
     }
+    NGBankClose(prev);
 }
 
 void _NGGraphicLoadTile(const NGGraphic *g, s16 col, s16 row) {
@@ -300,7 +302,9 @@ void _NGGraphicLoadTile(const NGGraphic *g, s16 col, s16 row) {
     u16 tile_row = (u16)(row - g->row_base) & (MAX_ROWS - 1);
     u16 sprite = (u16)(g->hw_first + ring_slot(g, col));
     scb1_t *out = (scb1_t *)NGVramQRun((u16)(NG_SCB1_BASE + (sprite << 6) + tile_row * 2), 1, 2);
+    u8 prev = NGBankOpen(g->tilemap16, g->bank);
     *out = decode(&d, g->tilemap16[NGMulu16((u16)row, g->src_tiles_w) + (u16)col]);
+    NGBankClose(prev);
 }
 
 /* ============================================================
@@ -351,7 +355,7 @@ static scb1_t *put_terrain(scb1_t *out, const NGGraphic *g, const MapDecoder *d,
 static inline void prepare_block(NGVramQTileBlock *block, const NGGraphic *g) {
     s16 rows_in_map = (s16)g->src_tiles_h;
     block->rows = g->num_rows;
-    block->bank = 0;
+    block->bank = g->bank;
     block->keep = 0xFFFF;
     block->change = g->flip;
     if (g->palette != NG_PAL_PER_TILE && g->palette != g->map_palette) {
@@ -426,14 +430,8 @@ static u8 load_from_rom(const NGGraphic *g, s16 first, s16 end) {
     return 1;
 }
 
-void _NGGraphicLoadColumns(const NGGraphic *g, s16 first, s16 end) {
-    if (g->whole) {
-        _NGGraphicLoadFrame(g);
-        return;
-    }
-    if (g->frame_scb1 && load_from_rom(g, first, end))
-        return;
-
+/* Put the tiles together here */
+static void load_columns(const NGGraphic *g, s16 first, s16 end) {
     MapDecoder d;
     init_decoder(&d, g);
 
@@ -463,5 +461,16 @@ void _NGGraphicLoadColumns(const NGGraphic *g, s16 first, s16 end) {
             out = put_raw(out, g, (u16)src);
         if (rows.trail)
             put_blank(out, rows.trail);
+    }
+}
+
+void _NGGraphicLoadColumns(const NGGraphic *g, s16 first, s16 end) {
+    if (g->whole) {
+        _NGGraphicLoadFrame(g);
+    } else if (!g->frame_scb1 || !load_from_rom(g, first, end)) {
+        const void *map = g->frame_scb1 ? (const void *)g->frame_scb1 : (const void *)g->tilemap16;
+        u8 prev = NGBankOpen(map, g->bank);
+        load_columns(g, first, end);
+        NGBankClose(prev);
     }
 }

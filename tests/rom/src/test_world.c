@@ -48,7 +48,9 @@ static u16 wrong_tiles(const NGTilemapAsset *map, const u16 *tiles, s16 map_x, s
             u32 expect = 0;
             if (row >= 0 && row < (s16)map->height_tiles && col >= 0 &&
                 col < (s16)map->width_tiles) {
+                u8 prev = NGBankOpen(tiles, map->bank);
                 u16 entry = tiles[(u16)row * map->width_tiles + (u16)col];
+                NGBankClose(prev);
                 if ((entry & NG_TILE_MASK) != NG_TILE_EMPTY)
                     expect = map->base_tile + (entry & NG_TILE_MASK);
             }

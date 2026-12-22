@@ -239,7 +239,7 @@ static void test_shrink(void) {
 static void test_batch(void) {
     rt_case("particles");
     rt_reset();
-    const u32 tile = NGVisualAsset_ball.tilemap[0];
+    const u32 tile = NGVisualAsset_ball.tilemap[0]; /* Not in a bank */
     for (u8 i = 0; i < 36; i++)
         RT_CHECK(NGSpriteBatchPush((s16)(i * 8), 60, tile, 9));
     RT_CHECK(!NGSpriteBatchPush(0, 0, tile, 9));

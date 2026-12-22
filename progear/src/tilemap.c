@@ -7,6 +7,7 @@
 #include <tilemap.h>
 #include <camera.h>
 #include <graphic.h>
+#include <ng_bank.h>
 #include <ng_string.h>
 
 #include "sdk_internal.h"
@@ -142,9 +143,11 @@ NGTilemapHandle NGTilemapCreate(const NGTilemapAsset *asset) {
         return NG_TILEMAP_INVALID;
     }
 
+    u8 prev = NGBankOpen(asset->tile_data, asset->bank);
     NGGraphicSetSourceTilemap(tm->graphic, asset->base_tile, asset->tile_data, asset->width_tiles,
                               asset->height_tiles, asset->tile_to_palette,
                               asset->tile_to_palette_count, asset->default_palette);
+    NGBankClose(prev);
     NGGraphicSetVisible(tm->graphic, 0);
 
     tm->asset = asset;
@@ -291,7 +294,10 @@ u8 NGTilemapGetCollision(NGTilemapHandle handle, fixed world_x, fixed world_y) {
     }
 
     u32 idx = (u32)(u16)tile_y * tm->asset->width_tiles + (u16)tile_x;
-    return coll_data[idx];
+    u8 prev = NGBankOpen(coll_data, tm->asset->bank);
+    u8 collision = coll_data[idx];
+    NGBankClose(prev);
+    return collision;
 }
 
 u16 NGTilemapGetTileAt(NGTilemapHandle handle, u16 tile_x, u16 tile_y) {
@@ -305,7 +311,10 @@ u16 NGTilemapGetTileAt(NGTilemapHandle handle, u16 tile_x, u16 tile_y) {
 
     const u16 *tiles = tilemap_tiles(tm);
     u32 idx = (u32)tile_y * tm->asset->width_tiles + tile_x;
-    return tiles[idx];
+    u8 prev = NGBankOpen(tiles, tm->asset->bank);
+    u16 tile = tiles[idx];
+    NGBankClose(prev);
+    return tile;
 }
 
 u8 NGTilemapTestAABB(NGTilemapHandle handle, fixed x, fixed y, fixed half_w, fixed half_h,
@@ -329,6 +338,7 @@ u8 NGTilemapTestAABB(NGTilemapHandle handle, fixed x, fixed y, fixed half_w, fix
     s16 bottom_tile = px_to_tile(FIX_INT(y + half_h - tm->world_y));
     clamp_tile_bounds(tm->asset, &left_tile, &right_tile, &top_tile, &bottom_tile);
 
+    u8 prev = NGBankOpen(coll_data, tm->asset->bank);
     u8 result = 0;
     for (s16 ty = top_tile; ty <= bottom_tile; ty++) {
         u32 row_base = (u32)(u16)ty * tm->asset->width_tiles;
@@ -336,6 +346,7 @@ u8 NGTilemapTestAABB(NGTilemapHandle handle, fixed x, fixed y, fixed half_w, fix
             result |= coll_data[row_base + (u16)tx];
         }
     }
+    NGBankClose(prev);
 
     if (flags_out)
         *flags_out = result;
@@ -356,6 +367,7 @@ u8 NGTilemapResolveAABB(NGTilemapHandle handle, fixed *x, fixed *y, fixed half_w
     s16 world_x_px = FIX_INT(tm->world_x);
     s16 world_y_px = FIX_INT(tm->world_y);
 
+    u8 prev = NGBankOpen(coll_data, tm->asset->bank);
     u8 result = NG_COLL_NONE;
     fixed new_x = *x;
     fixed new_y = *y + *vel_y;
@@ -497,6 +509,7 @@ u8 NGTilemapResolveAABB(NGTilemapHandle handle, fixed *x, fixed *y, fixed half_w
         }
     }
 
+    NGBankClose(prev);
     *x = new_x;
     *y = new_y;
     return result;
@@ -523,13 +536,17 @@ u8 NGTilemapEnableMutable(NGTilemapHandle handle, NGArena *arena) {
     }
 
     if (tm->asset->tile_data) {
+        u8 prev = NGBankOpen(tm->asset->tile_data, tm->asset->bank);
         memcpy(tiles_copy, tm->asset->tile_data, count * sizeof(u16));
+        NGBankClose(prev);
     } else {
         memset(tiles_copy, 0, count * sizeof(u16));
     }
 
     if (tm->asset->collision_data) {
+        u8 prev = NGBankOpen(tm->asset->collision_data, tm->asset->bank);
         memcpy(coll_copy, tm->asset->collision_data, count);
+        NGBankClose(prev);
     } else {
         memset(coll_copy, 0, count);
     }

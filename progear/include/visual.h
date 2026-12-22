@@ -113,6 +113,7 @@ typedef struct {
     u8 width_tiles;          /**< Width in 16x16 tiles */
     u8 height_tiles;         /**< Height in 16x16 tiles */
     const u32 *tilemap;      /**< Pre-packed SCB1 entries: all frames, each column by column */
+    u8 bank;                 /**< P-ROM bank of the tilemap, if it is in one (ng_bank.h) */
     u8 palette;              /**< Default palette index */
     const u16 *palette_data; /**< Palette colors (16 entries), or NULL */
 

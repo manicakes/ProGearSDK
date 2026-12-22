@@ -279,7 +279,9 @@ u16 rt_peak_load(void) {
 }
 
 u32 rt_asset_tile(const NGVisualAsset *asset, u16 frame, u16 col, u16 row) {
+    u8 prev = NGBankOpen(asset->tilemap, asset->bank);
     u32 entry =
         asset->tilemap[(u32)frame * asset->tiles_per_frame + col * asset->height_tiles + row];
+    NGBankClose(prev);
     return (entry >> 16) | ((entry & 0xF0) << 12);
 }

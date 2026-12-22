@@ -29,6 +29,7 @@
 
 #include <graphic.h>
 #include <visual.h>
+#include <ng_bank.h>
 #include <ng_hardware.h>
 #include <ng_math.h>
 #include <ng_sprite.h>
@@ -99,6 +100,7 @@ struct NGGraphic {
     const u8 *tile_to_palette;
     u16 tile_to_palette_count;
     u32 effective_base; /**< First tile of the current frame */
+    u8 bank;            /**< P-ROM bank of the maps, if they are in one */
     u16 anim_frame;
     u16 tiles_per_frame;
     u16 src_tiles_w;
