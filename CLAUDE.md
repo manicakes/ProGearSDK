@@ -122,7 +122,9 @@ The codebase is split into three libraries:
 
 Setters only record what changed. `NGEngineFrameEnd()` works out the VRAM writes
 and queues them (`ng_vramq.h`); the next `NGEngineFrameStart()` uploads the queue
-in VBlank. Do not write VRAM directly from engine code. Tile maps of visual
+in VBlank. With `NGEngineLimits.frames_ahead` a finished queue is sealed and the VBlank
+interrupt uploads it, while the game works on the next frame (`engine.c`, "Working ahead").
+Do not write VRAM directly from engine code. Tile maps of visual
 assets are stored column by column so that VBlank can copy them from ROM.
 `progear/src/graphic_internal.h` describes how graphics get their sprites.
 

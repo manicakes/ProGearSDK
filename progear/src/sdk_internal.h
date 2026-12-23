@@ -140,6 +140,12 @@ void _NGDebugFrameEnd(void);
 void _NGDebugUploaded(void);
 void _NGDebugEngineStart(void);
 
+/** Wait until no finished frame waits for VBlank any more, if the engine works ahead */
+void _NGEngineWaitShown(void);
+
+/** Finished frames that were shown */
+extern volatile u32 _ng_frames_shown;
+
 /** VBlanks since the current engine frame began (0 while it is on time). */
 u16 _NGEngineElapsedVBlanks(void);
 
@@ -150,7 +156,8 @@ u16 _NGEngineElapsedVBlanks(void);
 u16 _NGEngineLine(void);
 
 /** Lines from this one until the VBlank that the engine frame has to be ready for. If it is
- * late, that is the next one. Ask for the line first */
+ * late, that is the next one. Ask for the line first. When the engine works ahead, these are the
+ * lines that it can lose without having less time for the next frame than usual */
 u16 _NGEngineLinesLeft(u16 line);
 
 /** Lines since _NGEngineLine() was `start`, if it is less than a frame ago */

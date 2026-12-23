@@ -355,7 +355,7 @@ static void update_game(void) {
 }
 
 int main(void) {
-    static const NGEngineLimits limits = {.actors = 84, .graphics = 104};
+    static const NGEngineLimits limits = {.actors = 84, .graphics = 104, .frames_ahead = PERF};
     NGEngineInitWith(&limits);
     /* Everything lives as long as the game, in one arena */
     NGArenaSystemConfigure(0, 512);

@@ -63,9 +63,18 @@
 #define _NG_VRAMQ_TILES_HEADER 9
 extern u16 *ng_vramq_head;
 extern u16 *ng_vramq_limit;
-extern u8 ng_vramq_tiles; /* there are tile entries */
-extern u16 ng_vramq_buffer[NG_VRAMQ_WORDS + 1];
+extern u8 ng_vramq_tiles;    /* there are tile entries */
+extern u16 *ng_vramq_buffer; /* where the queue begins */
 u16 *_NGVramQMakeRoom(void);
+
+/* For a program that works ahead: a finished queue is sealed, and waits for the VBlank
+ * interrupt while the next one is filled. This is the memory for it, NG_VRAMQ_WORDS + 1 words. */
+void _NGVramQSetSecond(u16 *buffer);
+/* The one sealed before must have been uploaded */
+void _NGVramQSeal(void);
+void _NGVramQUploadSealed(void);
+/* What to do when the queue is full, instead of waiting for VBlank and uploading it: seal it */
+extern void (*ng_vramq_overflow)(void);
 
 static inline u16 *_NGVramQReserve(u16 words) {
     u16 *p = ng_vramq_head;

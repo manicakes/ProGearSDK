@@ -21,11 +21,21 @@
 #include <ng_vramq.h>
 #include "sdk_internal.h"
 
+#define VBLANK_LINES 38
+
 static NGMenuHandle g_active_menu = 0;
 static u8 g_paused = 0;
 static u8 g_paused_timer_mode = 0;
 static u8 g_frame_interval = 1;
 static u32 g_last_frame_start = 0;
+
+/* Working ahead: a finished frame is sealed, and the VBlank interrupt shows it */
+enum { SEALED_NOTHING, SEALED_PART, SEALED_FRAME };
+static u8 g_ahead;
+static volatile u8 g_sealed;
+static volatile u8 g_shows_in; /* VBlanks until the next one has its turn */
+static volatile u8 g_running;  /* There was one before, so this VBlank should have one too */
+volatile u32 _ng_frames_shown;
 
 #if NG_DEBUG
 static u32 g_reported_lag = 0;
@@ -47,6 +57,70 @@ static u8 limit_or(u8 limit, u8 standard) {
     return (limit > NG_ENGINE_LIMIT) ? NG_ENGINE_LIMIT : limit;
 }
 
+/* VBlank interrupt */
+static void show_sealed(void) {
+    if (g_shows_in > 1) {
+        g_shows_in--;
+        return;
+    }
+    if (g_sealed == SEALED_NOTHING) {
+        if (g_running) {
+            g_running = 0; /* It is late, however long it takes */
+            ng_lag_count++;
+        }
+        return;
+    }
+    _NGPalUploadSealed();
+    _NGVramQUploadSealed();
+    if (g_sealed == SEALED_FRAME) {
+        g_shows_in = g_frame_interval;
+        g_running = 1;
+        _ng_frames_shown++;
+    }
+    g_sealed = SEALED_NOTHING;
+}
+
+void _NGEngineWaitShown(void) {
+    while (g_sealed != SEALED_NOTHING) {
+        NGWatchdogKick();
+        if (ng_audio_pending)
+            NGAudioUpdate();
+    }
+}
+
+/* The queue is full in the middle of a frame: this part has a VBlank of its own */
+static void seal_part(void) {
+    _NGEngineWaitShown();
+    _NGVramQSeal();
+    g_sealed = SEALED_PART;
+}
+
+static void seal_frame(void) {
+    _NGEngineWaitShown();
+    _NGPalSeal();
+    _NGVramQSeal();
+    g_sealed = SEALED_FRAME;
+}
+
+static void set_ahead(u8 frames) {
+    ng_vblank_upload = 0;
+    ng_vramq_overflow = 0;
+    g_sealed = SEALED_NOTHING;
+    g_shows_in = 0;
+    g_running = 0;
+    g_ahead = 0;
+    if (!frames)
+        return;
+    u16 *memory = NGArenaSystemReserve((NG_VRAMQ_WORDS + 2) * 2u + _NG_PAL_SECOND_SIZE);
+    if (!memory)
+        return;
+    _NGVramQSetSecond(memory);
+    _NGPalSetSecond(memory + NG_VRAMQ_WORDS + 2);
+    ng_vramq_overflow = seal_part;
+    ng_vblank_upload = show_sealed;
+    g_ahead = 1;
+}
+
 void NGEngineInit(void) {
     static const NGEngineLimits standard = {0};
     NGEngineInitWith(&standard);
@@ -56,6 +130,7 @@ void NGEngineInitWith(const NGEngineLimits *limits) {
     NGArenaSystemRelease();
     _NGActorSystemReserve(limit_or(limits->actors, NG_ACTOR_MAX));
     _NGGraphicSystemReserve(limit_or(limits->graphics, NG_GRAPHIC_MAX));
+    set_ahead(limits->frames_ahead);
     NGArenaSystemInit();
     NGPalInitDefault();
     NGTextSetFont(768); // Use game font at tile 768+ (BIOS uses 0-767)
@@ -154,6 +229,13 @@ u16 _NGEngineLine(void) {
 
 u16 _NGEngineLinesLeft(u16 line) {
     u16 left = (u16)(NG_FRAME_LINES - line);
+    if (g_ahead) {
+        u8 shows_in = g_shows_in;
+        if (shows_in > 1)
+            left = (u16)(left + (u16)(shows_in - 1) * NG_FRAME_LINES);
+        /* The frame before was shown already. Raster effects have waited for that */
+        return (g_sealed || _ng_raster_active) ? left : 0;
+    }
     if (g_frame_interval > 1) {
         u16 vblanks = _NGEngineElapsedVBlanks();
         if (vblanks + 1 < g_frame_interval)
@@ -162,16 +244,35 @@ u16 _NGEngineLinesLeft(u16 line) {
     return left;
 }
 
-void NGEngineFrameStart(void) {
-    wait_for_frame();
-    _NGDebugFrameStart();
-    NGWatchdogKick();
+/* Reading palettes disturbs the picture, but some can wait for ever */
+static void capture_in_vblank(void) {
+    static u8 waited;
+    if (_NGEngineLine() < VBLANK_LINES || ++waited >= 30) {
+        waited = 0;
+        _NGLightingCapture();
+    }
+}
 
-    // Upload during VBlank, before any game logic runs. Palettes go first:
-    // writing them while the picture is drawn shows as dots on the screen.
-    NGPalFlushVBlank();
-    _NGLightingCapture();
-    NGVramQFlush();
+void NGEngineFrameStart(void) {
+    if (g_ahead) {
+        seal_frame();
+        g_last_frame_start = NGGetFrameCount();
+        ng_vblank_flag = 0;
+        NGWatchdogKick();
+        _NGDebugFrameStart();
+        capture_in_vblank();
+    } else {
+        wait_for_frame();
+        _NGDebugFrameStart();
+        NGWatchdogKick();
+
+        // Upload during VBlank, before any game logic runs. Palettes go first:
+        // writing them while the picture is drawn shows as dots on the screen.
+        NGPalFlushVBlank();
+        _NGLightingCapture();
+        NGVramQFlush();
+        _ng_frames_shown++;
+    }
     _NGDebugUploaded();
     NGBiosSystemIO(); /* Coins and start buttons can wait until after the uploads */
 #if NG_DEBUG
@@ -199,8 +300,12 @@ void NGEngineFrameEnd(void) {
     NGLightingUpdate();
     NGVramQReserve(_NGLightingVBlankCost());
     NGGraphicSystemDraw();
-    if (_ng_raster_update)
+    if (_ng_raster_update) {
+        /* Its list appears at the next VBlank, so that has to be the one of this frame */
+        if (g_ahead && _ng_raster_active)
+            _NGEngineWaitShown();
         _ng_raster_update();
+    }
     NGAudioFrame();
 
     _NGDebugFrameEnd();

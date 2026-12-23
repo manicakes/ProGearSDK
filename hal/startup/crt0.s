@@ -11,6 +11,7 @@
 
 | External interrupt handler pointers and frame counter (defined in ng_interrupt.c)
     .extern ng_vblank_handler
+    .extern ng_vblank_upload
     .extern ng_timer_handler
     .extern ng_frame_count
     .extern ng_vblank_flag
@@ -286,6 +287,12 @@ _vblank:
     move.l  %d1, ng_copper_ptr
 _vb_copper_done:
 
+    | An engine that works ahead has a finished picture here
+    move.l  ng_vblank_upload, %d0
+    beq.s   1f
+    move.l  %d0, %a0
+    jsr     (%a0)
+1:
     | Check for custom VBlank handler
     move.l  ng_vblank_handler, %a0
     cmp.l   #0, %a0

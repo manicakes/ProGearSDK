@@ -51,6 +51,7 @@ static void test_capacity(void) {
     rt_reset();
     for (u8 i = 0; i < 32; i++)
         a[i] = spawn(&NGVisualAsset_fighter, (s16)(i * 8), 20, i);
+    rt_frames(8); /* They are more than one VBlank can load */
     show();
     u8 drawn = 0;
     for (u8 i = 0; i < 32; i++)

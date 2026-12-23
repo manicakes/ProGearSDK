@@ -14,6 +14,7 @@
 
 /* Custom interrupt handlers and VBlank counters (referenced from crt0.s) */
 NGInterruptHandler ng_vblank_handler = 0;
+NGInterruptHandler ng_vblank_upload = 0; /* the engine's, before everything else */
 NGInterruptHandler ng_timer_handler = 0;
 volatile u32 ng_frame_count = 0;
 volatile u32 ng_lag_count = 0;

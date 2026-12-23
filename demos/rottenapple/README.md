@@ -14,6 +14,7 @@ ending. It takes about four minutes.
 ```bash
 make          # Build ROM files (automatically builds the SDK library first)
 make mame     # Build and run in MAME
+make mame PERF=1   # The same with hardly a late frame, see "The budget"
 make check    # Check formatting, and lint
 ```
 
@@ -77,10 +78,13 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 ## The budget
 
-In a fight about one frame in twelve comes late, against the boss one in eleven. A line of the
-picture can show 96 sprites, and when four people stand next to each other in front of a van,
-that is where it ends: in about one frame of ten a piece of a lamp post or of the text goes
-missing.
+In a fight about one frame in fourteen comes late. With `PERF=1` it is one in 180: the engine
+works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may take long when its
+neighbours do not. Nothing looks different, but what you do appears one frame (17 ms) later.
+
+A line of the picture can show 96 sprites, and when four people stand next to each other in
+front of a van, that is where it ends: in about one frame of ten a piece of a lamp post or of
+the text goes missing.
 
 These are the things that keep it that fast:
 

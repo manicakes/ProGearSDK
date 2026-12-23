@@ -281,6 +281,14 @@ void NGPalQueueClear(void);
 /** @return Palettes waiting to be written, NG_PAL_QUEUE_MAX at most */
 u8 NGPalQueueCount(void);
 
+/** @cond INTERNAL */
+/* The same as in ng_vramq.h, for a program that works ahead */
+#define _NG_PAL_SECOND_SIZE (NG_PAL_QUEUE_MAX * 40u)
+void _NGPalSetSecond(void *memory);
+void _NGPalSeal(void);
+void _NGPalUploadSealed(void);
+/** @endcond */
+
 /** @cond INTERNAL
  * NGLighting shows palettes in other colors than the game sets. While it looks
  * after a palette, the game's colors are in a shadow, which everything above

@@ -135,6 +135,18 @@ Setters such as `NGActorSetPos()` only take notes. Nothing appears until the nex
 `NGEngineFrameStart()`, so a frame is never seen half finished, and objects that do
 not change cost next to nothing.
 
+**Working one frame ahead.** A game that needs half of the time in most frames still jerks
+when one takes too long, because somebody appears or the camera zooms. One setting avoids that:
+
+```c
+static const NGEngineLimits limits = {.frames_ahead = 1};
+NGEngineInitWith(&limits);
+```
+
+A finished frame then waits for its VBlank, whose interrupt uploads it, and the game already
+works on the next one. Only the average has to fit. It takes 6.6 KB of RAM, and what a
+controller does is seen one frame (17 ms) later. The code of the game stays the same.
+
 ### actor.h - Game Objects
 
 ```c

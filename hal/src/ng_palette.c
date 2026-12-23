@@ -23,11 +23,23 @@ typedef struct {
 
 #define ALL_COLORS 0xFFFFu
 
-static PalQueueEntry pal_queue[NG_PAL_QUEUE_MAX];
+#ifdef __m68k__
+_Static_assert(sizeof(PalQueueEntry) * NG_PAL_QUEUE_MAX == _NG_PAL_SECOND_SIZE,
+               "the header says how much memory a queue takes");
+#endif
+
+static PalQueueEntry queue_memory[NG_PAL_QUEUE_MAX];
+static PalQueueEntry *pal_queue = queue_memory;
+static PalQueueEntry *pal_queue_end = queue_memory;
 static u8 pal_queue_count;
-static PalQueueEntry *pal_queue_end = pal_queue;
 static u8 pal_backdrop_dirty;
 static NGColor pal_backdrop_pending;
+
+/* A finished queue that waits for the VBlank interrupt, see ng_vramq.h */
+static PalQueueEntry *pal_other;
+static volatile u8 pal_sealed_count;
+static u8 pal_sealed_backdrop_dirty;
+static NGColor pal_sealed_backdrop;
 
 /* Palettes that NGPalAlloc() must not hand out, 32 to a word, the lowest first */
 #define PAL_WORDS (NG_PAL_COUNT / 32)
@@ -125,12 +137,26 @@ static inline void pal_copy32(volatile void *dst, const volatile void *src) {
 #endif
 }
 
+/* What VBlank has still to write to a palette, or NULL */
+static PalQueueEntry *find_sealed(u8 palette) {
+    for (u8 i = pal_sealed_count; i-- > 0;) {
+        if (pal_other[i].palette == palette)
+            return &pal_other[i];
+    }
+    return NULL;
+}
+
 static NGColor read_color(u8 palette, u8 index) {
     u8 where = ng_pal_where[palette];
     if (where & NG_PAL_SHADOWED)
         return shadow_of(where)->colors[index];
     if (where && (pal_queue[where - 1].set & (1u << index)))
         return pal_queue[where - 1].colors[index];
+    if (pal_sealed_count) {
+        const PalQueueEntry *entry = find_sealed(palette);
+        if (entry && (entry->set & (1u << index)))
+            return entry->colors[index];
+    }
     return *NGPalGetColorPtr(palette, index);
 }
 
@@ -143,6 +169,11 @@ static void write_color(u8 palette, u8 index, NGColor color) {
     u8 where = ng_pal_where[palette];
     if (where)
         pal_queue[where - 1].colors[index] = color; /* or the flush brings the old one back */
+    if (pal_sealed_count) {
+        PalQueueEntry *entry = find_sealed(palette);
+        if (entry)
+            entry->colors[index] = color;
+    }
     *NGPalGetColorPtr(palette, index) = color;
 }
 
@@ -164,6 +195,11 @@ void NGPalSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
     u8 where = ng_pal_where[palette];
     if (where)
         pal_queue[where - 1].set = 0;
+    if (pal_sealed_count) {
+        PalQueueEntry *entry = find_sealed(palette);
+        if (entry)
+            entry->set = 0;
+    }
     pal_copy32(NGPalGetPtr(palette), colors);
 }
 
@@ -305,9 +341,8 @@ static void forget_queue(void) {
     pal_backdrop_dirty = 0;
 }
 
-void NGPalFlushVBlank(void) {
-    const PalQueueEntry *entry = pal_queue;
-    for (u8 i = pal_queue_count; i > 0; i--, entry++) {
+static void upload(const PalQueueEntry *entry, u8 count) {
+    for (; count > 0; count--, entry++) {
         volatile u16 *pal = NGPalGetPtr(entry->palette);
         if (entry->set == ALL_COLORS) {
             pal_copy32(pal, entry->source);
@@ -318,9 +353,45 @@ void NGPalFlushVBlank(void) {
             }
         }
     }
+}
+
+void NGPalFlushVBlank(void) {
+    _NGPalUploadSealed();
+    upload(pal_queue, pal_queue_count);
     if (pal_backdrop_dirty)
         NG_REG_BACKDROP = pal_backdrop_pending;
     forget_queue();
+}
+
+void _NGPalSetSecond(void *memory) {
+    pal_other = memory;
+}
+
+void _NGPalSeal(void) {
+    PalQueueEntry *full = pal_queue;
+    u8 count = pal_queue_count;
+    /* Colors that stay somewhere else until VBlank may change before this one */
+    for (PalQueueEntry *entry = full; entry != pal_queue_end; entry++) {
+        if (entry->source != entry->colors) {
+            pal_copy32(entry->colors, entry->source);
+            entry->source = entry->colors;
+        }
+    }
+    pal_sealed_backdrop_dirty = pal_backdrop_dirty;
+    pal_sealed_backdrop = pal_backdrop_pending;
+    forget_queue();
+    pal_queue = pal_other;
+    pal_queue_end = pal_other;
+    pal_other = full;
+    pal_sealed_count = count;
+}
+
+void _NGPalUploadSealed(void) {
+    upload(pal_other, pal_sealed_count);
+    pal_sealed_count = 0;
+    if (pal_sealed_backdrop_dirty)
+        NG_REG_BACKDROP = pal_sealed_backdrop;
+    pal_sealed_backdrop_dirty = 0;
 }
 
 void NGPalQueueClear(void) {

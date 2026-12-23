@@ -9,10 +9,19 @@
 #include <ng_hardware.h>
 #include <ng_interrupt.h>
 
-u16 ng_vramq_buffer[NG_VRAMQ_WORDS + 1]; /* one more for the end marker */
-u16 *ng_vramq_head = ng_vramq_buffer;
-u16 *ng_vramq_limit = ng_vramq_buffer + NG_VRAMQ_WORDS;
+static u16 buffer[NG_VRAMQ_WORDS + 1]; /* one more for the end marker */
+u16 *ng_vramq_buffer = buffer;
+u16 *ng_vramq_head = buffer;
+u16 *ng_vramq_limit = buffer + NG_VRAMQ_WORDS;
 u8 ng_vramq_tiles;
+void (*ng_vramq_overflow)(void);
+
+#define END 0x8000
+
+/* The buffer that is not being filled, and what is in it */
+static u16 *other;
+static volatile u8 sealed;
+static u8 sealed_tiles;
 
 void NGVramQClear(void) {
     ng_vramq_head = ng_vramq_buffer;
@@ -27,22 +36,15 @@ void NGVramQTiles(const NGVramQTileBlock *b) {
     _NGVramQPutTiles(b, changed, NGVramQTilesCost(b->columns, b->rows, changed));
 }
 
-void NGVramQFlush(void) {
-    if (ng_vramq_head == ng_vramq_buffer)
-        return;
-    *ng_vramq_head = 0x8000;
-
-    /* A raster handler moves VRAMADDR, which would send the rest of a run to
-     * the wrong place */
-    u16 sr = NGInterruptDisable();
-    const u16 *src = ng_vramq_buffer;
-
+/* Call with interrupts disabled: a raster handler moves VRAMADDR, which would send the rest of
+ * a run to the wrong place */
+static void upload(const u16 *src, u8 tiles) {
 #ifdef __CPPCHECK__
     volatile u16 *vram = (volatile u16 *)NG_VRAM_BASE;
     for (;;) {
         u16 control = *src++;
         u16 count = control & 0x7FFF;
-        if (control == 0x8000)
+        if (control == END)
             break;
         if ((control & 0xC000) == 0xC000) {
             src += _NG_VRAMQ_TILES_HEADER - 1;
@@ -170,9 +172,41 @@ void NGVramQFlush(void) {
 #endif
 
     ((vu16 *)NG_VRAM_BASE)[2] = 1; /* what most code expects */
-    if (ng_vramq_tiles)
+    if (tiles)
         NGBankSelectForce(NGBankGetCurrent());
+}
+
+void NGVramQFlush(void) {
+    if (ng_vramq_head == ng_vramq_buffer && !sealed)
+        return;
+    u16 sr = NGInterruptDisable();
+    _NGVramQUploadSealed();
+    *ng_vramq_head = END;
+    upload(ng_vramq_buffer, ng_vramq_tiles);
     NGVramQClear();
+    NGInterruptRestore(sr);
+}
+
+void _NGVramQSetSecond(u16 *memory) {
+    other = memory;
+}
+
+void _NGVramQSeal(void) {
+    u16 *full = ng_vramq_buffer;
+    *ng_vramq_head = END;
+    sealed_tiles = ng_vramq_tiles;
+    ng_vramq_buffer = other;
+    other = full;
+    NGVramQClear();
+    sealed = 1;
+}
+
+void _NGVramQUploadSealed(void) {
+    if (!sealed)
+        return;
+    u16 sr = NGInterruptDisable();
+    upload(other, sealed_tiles);
+    sealed = 0;
     NGInterruptRestore(sr);
 }
 
@@ -180,6 +214,10 @@ void NGVramQFlush(void) {
  * asks the beam position, not the interrupt flag, so it also works with
  * interrupts disabled and does not hide the lost frame from NGWaitVBlank(). */
 u16 *_NGVramQMakeRoom(void) {
+    if (ng_vramq_overflow) {
+        ng_vramq_overflow();
+        return ng_vramq_buffer;
+    }
     const u16 vblank_line = 0x1F0;
     while ((u16)(((NG_REG_LSPCMODE >> 7) & 0x1FF) - vblank_line) >= 8)
         NGWatchdogKick();

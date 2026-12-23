@@ -59,6 +59,10 @@
 
 #define NO_BAND 0xFF
 
+/** For can_simple */
+#define SIMPLE_AT_FULL 1
+#define SIMPLE_SCALED  2
+
 /** Graphics up to this many columns can not reach both ends of the 512 pixels
  *  that X counts while a part of them is on screen */
 #define MAX_SIMPLE_COLS 12
@@ -122,12 +126,13 @@ struct NGGraphic {
     /* Derived from the request */
     u16 num_cols;
     u8 num_rows;
-    u8 simple;      /**< Moves with one X and one Y write: narrow, fixed height field */
+    u8 can_simple;  /**< SIMPLE_...: at which scales it is */
+    u8 simple;      /**< Moves with one X and one Y write: one chain, fixed height field */
     u8 whole;       /**< Shows whole frames of a packed map, which are one block in ROM */
-    u8 quick_shape; /**< Trimmed frames at full size: next_shape() can show them */
+    u8 quick_shape; /**< Trimmed frames that next_shape() can show */
     u16 frame_cost; /**< Queue words for all its tiles */
-    u16 pixels_w;   /**< Size on screen, not for terrain and rings */
-    u16 pixels_h;
+    u16 full_w;     /**< Size in pixels at full scale, of whole frames if they are trimmed */
+    u16 full_h;
     u8 ring;        /**< Columns share sprites as they scroll */
     u8 terrain;     /**< So do rows, in all 32 rows of the sprites */
     u16 plan_scale; /**< Have enough columns for this scale as well */
@@ -135,8 +140,10 @@ struct NGGraphic {
     /* What the hardware sprites hold */
     u16 hw_first; /**< First sprite, 0 = has none */
     u8 hw_cols;
-    u8 pad_rows;    /**< Blank rows below the graphic */
-    u8 cut_rows;    /**< Rows at its top that are blank, see cut_top() */
+    u8 pad_rows;   /**< Blank rows below the graphic */
+    u8 cut_rows;   /**< Rows at its top that are blank, see cut_top() */
+    u8 blank_from; /**< These rows of all its sprites are blank, for trimmed frames */
+    u8 blank_to;
     u8 line_effect; /**< A raster effect moves its lines */
     u16 scb3;       /**< Y and height of the chains */
     u8 left_out;    /**< Its sprites have no height, to make room on a line */
@@ -146,6 +153,9 @@ struct NGGraphic {
     s16 second_x;   /**< X of the second chain, if the ring wraps */
     s16 offset_x;   /**< From screen_x to the first column, for trimmed frames */
     s16 offset_y;
+    s16 box_w; /**< Size of what they show in pixels, not for terrain and rings. See fits() */
+    s16 box_h;
+    u8 parted; /**< Only some columns are shown: the others would come back on the other side */
     const NGFrameShape *hw_shape; /**< The trimmed frame that the sprites show */
 
     /* Ring only: map columns and rows loaded into the sprites */

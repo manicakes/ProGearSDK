@@ -26,6 +26,9 @@
  * words of the queue are free, so many at once do not cost a frame. */
 #define FRAME_RESERVE 256
 
+/* The same for graphics that get other sprites, to leave some for what else changes */
+#define MOVE_RESERVE 600
+
 /* The tables have as many entries as NGEngineInitWith() asks for */
 NGGraphic *_ng_graphics;
 u8 _ng_graphic_limit;
@@ -45,6 +48,7 @@ typedef struct {
     u16 end;
     u8 count;   /* graphics in order[] */
     u8 dropped; /* those without room for their sprites */
+    u8 behind;  /* some have not got their new sprites yet, see move_some() */
 #if NG_DEBUG
     u8 reported; /* the most of them so far */
 #endif
@@ -53,6 +57,9 @@ typedef struct {
 
 static Band bands[LAYER_COUNT];
 static u8 bands_changed; /* bit per band */
+static u8 bands_behind;  /* the same, for the next frame */
+static u16 move_room;    /* queue words for graphics that move to other sprites in this frame */
+static u8 any_moved;     /* one did, so the next one has to fit */
 static NGSpriteBands band_sizes;
 
 static const NGSpriteBands default_bands = {
@@ -111,31 +118,35 @@ static u8 is_on_screen(const NGGraphic *g) {
         x = (s16)(x + scale_px((s16)-g->src_offset_x, g->scale_x));
         y = (s16)(y + scale_px((s16)-g->src_offset_y, g->scale_y));
     }
-    if (y >= (s16)SCREEN_HEIGHT || y + (s16)g->pixels_h <= 0)
+    if (y >= (s16)SCREEN_HEIGHT || y + scale_px((s16)g->full_h, g->scale_y) <= 0)
         return 0;
     if (g->tile_mode == NG_GRAPHIC_TILE_INFINITE)
         return 1;
-    return (x < (s16)SCREEN_WIDTH && x + (s16)g->pixels_w > 0) ? 1 : 0;
+    return (x < (s16)SCREEN_WIDTH && x + scale_px((s16)g->full_w, g->scale_x) > 0) ? 1 : 0;
 }
 
-/* The same for graphics that have g->simple set */
-static inline u8 is_simple_on_screen(const NGGraphic *g) {
-    s16 x = g->screen_x;
-    s16 y = g->screen_y;
-    return (x < (s16)SCREEN_WIDTH && y < (s16)SCREEN_HEIGHT && (s16)(x + (s16)g->pixels_w) > 0 &&
-            (s16)(y + (s16)g->pixels_h) > 0)
+/**
+ * Is some of a box on the screen, and none of it so far away that it comes back on the
+ * other side? X counts 512 pixels.
+ */
+static inline u8 fits(s16 x, s16 y, s16 w, s16 h) {
+    return ((u16)(x + (512 - SCREEN_WIDTH)) < 512 && (u16)(x + w - 1) < 512 &&
+            y < (s16)SCREEN_HEIGHT && (s16)(y + h) > 0)
                ? 1
                : 0;
 }
 
-static inline void update_quick_shape(NGGraphic *g) {
-    g->quick_shape = (g->shapes && g->simple && !(g->flip & NG_GRAPHIC_FLIP_V) &&
-                      g->scale_x == NG_GRAPHIC_SCALE_ONE && g->scale_y == NG_GRAPHIC_SCALE_ONE)
-                         ? 1
-                         : 0;
+/* For box_w: it never fits */
+#define NO_BOX 0x4000
+
+/* Values that follow from the scale */
+static inline void update_scaled(NGGraphic *g) {
+    u8 at = (g->scale_y == NG_GRAPHIC_SCALE_ONE) ? SIMPLE_AT_FULL : SIMPLE_SCALED;
+    g->simple = g->can_simple & at;
+    g->quick_shape = (g->shapes && g->simple && !(g->flip & NG_GRAPHIC_FLIP_V)) ? 1 : 0;
 }
 
-/* Values that follow from the size and scale */
+/* Values that follow from the size */
 static void update_extent(NGGraphic *g) {
     u16 cols = g->num_cols;
     u16 rows = g->num_rows;
@@ -143,13 +154,20 @@ static void update_extent(NGGraphic *g) {
         cols = g->src_tiles_w;
         rows = g->src_tiles_h;
     }
-    g->pixels_w = (u16)scale_px((s16)(cols << TILE_SHIFT), g->scale_x);
-    g->pixels_h = (u16)scale_px((s16)(rows << TILE_SHIFT), g->scale_y);
-    /* See height_field() for 16 rows */
-    u8 fixed_height = (g->scale_y == NG_GRAPHIC_SCALE_ONE || rows != 16) ? 1 : 0;
-    u8 one_place = (cols <= MAX_SIMPLE_COLS && (rows <= MAX_SIMPLE_ROWS || rows == MAX_ROWS));
-    g->simple = (!g->ring && one_place && fixed_height) ? 1 : 0;
-    update_quick_shape(g);
+    g->full_w = (u16)(cols << TILE_SHIFT);
+    g->full_h = (u16)(rows << TILE_SHIFT);
+
+    /* A trimmed frame may have any number of rows up to that of the tallest */
+    u8 narrow = (g->shapes || cols <= MAX_SIMPLE_COLS);
+    rows = g->num_rows;
+    g->can_simple = 0;
+    if (!g->ring && narrow && (rows <= MAX_SIMPLE_ROWS || rows == MAX_ROWS)) {
+        g->can_simple = SIMPLE_AT_FULL;
+        /* See height_field() for 16 rows */
+        if (rows < 16 || (rows > 16 && !g->shapes))
+            g->can_simple = SIMPLE_AT_FULL | SIMPLE_SCALED;
+    }
+    update_scaled(g);
 }
 
 /* Values that follow from the size, source, flip and palette */
@@ -159,7 +177,7 @@ static void update_upload(NGGraphic *g) {
                 (u16)g->src_offset_x < TILE_SIZE && (u16)g->src_offset_y < TILE_SIZE)
                    ? 1
                    : 0;
-    update_quick_shape(g);
+    update_scaled(g);
     u16 cols = g->ring ? MAX_RING_COLS : g->num_cols;
     g->frame_cost = NGVramQTilesCost((u8)cols, g->num_rows, changes_entries(g));
 }
@@ -263,7 +281,7 @@ static u8 update_order(Band *band, u8 index) {
     band->count = (u8)(out - order);
 
     /* When some only left, the others stay unless one had no room before */
-    return (changed || (left && band->dropped)) ? 1 : 0;
+    return (changed || band->behind || (left && band->dropped)) ? 1 : 0;
 }
 
 /**
@@ -275,7 +293,7 @@ static u8 update_order(Band *band, u8 index) {
 static u8 slip_in(NGGraphic *g, u8 wanted) {
     u8 index = band_of(g);
     Band *band = &bands[index];
-    if (band->dropped)
+    if (band->dropped || band->behind)
         return 0;
     u16 key = (u16)(((u16)g->z_order << 8) | g->index);
     u16 *order = band->order, *last = order + band->count, *at = last;
@@ -322,7 +340,7 @@ static u8 slip_in(NGGraphic *g, u8 wanted) {
 
 static u8 slip_out(NGGraphic *g) {
     Band *band = &bands[g->band];
-    if (band->dropped)
+    if (band->dropped || band->behind)
         return 0; /* There is room for another one now */
     release_sprites(g);
     u16 *last = band->order + --band->count, *at = last;
@@ -333,6 +351,88 @@ static u8 slip_out(NGGraphic *g) {
     g->band = NO_BAND;
     g->wanted = 0;
     return 1;
+}
+
+static void take_sprites(NGGraphic *g, u16 first, u8 cols) {
+    release_sprites(g);
+    if (!first)
+        return;
+    if (g->flicker)
+        _ng_graphic_flickers++;
+    g->hw_first = first;
+    g->hw_cols = cols;
+    touch(g, DIRTY_RANGE);
+}
+
+/* Queue words that it takes to give a graphic other sprites */
+static u16 cost_to_move(const NGGraphic *g, u8 cols) {
+    u16 tiles = g->ring ? NGVramQTilesCost(cols, g->num_rows, changes_entries(g)) : g->frame_cost;
+    return (u16)(tiles + 3u * cols + 16);
+}
+
+/**
+ * Give graphics their new sprites when that is more than the next VBlank can load.
+ *
+ * Usually something has appeared where there was no gap, and many others are pushed aside for
+ * it. Move those that can go now, as far as there is time. The others keep their old sprites
+ * and those that are new stay hidden until the next frame, which goes on from there.
+ *
+ * @param moves Which of the slots change
+ * @return 0 if that is not possible, because some want each other's sprites
+ */
+#define MOVED 0xFF
+static u8 move_some(Band *band, const NGSlot *slots, u8 *moves, u8 count) {
+    u8 owner[SPRITE_COUNT]; /* graphic that has the sprite, + 1 */
+    for (u8 *to = owner + band->first; to != owner + band->end; to++)
+        *to = 0;
+    const u16 *last = band->order + band->count;
+    for (const u16 *in = band->order; in != last; in++) {
+        const NGGraphic *g = by_index[(u8)*in];
+        u8 *to = owner + g->hw_first;
+        for (u8 i = g->hw_cols; i > 0; i--)
+            *to++ = (u8)(g->index + 1);
+    }
+
+    /* Each one that goes makes room for others: first those on its right, then on its left */
+    u8 moved, any = 0;
+    s8 step = 1;
+    do {
+        moved = 0;
+        band->behind = 0;
+        u8 *move = (step > 0) ? moves : moves + count - 1;
+        for (u8 n = count; n > 0; n--, move += step) {
+            if (*move == MOVED)
+                continue;
+            NGGraphic *g = by_index[(u8)band->order[*move]];
+            const NGSlot *slot = &slots[*move];
+            u8 mine = (u8)(g->index + 1);
+            const u8 *from = owner + slot->first;
+            u8 i = slot->cols;
+            for (; i > 0 && (!*from || *from == mine); i--)
+                from++;
+            if (i) {
+                band->behind = 1;
+                continue;
+            }
+            u16 cost = slot->first ? cost_to_move(g, slot->cols) : 0;
+            if (cost > move_room && any_moved) {
+                band->behind = 1;
+                return 1;
+            }
+            u8 *to = owner + g->hw_first;
+            for (i = g->hw_cols; i > 0; i--)
+                *to++ = 0;
+            to = owner + slot->first;
+            for (i = slot->cols; i > 0; i--)
+                *to++ = mine;
+            take_sprites(g, slot->first, slot->cols);
+            move_room = (cost < move_room) ? (u16)(move_room - cost) : 0;
+            *move = MOVED;
+            any_moved = any = moved = 1;
+        }
+        step = (s8)-step;
+    } while (band->behind && moved);
+    return any;
 }
 
 static void assign_sprites(u8 index) {
@@ -359,19 +459,29 @@ static void assign_sprites(u8 index) {
     }
 #endif
 
+    u8 moves[NG_ENGINE_LIMIT];
+    u8 count = 0;
+    u32 cost = 0;
     slot = slots;
-    for (const u16 *in = band->order; in != last; in++, slot++) {
-        NGGraphic *g = by_index[(u8)*in];
+    for (u8 i = 0; i < band->count; i++, slot++) {
+        const NGGraphic *g = by_index[(u8)band->order[i]];
         if (slot->first == g->hw_first && slot->cols == g->hw_cols)
             continue;
-        release_sprites(g);
-        if (slot->first) {
-            if (g->flicker)
-                _ng_graphic_flickers++;
-            g->hw_first = slot->first;
-            g->hw_cols = slot->cols;
-            touch(g, DIRTY_RANGE);
-        }
+        moves[count++] = i;
+        if (slot->first)
+            cost += cost_to_move(g, slot->cols);
+    }
+    band->behind = 0;
+    if (cost > move_room && move_some(band, slots, moves, count)) {
+        if (band->behind)
+            bands_behind |= (u8)(1u << index);
+        return;
+    }
+    band->behind = 0;
+    move_room = (cost < move_room) ? (u16)(move_room - cost) : 0;
+    for (u8 i = 0; i < count; i++) {
+        u8 at = moves[i];
+        take_sprites(by_index[(u8)band->order[at]], slots[at].first, slots[at].cols);
     }
 }
 
@@ -433,23 +543,50 @@ u8 NGGraphicGetDropped(void) {
 
 /* Widths of consecutive columns that start at x. Every column ends where the
  * next begins once both are rounded, so scaled columns have no gaps and stay in
- * place while they scroll. */
-static void queue_shrink(u16 first, u16 count, fixed x, fixed step, u16 scale_y) {
-    u16 vertical = (u16)(scale_y - 1);
-    u16 *out = NGVramQRun((u16)(NG_SCB2_BASE + first), 1, count);
-    s16 left = FIX_INT(x);
-    while (count--) {
-        x += step;
-        s16 right = FIX_INT(x);
-        s16 width = (s16)(right - left);
-        left = right;
-        *out++ = (u16)((width > 1) ? (((u16)(width - 1) << 8) | vertical) : vertical);
+ * place while they scroll.
+ *
+ * A column is scale / 16 pixels wide. So only the upper 4 bits of the fraction of x count, and
+ * a column is one pixel wider than the whole number when adding its fraction carries. */
+static inline __attribute__((always_inline)) u16 *write_shrink(u16 *out, u16 count, u16 fraction,
+                                                               u16 scale, u16 scale_y) {
+    scale = (u16)((scale >> 4) | (scale << 12)); /* the whole number at the bottom */
+    u16 step = scale & 0xF000;
+    u16 wide = (u16)((u16)(scale << 8) | (u16)(scale_y - 1));
+    u16 narrow = (scale & 0xFF) ? (u16)(wide - 0x100) : wide;
+    fraction &= 0xF000;
+    for (; count > 0; count--) {
+        fraction = (u16)(fraction + step);
+        *out++ = (fraction < step) ? wide : narrow;
     }
+    return out;
 }
+
+static void queue_shrink(u16 first, u16 count, u16 fraction, u16 scale, u16 scale_y) {
+    write_shrink(NGVramQRun((u16)(NG_SCB2_BASE + first), 1, count), count, fraction, scale,
+                 scale_y);
+}
+
+/* For graphics whose first column starts at a whole pixel */
+#define FROM_MIDDLE 0x8000u
 
 static inline void queue_full_width(const NGGraphic *g) {
     NGVramQFill((u16)(NG_SCB2_BASE + g->hw_first), 1, (u16)(0x0F00u | (g->scale_y - 1)),
                 g->hw_cols);
+}
+
+/**
+ * Height field that a graphic with less than 16 rows needs when it is shrunk.
+ *
+ * The last line of tiles on the screen may not be full. What is left of it shows more rows,
+ * which have to be blank: end is the first one that does not show.
+ */
+static inline u8 shrunk_height(u8 rows, u16 scale_y, u8 *end) {
+    u16 size = (u16)NGMulu16(rows, scale_y);
+    s16 left = (s16)(-size & 0xFF);
+    for (; left > 0; left = (s16)(left - (s16)scale_y))
+        rows++;
+    *end = (rows < 16) ? rows : 16;
+    return (u8)((u16)(size + 0xFF) >> 8);
 }
 
 /**
@@ -462,8 +599,10 @@ static inline void queue_full_width(const NGGraphic *g) {
 static u8 height_field(const NGGraphic *g, u8 num_rows, s16 y) {
     if (g->scale_y == NG_GRAPHIC_SCALE_ONE)
         return num_rows;
-    if (num_rows < 16)
-        return NGSpriteAdjustedHeight(num_rows, (u8)(g->scale_y - 1));
+    if (num_rows < 16) {
+        u8 end;
+        return shrunk_height(num_rows, g->scale_y, &end);
+    }
     if (num_rows > 16 || y >= (s16)(SCREEN_HEIGHT - 2 * g->scale_y))
         return NG_SPRITE_HEIGHT_WRAP;
     /* The repeat would be on screen: leave out the last lines instead */
@@ -476,30 +615,55 @@ static u8 sprite_height(const NGGraphic *g) {
     return height_field(g, g->num_rows, g->screen_y);
 }
 
-/* Rows that show below num_rows when the graphic is shrunk to a height field */
-static u8 rows_below(const NGGraphic *g, u8 num_rows, u8 height) {
+/* The first row of a shrunk graphic that does not show, blank ones below it included */
+static u8 end_of_rows(const NGGraphic *g, u8 num_rows) {
     u8 end = MAX_ROWS;
-    if (num_rows < 16) {
-        u16 rows = divide_up((u32)height << 8, g->scale_y);
-        end = (rows < 16) ? (u8)rows : 16;
-    }
-    return (u8)(end - num_rows);
+    if (num_rows < 16)
+        shrunk_height(num_rows, g->scale_y, &end);
+    return end;
 }
 
-/* Blank the rows below the graphic that show when it is shrunk */
-static void pad_columns(NGGraphic *g) {
-    if (g->terrain || g->scale_y == NG_GRAPHIC_SCALE_ONE)
-        return;
+static void fill_rows(const NGGraphic *g, u8 from, u8 to) {
+    u16 address = (u16)(NG_SCB1_BASE + (g->hw_first << 6) + from * 2);
+    for (u8 i = g->hw_cols; i > 0; i--, address = (u16)(address + 64))
+        NGVramQFill(address, 1, 0, (u16)((to - from) * 2));
+}
 
-    u8 pad = rows_below(g, g->num_rows, sprite_height(g));
+/* Make sure that these rows are blank in all columns of a graphic with trimmed frames. When it
+ * comes to rows below a frame, they mostly are, because they were below the last one too. */
+static void blank_rows(NGGraphic *g, u8 from, u8 to) {
+    u8 is_from = g->blank_from, is_to = g->blank_to;
+    if (from >= to || (from >= is_from && to <= is_to))
+        return;
+    if (is_from >= is_to || from > is_to || to < is_from) {
+        fill_rows(g, from, to);
+        g->blank_from = from;
+        g->blank_to = to;
+        return;
+    }
+    if (from < is_from) {
+        fill_rows(g, from, is_from);
+        g->blank_from = from;
+    }
+    if (to > is_to) {
+        fill_rows(g, is_to, to);
+        g->blank_to = to;
+    }
+}
+
+/* Blank the rows below the graphic, up to this one */
+static inline void pad_to(NGGraphic *g, u8 end) {
+    u8 pad = (u8)(end - g->num_rows);
     if (pad <= g->pad_rows)
         return;
-
-    u16 address = (u16)(NG_SCB1_BASE + (g->hw_first << 6) + (g->num_rows + g->pad_rows) * 2);
-    u16 words = (u16)((pad - g->pad_rows) * 2);
-    for (u8 i = 0; i < g->hw_cols; i++, address = (u16)(address + 64))
-        NGVramQFill(address, 1, 0, words);
+    fill_rows(g, (u8)(g->num_rows + g->pad_rows), end);
     g->pad_rows = pad;
+}
+
+/* Blank those that show when it is shrunk */
+static void pad_columns(NGGraphic *g) {
+    if (!g->terrain && g->scale_y != NG_GRAPHIC_SCALE_ONE)
+        pad_to(g, end_of_rows(g, g->num_rows));
 }
 
 /**
@@ -577,6 +741,8 @@ static void place_part(NGGraphic *g, fixed step) {
         end++;
     }
     place_columns(g, head, (u8)(end - head), x, 0, g->screen_y);
+    g->parted = 1;
+    g->box_w = NO_BOX;
 }
 
 static void load_columns(NGGraphic *g, s16 first, s16 end) {
@@ -594,11 +760,14 @@ static void draw_fixed(NGGraphic *g) {
         if (g->scale_x == NG_GRAPHIC_SCALE_ONE)
             queue_full_width(g);
         else
-            queue_shrink(g->hw_first, g->hw_cols, FIX_HALF, step, g->scale_y);
+            queue_shrink(g->hw_first, g->hw_cols, FROM_MIDDLE, g->scale_x, g->scale_y);
         pad_columns(g);
     }
 
     if (g->dirty & (DIRTY_X | DIRTY_Y | DIRTY_SHRINK | DIRTY_RANGE)) {
+        g->parted = 0;
+        g->box_w = scale_px((s16)g->full_w, g->scale_x);
+        g->box_h = scale_px((s16)g->full_h, g->scale_y);
         /* Only wide ones can reach both ends of the 512 pixels */
         if (g->hw_cols > MAX_SIMPLE_COLS && !is_loop(g) &&
             (g->screen_x < -192 ||
@@ -617,19 +786,6 @@ static void draw_fixed(NGGraphic *g) {
  * there, and one for each column that joins.
  * ============================================================ */
 
-/* Where the frame that the sprites show is in the whole one */
-static void update_offset(NGGraphic *g) {
-    const NGFrameShape *shape = g->hw_shape;
-    s16 x = shape->x;
-    s16 y = shape->y;
-    if (g->flip & NG_GRAPHIC_FLIP_H)
-        x = (s16)((g->src_tiles_w - shape->columns) * TILE_SIZE - x);
-    if (g->flip & NG_GRAPHIC_FLIP_V)
-        y = (s16)((g->src_tiles_h - shape->rows) * TILE_SIZE - y);
-    g->offset_x = scale_px(x, g->scale_x);
-    g->offset_y = scale_px(y, g->scale_y);
-}
-
 /* Link the first columns of the sprites, and end the chain behind them */
 static inline void link_columns(NGGraphic *g, u8 columns) {
     u16 scb3 = (u16)(NG_SCB3_BASE + g->hw_first);
@@ -640,76 +796,162 @@ static inline void link_columns(NGGraphic *g, u8 columns) {
     g->shown = columns;
 }
 
-/* A new frame of a graphic at full size that is not upside down, which is what
- * most characters do. Whether it moved at the same time makes no difference. */
-static void next_shape(NGGraphic *g) {
-    const NGFrameShape *shape = g->shape;
+/**
+ * Size and place of a simple graphic, at any scale.
+ *
+ * Whether it was scaled or has another trimmed frame, which are smaller or larger, this is all
+ * that has to be done beside loading the tiles. While the camera zooms, everything on the screen
+ * comes here, so it does without the general functions.
+ *
+ * @return 0 if that is not enough, because it is off screen or could come back on the other side
+ */
+static u8 place_simple(NGGraphic *g) {
+    if (g->parted)
+        return 0;
     u16 first = g->hw_first;
-    u8 columns = shape->columns;
-    u8 rows = shape->rows;
-    s16 x = shape->x;
-    if (g->flip)
-        x = (s16)((g->src_tiles_w - columns) * TILE_SIZE - x);
-    g->hw_shape = shape;
+    s16 x = 0, y = 0;
+    u8 rows = g->num_rows;
+    u16 columns = g->hw_cols;
+    if (g->shapes) {
+        const NGFrameShape *shape = g->hw_shape;
+        rows = shape->rows;
+        columns = shape->columns;
+        x = shape->x;
+        y = shape->y;
+        if (g->flip & NG_GRAPHIC_FLIP_H)
+            x = (s16)(g->full_w - (columns << TILE_SHIFT) - (u16)x);
+        if (g->flip & NG_GRAPHIC_FLIP_V)
+            y = (s16)(g->full_h - ((u16)rows << TILE_SHIFT) - (u16)y);
+    }
+    s16 w = (s16)(columns << TILE_SHIFT);
+    s16 h = (s16)((u16)rows << TILE_SHIFT);
+    u16 scale_x = g->scale_x, scale_y = g->scale_y;
+    u8 height = rows, end = rows;
+    if ((scale_x & scale_y) != NG_GRAPHIC_SCALE_ONE) {
+        x = (s16)(NGMuls16(x, (s16)scale_x) >> 8);
+        w = (s16)(NGMuls16(w, (s16)scale_x) >> 8);
+        y = (s16)(NGMuls16(y, (s16)scale_y) >> 8);
+        h = (s16)(NGMulu16(rows, scale_y) >> 4);
+        if (scale_y == NG_GRAPHIC_SCALE_ONE) {
+            end = rows;
+        } else if (rows < 16) {
+            height = shrunk_height(rows, scale_y, &end);
+        } else {
+            height = NG_SPRITE_HEIGHT_WRAP;
+            end = MAX_ROWS;
+        }
+    }
     g->offset_x = x;
-    g->offset_y = shape->y;
+    g->offset_y = y;
+    x = (s16)(x + g->screen_x);
+    y = (s16)(y + g->screen_y);
+    if (!fits(x, y, w, h)) {
+        g->box_w = NO_BOX;
+        return 0;
+    }
+    g->box_w = w;
+    g->box_h = h;
 
-    _NGGraphicLoadShape(g);
-    if (columns != g->shown)
-        link_columns(g, columns);
+    if (end > rows) {
+        if (g->shapes)
+            blank_rows(g, rows, end);
+        else
+            pad_to(g, end);
+    }
 
-    u16 scb3 = NGSpriteSCB3((s16)(g->screen_y + shape->y), rows);
+    u16 scb3 = NGSpriteSCB3(y, height);
+    if (g->dirty & DIRTY_SHRINK) {
+        g->scb3 = scb3;
+        g->head_x = x;
+        u16 count = g->hw_cols;
+        u16 *out = _NGVramQReserve((u16)(count + NG_VRAMQ_RUN_HEADER + 6));
+        *out++ = count;
+        *out++ = (u16)(NG_SCB2_BASE + first);
+        *out++ = 1;
+        out = write_shrink(out, count, FROM_MIDDLE, scale_x, scale_y);
+        *out++ = 0;
+        *out++ = (u16)(NG_SCB3_BASE + first);
+        *out++ = scb3;
+        *out++ = 0;
+        *out++ = (u16)(NG_SCB4_BASE + first);
+        *out = NGSpriteSCB4(x);
+        return 1;
+    }
     if (scb3 != g->scb3) {
         g->scb3 = scb3;
         NGVramQPut((u16)(NG_SCB3_BASE + first), scb3);
     }
-    x = (s16)(x + g->screen_x);
     if (x != g->head_x) {
         g->head_x = x;
         NGVramQPut((u16)(NG_SCB4_BASE + first), NGSpriteSCB4(x));
     }
+    return 1;
 }
 
+static inline void load_shape(NGGraphic *g) {
+    const NGFrameShape *shape = g->shape;
+    g->hw_shape = shape;
+    _NGGraphicLoadShape(g);
+    if (shape->rows > g->blank_from)
+        g->blank_from = shape->rows;
+}
+
+/* Columns [head, end) of a wide frame of which the others would come back on the other side */
+static void place_shape_part(NGGraphic *g, u8 columns, s16 x, u16 scb3) {
+    fixed edge = FIX(x) + FIX_HALF;
+    fixed step = (fixed)g->scale_x << 12;
+    u16 *out = NGVramQRun((u16)(NG_SCB3_BASE + g->hw_first), 1, g->hw_cols);
+    u8 head = 0xFF;
+    s16 head_x = 0;
+    for (u8 i = 0; i < g->hw_cols; i++) {
+        s16 left = FIX_INT(edge);
+        edge += step;
+        u8 shown = (i < columns && FIX_INT(edge) > 0 && left < (s16)SCREEN_WIDTH);
+        *out++ = !shown ? 0 : (head == 0xFF) ? scb3 : NG_SPRITE_STICKY_BIT;
+        if (shown && head == 0xFF) {
+            head = i;
+            head_x = left;
+        }
+    }
+    if (head != 0xFF)
+        NGVramQPut((u16)(NG_SCB4_BASE + g->hw_first + head), NGSpriteSCB4(head_x));
+}
+
+/* Everything about a graphic with trimmed frames */
 static void draw_shape(NGGraphic *g) {
     u16 first = g->hw_first;
-    u8 ranged = g->dirty & DIRTY_RANGE;
+    u8 ranged = (g->dirty & DIRTY_RANGE) || g->parted;
 
-    if (g->dirty & (DIRTY_TILES | DIRTY_FRAME | DIRTY_RANGE)) {
-        g->hw_shape = g->shape;
-        _NGGraphicLoadShape(g);
-    }
-    if (g->dirty & (DIRTY_SHRINK | DIRTY_RANGE)) {
-        if (g->scale_x == NG_GRAPHIC_SCALE_ONE)
-            queue_full_width(g);
-        else
-            queue_shrink(first, g->hw_cols, FIX_HALF, (fixed)g->scale_x << 12, g->scale_y);
-    }
+    if (g->dirty & (DIRTY_TILES | DIRTY_FRAME | DIRTY_RANGE))
+        load_shape(g);
+    if (g->dirty & (DIRTY_SHRINK | DIRTY_RANGE))
+        queue_shrink(first, g->hw_cols, FROM_MIDDLE, g->scale_x, g->scale_y);
 
     const NGFrameShape *shape = g->hw_shape;
     u8 columns = shape->columns;
-    if (g->dirty != DIRTY_X && g->dirty != DIRTY_Y)
-        update_offset(g);
-    s16 x = (s16)(g->screen_x + g->offset_x);
-    s16 y = (s16)(g->screen_y + g->offset_y);
-    u8 height = height_field(g, shape->rows, y);
+    s16 w = (s16)(columns * TILE_SIZE);
+    s16 h = (s16)(shape->rows * TILE_SIZE);
+    s16 x = (g->flip & NG_GRAPHIC_FLIP_H) ? (s16)((s16)g->full_w - w - shape->x) : shape->x;
+    s16 y = (g->flip & NG_GRAPHIC_FLIP_V) ? (s16)((s16)g->full_h - h - shape->y) : shape->y;
+    w = scale_px(w, g->scale_x);
+    h = scale_px(h, g->scale_y);
+    g->offset_x = scale_px(x, g->scale_x);
+    g->offset_y = scale_px(y, g->scale_y);
+    x = (s16)(g->screen_x + g->offset_x);
+    y = (s16)(g->screen_y + g->offset_y);
+    if (g->scale_y != NG_GRAPHIC_SCALE_ONE)
+        blank_rows(g, shape->rows, end_of_rows(g, shape->rows));
 
-    if (g->scale_y != NG_GRAPHIC_SCALE_ONE &&
-        (g->dirty & (DIRTY_TILES | DIRTY_FRAME | DIRTY_RANGE | DIRTY_SHRINK))) {
-        u8 below = rows_below(g, shape->rows, height);
-        u16 address = (u16)(NG_SCB1_BASE + (first << 6) + shape->rows * 2);
-        for (u8 i = 0; below && i < columns; i++, address = (u16)(address + 64))
-            NGVramQFill(address, 1, 0, (u16)(below * 2));
-    }
+    /* The whole frame is on screen, but maybe not this part of it */
+    u8 fit = fits(x, y, w, h);
+    u8 seen = fit || (x < (s16)SCREEN_WIDTH && y < (s16)SCREEN_HEIGHT && x + w > 0 && y + h > 0);
+    u16 scb3 = seen ? NGSpriteSCB3(y, height_field(g, shape->rows, y)) : 0;
 
-    /* The whole frame is on screen, but maybe not this part of it, and if the
-     * frame is wide its sprites could come back on the other side */
-    u16 scb3 = 0;
-    if (g->simple || (x < (s16)SCREEN_WIDTH && y < (s16)SCREEN_HEIGHT &&
-                      x + scale_px((s16)(columns * TILE_SIZE), g->scale_x) > 0 &&
-                      y + scale_px((s16)(shape->rows * TILE_SIZE), g->scale_y) > 0))
-        scb3 = NGSpriteSCB3(y, height);
-
-    if (ranged) {
+    g->parted = 0;
+    if (seen && !fit) {
+        place_shape_part(g, columns, x, scb3);
+        g->parted = 1;
+    } else if (ranged) {
         u16 *out = NGVramQRun((u16)(NG_SCB3_BASE + first), 1, g->hw_cols);
         *out++ = scb3;
         for (u8 i = 1; i < g->hw_cols; i++)
@@ -720,13 +962,28 @@ static void draw_shape(NGGraphic *g) {
         if (scb3 != g->scb3)
             NGVramQPut((u16)(NG_SCB3_BASE + first), scb3);
     }
-    if (ranged || x != g->head_x)
+    if (!g->parted && (ranged || x != g->head_x))
         NGVramQPut((u16)(NG_SCB4_BASE + first), NGSpriteSCB4(x));
 
     g->head = 0;
     g->shown = columns;
     g->scb3 = scb3;
     g->head_x = x;
+    g->box_w = fit ? w : NO_BOX;
+    g->box_h = h;
+}
+
+/* A new frame of a graphic with g->quick_shape set, which is what most characters do. Whether
+ * it moved or was scaled at the same time makes no difference. */
+static void next_shape(NGGraphic *g) {
+    load_shape(g);
+    u8 columns = g->shape->columns;
+    if (!g->parted && columns != g->shown)
+        link_columns(g, columns);
+    if (!place_simple(g)) {
+        g->dirty = (u8)((g->dirty & ~DIRTY_FRAME) | DIRTY_X);
+        draw_shape(g);
+    }
 }
 
 /* ============================================================
@@ -744,7 +1001,6 @@ static inline s16 max16(s16 a, s16 b) {
 static void draw_ring(NGGraphic *g) {
     u8 num_sprites = g->hw_cols;
     u16 scale = g->scale_x;
-    fixed step = (fixed)scale << 12;
     u8 clipped = (g->tile_mode != NG_GRAPHIC_TILE_INFINITE);
 
     /* The first column on screen, and where it starts */
@@ -864,9 +1120,9 @@ static void draw_ring(NGGraphic *g) {
             queue_full_width(g);
     } else {
         u16 in_first = (shown > to_wrap) ? to_wrap : shown;
-        queue_shrink((u16)(g->hw_first + head), in_first, x, step, g->scale_y);
+        queue_shrink((u16)(g->hw_first + head), in_first, (u16)x, scale, g->scale_y);
         if (shown > to_wrap)
-            queue_shrink(g->hw_first, (u16)(shown - to_wrap), second, step, g->scale_y);
+            queue_shrink(g->hw_first, (u16)(shown - to_wrap), (u16)second, scale, g->scale_y);
     }
     if (g->dirty & (DIRTY_SHRINK | DIRTY_RANGE))
         pad_columns(g);
@@ -908,6 +1164,7 @@ static void draw_graphic(NGGraphic *g) {
     if (g->dirty & DIRTY_RANGE) {
         g->pad_rows = 0;
         g->cut_rows = 0;
+        g->blank_from = g->blank_to = 0;
     }
     if (g->shapes)
         draw_shape(g);
@@ -923,6 +1180,12 @@ static void draw_graphic(NGGraphic *g) {
 /* ============================================================
  * Frame
  * ============================================================ */
+
+/* What the sprites of a simple graphic show stays where it can be after it moved */
+static inline u8 box_fits(const NGGraphic *g) {
+    return fits((s16)(g->screen_x + g->offset_x), (s16)(g->screen_y + g->offset_y), g->box_w,
+                g->box_h);
+}
 
 /* A graphic that moved, and has all its columns in one chain */
 static inline __attribute__((always_inline)) void move_now(NGGraphic *g) {
@@ -947,31 +1210,50 @@ static inline __attribute__((always_inline)) void move_now(NGGraphic *g) {
     }
 }
 
-static void move_simple(NGGraphic *g) {
-    move_now(g);
+/* Everything that changed but the tiles */
+static void place_graphic(NGGraphic *g) {
+    g->dirty = (u8)(g->dirty & ~DIRTY_FRAME);
+    if (g->simple && !(g->dirty & (u8) ~(DIRTY_X | DIRTY_Y | DIRTY_SHRINK))) {
+        if (!(g->dirty & DIRTY_SHRINK) && box_fits(g)) {
+            move_now(g);
+            return;
+        }
+        if (place_simple(g))
+            return;
+    }
+    draw_graphic(g);
 }
 
 void NGGraphicSystemDraw(void) {
     if (!graphics_initialized)
         return;
 
-    /* Which graphics need sprites, and how many. Those that only moved, which
+    /* Which graphics need sprites, and how many. Those that only moved or were scaled, which
      * is most of them, are done here. */
     NGGraphic **end = changed_end;
     NGGraphic **left = changed_list;
     for (NGGraphic **in = changed_list; in != end; in++) {
         NGGraphic *g = *in;
-        if (g->simple && g->hw_first && !(g->dirty & (u8) ~(DIRTY_X | DIRTY_Y)) &&
-            is_simple_on_screen(g)) {
-            move_now(g);
-            g->dirty = 0;
-            g->queued = 0;
-            continue;
+        if (g->simple && g->hw_first && !(g->dirty & (u8) ~(DIRTY_X | DIRTY_Y | DIRTY_SHRINK))) {
+            u8 done = 1;
+            if (g->dirty & DIRTY_SHRINK)
+                done = place_simple(g);
+            else if (box_fits(g))
+                move_now(g);
+            else
+                done = 0;
+            if (done) {
+                g->dirty = 0;
+                g->queued = 0;
+                continue;
+            }
         }
         *left++ = g;
         if (!g->active)
             continue;
-        if (g->dirty & (DIRTY_WANTED | DIRTY_X | DIRTY_Y | DIRTY_SHRINK)) {
+        /* While some of it is on the screen, it needs what it has */
+        if ((g->dirty & DIRTY_WANTED) || ((g->dirty & (DIRTY_X | DIRTY_Y | DIRTY_SHRINK)) &&
+                                          !(g->hw_first && g->simple && box_fits(g)))) {
             u8 wanted = sprites_wanted(g);
             if (wanted != g->wanted) {
                 u8 bit = (u8)(1u << band_of(g));
@@ -987,6 +1269,13 @@ void NGGraphicSystemDraw(void) {
     }
     changed_end = left;
 
+    bands_changed |= bands_behind;
+    if (bands_changed) {
+        bands_behind = 0;
+        any_moved = 0;
+        move_room = NGVramQFree();
+        move_room = (move_room > MOVE_RESERVE) ? (u16)(move_room - MOVE_RESERVE) : 0;
+    }
     for (u8 i = 0; bands_changed; i++) {
         u8 bit = (u8)(1u << i);
         if (bands_changed & bit) {
@@ -1002,14 +1291,10 @@ void NGGraphicSystemDraw(void) {
         if (g->active && g->hw_first) {
             u8 new_frame = (g->dirty & (DIRTY_FRAME | DIRTY_TILES | DIRTY_RANGE)) == DIRTY_FRAME;
             if (new_frame && !g->ring) {
-                u8 only_moved = !(g->dirty & (u8) ~(DIRTY_X | DIRTY_Y | DIRTY_FRAME));
-                if (g->dirty != DIRTY_FRAME && !(g->quick_shape && only_moved)) {
-                    if (g->simple && only_moved) {
-                        move_simple(g);
-                    } else {
-                        g->dirty = (u8)(g->dirty & ~DIRTY_FRAME);
-                        draw_graphic(g);
-                    }
+                u8 only_placed =
+                    !(g->dirty & (u8) ~(DIRTY_X | DIRTY_Y | DIRTY_FRAME | DIRTY_SHRINK));
+                if (g->dirty != DIRTY_FRAME && !(g->quick_shape && only_placed)) {
+                    place_graphic(g);
                     g->dirty = DIRTY_FRAME;
                 }
                 *waiting++ = g;
@@ -1029,7 +1314,7 @@ void NGGraphicSystemDraw(void) {
         NGGraphic *g = *in;
         if (NGVramQFree() < (u16)(g->frame_cost + FRAME_RESERVE) && !NGVramQIsEmpty()) {
             if (g->dirty != DIRTY_FRAME)
-                move_simple(g);
+                place_graphic(g);
             g->dirty = DIRTY_FRAME;
             *changed_end++ = g;
             continue;
@@ -1075,6 +1360,7 @@ void NGGraphicSystemInit(void) {
     for (u8 i = 0; i < LAYER_COUNT; i++) {
         bands[i].count = 0;
         bands[i].dropped = 0;
+        bands[i].behind = 0;
     }
     NGVramQClear();
     NGGraphicSetBands(NULL);
@@ -1083,6 +1369,7 @@ void NGGraphicSystemInit(void) {
 
 void NGGraphicSystemReset(void) {
     /* The next scene may take a while to load, so the sprites go now */
+    _NGEngineWaitShown();
     NGVramQClear();
     NGSpriteHideRange(0, SPRITE_COUNT);
 
@@ -1097,8 +1384,9 @@ void NGGraphicSystemReset(void) {
     for (u8 i = 0; i < LAYER_COUNT; i++) {
         bands[i].count = 0;
         bands[i].dropped = 0;
+        bands[i].behind = 0;
     }
-    bands_changed = 0;
+    bands_changed = bands_behind = 0;
     _NGSpriteBatchReset();
 }
 
@@ -1172,6 +1460,7 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     g->hw_first = 0;
     g->hw_cols = 0;
     g->pad_rows = 0;
+    g->blank_from = g->blank_to = 0;
     g->head = 0;
     g->shown = 0;
     g->col_first = 0;
@@ -1475,7 +1764,7 @@ void NGGraphicSetScaleXY(NGGraphic *g, u16 scale_x, u16 scale_y) {
     if (g->scale_x != scale_x || g->scale_y != scale_y) {
         g->scale_x = scale_x;
         g->scale_y = scale_y;
-        update_extent(g);
+        update_scaled(g);
         touch(g, DIRTY_SHRINK);
     }
 }

@@ -61,6 +61,10 @@ typedef void (*NGInterruptHandler)(void);
  */
 void NGInterruptSetVBlankHandler(NGInterruptHandler handler);
 
+/** @cond INTERNAL */
+extern NGInterruptHandler ng_vblank_upload;
+/** @endcond */
+
 /**
  * Get current VBlank handler
  *

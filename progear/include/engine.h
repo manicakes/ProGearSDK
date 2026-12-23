@@ -49,10 +49,28 @@ void NGEngineInit(void);
  * ng_arena_state. Hidden actors count too, like those that wait in a pool.
  */
 typedef struct {
-    u8 actors;   /**< NG_ACTOR_MAX by default. About 110 bytes each */
-    u8 graphics; /**< NG_GRAPHIC_MAX by default. One for each actor, parallax layer, tile map,
+    u8 actors;       /**< NG_ACTOR_MAX by default. About 110 bytes each */
+    u8 graphics;     /**< NG_GRAPHIC_MAX by default. One for each actor, parallax layer, tile map,
                       sprite text and menu. About 155 bytes each */
+    u8 frames_ahead; /**< 1 = work out each frame while the one before still waits for its VBlank.
+                          See below. Takes 6660 bytes */
 } NGEngineLimits;
+
+/**
+ * @name Working one frame ahead
+ *
+ * Without it, everything that happens between two VBlanks has to fit between them. One frame
+ * that takes too long, because somebody appears or the camera zooms, is seen as a jerk, even if
+ * those around it need half of the time.
+ *
+ * With NGEngineLimits::frames_ahead, a finished frame waits for its VBlank, whose interrupt
+ * uploads it, while the game goes on with the next one. A frame has almost twice as long then,
+ * and only the average has to fit. A game needs no other changes, except that:
+ * - what a controller does is seen one frame later (17 ms)
+ * - code of its own that writes to VRAM without the SDK has to disable interrupts meanwhile, as
+ *   it must with raster effects, and what it writes appears one frame before the sprites
+ * - what NGVramQTiles() points at has to stay as it is until it is on the screen
+ */
 
 /**
  * Like NGEngineInit(), for games that need more or fewer objects.

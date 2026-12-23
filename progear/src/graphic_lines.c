@@ -15,6 +15,7 @@
  */
 
 #include "graphic_internal.h"
+#include <engine.h>
 #include "sdk_internal.h"
 
 #define LINE_LIMIT 96
@@ -102,7 +103,7 @@ static u8 count_sprites(s16 *load, Candidate *candidates) {
             if (!lines_of(g, &top, &bottom))
                 continue;
         } else {
-            s16 last = (s16)(g->screen_y + (s16)g->pixels_h - 1);
+            s16 last = (s16)(g->screen_y + g->box_h - 1);
             if (g->screen_y > 0)
                 top = g->screen_y;
             if (last < bottom)
@@ -151,7 +152,7 @@ void _NGGraphicShareLines(void) {
         return;
 
     s16 load[STRIPS + 1] = {0};
-    Candidate candidates[NG_GRAPHIC_MAX];
+    Candidate candidates[NG_ENGINE_LIMIT];
     u8 count = count_sprites(load, candidates);
     if (!count)
         return;

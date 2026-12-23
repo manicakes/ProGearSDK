@@ -56,8 +56,52 @@ static void test_speed(void) {
     RT_CHECK_EQ(NGGetLagCount() - lag, 0);
 }
 
+/* While the camera zooms, every step gives everything on the screen another size */
+static void test_zoom_speed(void) {
+    NGActorHandle a[12], shadow[12];
+
+    rt_case("timing: zooming with 12 fighters and their shadows");
+    rt_reset();
+    for (u8 i = 0; i < 12; i++) {
+        a[i] = spawn(&NGVisualAsset_boxer, (s16)(i * 22), 40, i);
+        NGActorSetAnim(a[i], 0);
+        shadow[i] = spawn(&NGVisualAsset_ball, (s16)(i * 22), 160, 0);
+        NGActorSetScale(shadow[i], 256, 128);
+    }
+    rt_frames(8);
+    for (u16 step = 0; step < 6; step++) {
+        NGCameraSetScale((u16)(250 - 6 * step));
+        NGEngineFrameStart();
+        if (step == 0)
+            RT_TIME("first step", 206000, NGEngineFrameEnd());
+        else if (step == 3)
+            RT_TIME("later step", 184000, NGEngineFrameEnd());
+        else
+            NGEngineFrameEnd();
+        NGWaitVBlank();
+        if (step == 0)
+            RT_TIME("first step, upload", 36500, NGVramQFlush());
+        else if (step == 3)
+            RT_TIME("later step, upload", 29500, NGVramQFlush());
+        else
+            NGVramQFlush();
+        for (u8 i = 0; i < 12; i++)
+            NGActorMove(a[i], FIX(1), 0);
+        rt_frames(1);
+        if (step == 4) {
+            for (u8 i = 0; i < 12; i++)
+                NGActorMove(a[i], FIX(1), 0);
+            NGEngineFrameStart();
+            RT_TIME("no step, all walk", 62000, NGEngineFrameEnd());
+            NGWaitVBlank();
+            RT_TIME("no step, all walk, upload", 8000, NGVramQFlush());
+        }
+    }
+}
+
 int main(void) {
     NGEngineInit();
     test_speed();
+    test_zoom_speed();
     rt_done();
 }

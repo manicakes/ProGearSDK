@@ -39,7 +39,8 @@ static u32 now;         /* In lines */
 static u8 lit_cost;     /* For each palette of a thing, 0 for floors */
 static u8 queue_room;   /* Palettes per frame */
 static u16 vblank_used; /* Words for sprites */
-u16 ng_vramq_buffer[NG_VRAMQ_WORDS + 1];
+static u16 vram_words[NG_VRAMQ_WORDS + 1];
+u16 *ng_vramq_buffer = vram_words;
 u16 *ng_vramq_head, *ng_vramq_limit;
 static u8 queued;
 static u16 times[256]; /* That a palette got colors */
