@@ -49,6 +49,10 @@ static NGColor colors_of[256][NG_PAL_SIZE];
 u16 _NGEngineLine(void) {
     return (u16)(now % NG_FRAME_LINES);
 }
+u16 _NGEngineLinesToDeadline(u16 line) {
+    (void)line;
+    return 0xFFFF;
+}
 u16 _NGEngineLinesLeft(u16 line) {
     return (u16)(NG_FRAME_LINES - line);
 }

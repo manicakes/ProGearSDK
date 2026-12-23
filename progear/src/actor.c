@@ -22,6 +22,9 @@
  */
 #define NG_ACTOR_DEPTH_BAND 8
 
+/* Pixels between the picture and something that is far from it. Scaling rounds */
+#define FAR_MARGIN 8
+
 /* An actor at full scale and on the ground can be placed quickly */
 enum { PLAIN_NOT, PLAIN, PLAIN_CHILD, PLAIN_DEPTH };
 
@@ -51,6 +54,7 @@ typedef struct {
     u8 h_flip, v_flip;
     u8 moved; /* Has to be placed again even if the camera stands still */
     u8 shown; /* In the scene and visible */
+    u8 far;   /* Beside the picture, and so was its graphic when it was placed last */
     u8 plain; /* PLAIN_... */
     u8 in_scene;
     u8 active;
@@ -692,6 +696,7 @@ void NGActorAddToScene(NGActorHandle handle, fixed x, fixed y, u8 z) {
     actor->z = z;
     actor->depth_y = NO_DEPTH;
     actor->in_scene = 1;
+    actor->far = 0;
     update_animating(actor);
     update_state(actor);
 
@@ -1337,11 +1342,41 @@ void NGActorSetFlicker(NGActorHandle handle, u8 enabled) {
         NGGraphicSetFlicker(actor->graphic, enabled);
 }
 
+/* Whether no part of it is in the picture, whatever its frame and its scale are, which is 1.0 at
+ * most. In a long street this is true for most actors, and it takes a tenth of the time that it
+ * takes to place them. */
+static inline u8 is_far(const Actor *actor, const NGCameraView *view, s16 visible_width) {
+    s16 left = (s16)(FIX_INT(actor->x) - view->x - FAR_MARGIN),
+        right = (s16)(left + 2 * FAR_MARGIN);
+    s16 anchor = actor->anchor_x, beyond = (s16)(actor_display_w(actor) - anchor);
+    if (anchor > 0)
+        left = (s16)(left - anchor);
+    if (beyond > 0)
+        right = (s16)(right + beyond);
+    return (left >= visible_width || right <= 0) ? 1 : 0;
+}
+
+/* One without sprites that stays beside the picture has nothing to do there */
+static inline u8 stays_away(Actor *actor, const NGCameraView *view, s16 visible_width) {
+    if (actor->graphic->hw_first || actor->screen_space)
+        return 0;
+    u8 far = is_far(actor, view, visible_width);
+    if (far && actor->far) {
+        actor->moved = 0;
+        return 1;
+    }
+    actor->far = far;
+    return 0;
+}
+
 void _NGActorSyncGraphics(void) {
     static NGCameraView last_view;
+    static s16 visible_width;
     NGCameraView view;
     _NGCameraGetView(&view);
     u8 camera_moved = !_NGCameraViewEqual(&view, &last_view);
+    if (view.scale != last_view.scale)
+        visible_width = (s16)NGCameraGetVisibleWidth();
     last_view = view;
 
     for (u8 i = on_body_count; i > 0; i--)
@@ -1354,12 +1389,12 @@ void _NGActorSyncGraphics(void) {
         actor = *next++;
         if (!actor->moved && (!camera_moved || actor->screen_space))
             continue;
-        if (!actor->shown)
+        if (!actor->shown || actor->follows == FOLLOWS_ACTOR ||
+            stays_away(actor, &view, visible_width))
             continue;
         if (actor->plain != PLAIN) { /* Few actors in most frames */
             if (actor->plain != PLAIN_DEPTH) {
-                if (actor->follows != FOLLOWS_ACTOR)
-                    sync_actor_graphic(actor, &view);
+                sync_actor_graphic(actor, &view);
                 continue;
             }
             update_depth(actor, &view);
@@ -1376,7 +1411,8 @@ void _NGActorSyncGraphics(void) {
         actor = &actors[children[i]];
         follow_parent(actor);
         follow_depth(actor);
-        if (!actor->shown || (!actor->moved && (!camera_moved || actor->screen_space)))
+        if (!actor->shown || (!actor->moved && (!camera_moved || actor->screen_space)) ||
+            stays_away(actor, &view, visible_width))
             continue;
         if (!actor->plain)
             sync_actor_graphic(actor, &view);

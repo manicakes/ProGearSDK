@@ -244,6 +244,12 @@ u16 _NGEngineLinesLeft(u16 line) {
     return left;
 }
 
+u16 _NGEngineLinesToDeadline(u16 line) {
+    if (!g_ahead)
+        return 0xFFFF; /* Whoever takes more than what is left makes this frame late anyway */
+    return (u16)(NG_FRAME_LINES - line + (g_sealed ? NG_FRAME_LINES : 0));
+}
+
 /* Reading palettes disturbs the picture, but some can wait for ever */
 static void capture_in_vblank(void) {
     static u8 waited;

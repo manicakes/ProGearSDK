@@ -24,6 +24,7 @@
 #define NG_DYNLIGHT_H
 
 #include <ng_types.h>
+#include <ng_math.h>
 #include <ng_color.h>
 #include <ng_palette.h>
 
@@ -103,6 +104,10 @@ void NGDynLightWorldChanged(NGDynLightWorld *world);
  */
 void NGDynLightSetAmbient(NGDynLightWorld *world, u8 r, u8 g, u8 b);
 
+/** @cond INTERNAL */
+u16 _NGDynLightChanged(NGDynLightWorld *world);
+/** @endcond */
+
 /**
  * Configure a dynamic 3D point light in slot index (0..NG_DYNLIGHT_MAX-1).
  *
@@ -116,8 +121,28 @@ void NGDynLightSetAmbient(NGDynLightWorld *world, u8 r, u8 g, u8 b);
  * @param b      Light blue intensity (0..31)
  * @param radius Falloff radius in pixels (0 = infinite directional light)
  */
-void NGDynLightSetPoint(NGDynLightWorld *world, u8 index, s16 x, s16 y, s16 z, u8 r, u8 g, u8 b,
-                        u16 radius);
+static inline void NGDynLightSetPoint(NGDynLightWorld *world, u8 index, s16 x, s16 y, s16 z, u8 r,
+                                      u8 g, u8 b, u16 radius) {
+    if (!world || index >= NG_DYNLIGHT_MAX)
+        return;
+    /* Games set most lights in every frame, and few of them have changed */
+    NGDynLight *l = &world->lights[index];
+    r = (u8)NG_MIN(r, 31);
+    g = (u8)NG_MIN(g, 31);
+    b = (u8)NG_MIN(b, 31);
+    if (l->active && l->x == x && l->y == y && l->z == z && l->r == r && l->g == g && l->b == b &&
+        l->radius == radius)
+        return;
+    l->x = x;
+    l->y = y;
+    l->z = z;
+    l->r = r;
+    l->g = g;
+    l->b = b;
+    l->radius = radius;
+    l->active = 1;
+    l->version = _NGDynLightChanged(world);
+}
 
 /**
  * Enable or disable a light slot without losing its parameters.

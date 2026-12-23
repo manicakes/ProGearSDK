@@ -124,6 +124,7 @@ static struct {
     u8 room;                     /* For palettes in the next VBlank */
     u16 clock;
     u16 lines, last_lines;
+    u16 deadline; /* What g.lines may be before the picture jerks */
 } g = {.least = 16, .most = 160};
 
 /* Each change of a light changes the version of its world, but most of them are too far away
@@ -521,7 +522,7 @@ static u8 save(u8 credit, u8 waits, u8 more) {
 static u8 has_time(u16 cost, u16 spare, u8 credit) {
     if (cost <= spare)
         return 1;
-    if (g.borrowed || cost > credit)
+    if (g.borrowed || cost > credit || cost + g.lines > g.deadline)
         return 0;
     g.borrowed = 1;
     return 1;
@@ -876,8 +877,11 @@ static void light_rest(void) {
         spare = g.most;
     u8 for_floors = (u8)(g.least >> 2), for_things = (u8)(g.least - for_floors);
     u8 enough = g.thing_credit + for_things >= g.dearest && g.dearest;
-    if (spare < SPARE_MIN && !enough && g.skips < SKIPS_MOST) {
-        g.skips++;
+    u16 deadline = less(_NGEngineLinesToDeadline(g.clock), SPARE_MARGIN);
+    g.deadline = (u16)NG_MIN((u32)deadline + g.lines, 0xFFFFu);
+    if (deadline < SPARE_MIN || (spare < SPARE_MIN && !enough && g.skips < SKIPS_MOST)) {
+        if (g.skips < 0xFF)
+            g.skips++;
         g.floor_credit = save(g.floor_credit, 1, for_floors);
         g.thing_credit = save(g.thing_credit, 1, for_things);
         g.last_lines = g.lines;

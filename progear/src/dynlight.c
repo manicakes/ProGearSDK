@@ -233,28 +233,8 @@ void NGDynLightSetAmbient(NGDynLightWorld *world, u8 r, u8 g, u8 b) {
     world->amb_version = changed(world);
 }
 
-void NGDynLightSetPoint(NGDynLightWorld *world, u8 index, s16 x, s16 y, s16 z, u8 r, u8 g, u8 b,
-                        u16 radius) {
-    if (!world || index >= NG_DYNLIGHT_MAX) {
-        return;
-    }
-    NGDynLight *l = &world->lights[index];
-    r = at_most_31(r);
-    g = at_most_31(g);
-    b = at_most_31(b);
-    if (l->active && l->x == x && l->y == y && l->z == z && l->r == r && l->g == g && l->b == b &&
-        l->radius == radius) {
-        return;
-    }
-    l->x = x;
-    l->y = y;
-    l->z = z;
-    l->r = r;
-    l->g = g;
-    l->b = b;
-    l->radius = radius;
-    l->active = 1;
-    l->version = changed(world);
+u16 _NGDynLightChanged(NGDynLightWorld *world) {
+    return changed(world);
 }
 
 void NGDynLightSetEnabled(NGDynLightWorld *world, u8 index, u8 enabled) {

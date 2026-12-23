@@ -183,6 +183,20 @@ static void test_edges(void) {
     }
     RT_CHECK_EQ(wrong, 0);
 
+    rt_case("its columns beside the screen take no room on the lines");
+    for (u8 zoomed = 0; zoomed < 2; zoomed++) {
+        NGGraphicSetScale(wide, zoomed ? 204 : NG_GRAPHIC_SCALE_ONE);
+        s16 column = zoomed ? 12 : 16; /* Not quite 13 */
+        for (s16 x = -290; x <= 300; x = (s16)(x + 59)) {
+            NGGraphicSetPosition(wide, x, 100);
+            show();
+            s16 left = (x < 0) ? 0 : x, right = (s16)(x + 24 * column);
+            right = (right > 320) ? 320 : right;
+            RT_CHECK(rt_peak_load() <= (u16)((right - left) / column + 2));
+        }
+    }
+    NGGraphicSetScale(wide, NG_GRAPHIC_SCALE_ONE);
+
     rt_case("a graphic wider than the sprites can chain");
     NGGraphicSetSize(wide, 1600, 32);
     wrong = 0;
@@ -220,6 +234,22 @@ static void test_shrink(void) {
         RT_CHECK_EQ(below, 0);
         RT_CHECK(rt_graphic_tile_at(NGActorGetGraphic(ball), 101, 40).tile != 0);
     }
+
+    rt_case("a height that is no whole number of tiles");
+    NGActorDestroy(ball);
+    NGGraphicConfig cfg = {.width = 64, .height = 40, .layer = NG_GRAPHIC_LAYER_WORLD};
+    NGGraphic *part = NGGraphicCreate(&cfg);
+    NGGraphicSetSource(part, &NGVisualAsset_fighter, 5);
+    NGGraphicSetPosition(part, 100, 40);
+    /* 40 * 204 / 256 is not quite 32, and 40 * 208 / 256 is a bit more */
+    NGGraphicSetScale(part, 204);
+    show();
+    RT_CHECK(rt_graphic_tile_at(part, 101, 71).sprite != 0);
+    RT_CHECK_EQ(rt_graphic_tile_at(part, 101, 72).sprite, 0);
+    NGGraphicSetScale(part, 208);
+    show();
+    RT_CHECK(rt_graphic_tile_at(part, 101, 72).sprite != 0);
+    NGGraphicDestroy(part);
 
     rt_case("shrunk columns have the width of the whole");
     NGActorHandle f = spawn(&NGVisualAsset_fighter, 50, 40, 6);

@@ -322,6 +322,42 @@ static void test_camera(void) {
     RT_CHECK_EQ(apart, 0);
     NGCameraSetScale(NG_CAM_SCALE_100);
 
+    rt_case("actors beside the picture come back when it is their turn");
+    NGActorHandle many[8];
+    s16 at[8];
+    for (u8 i = 0; i < 8; i++) {
+        many[i] = NGActorCreate(&NGVisualAsset_fighter); /* 64 pixels wide */
+        NGActorSetAnchorPixels(many[i], (s16)(i * 16 - 32), 0);
+        at[i] = (s16)(i * 90);
+        NGActorAddToScene(many[i], FIX(at[i]), FIX(60), 5);
+    }
+    u16 missing = 0, too_many = 0, elsewhere = 0;
+    for (u8 n = 0; n < 60; n++) {
+        NGCameraSetScale(scales[(n >> 2) & 3]);
+        NGCameraSetPos(FIX((n * 97) % 480), FIX(0));
+        at[n & 7] = (s16)((n * 211) % 700); /* They move while nobody sees them, too */
+        NGActorSetPos(many[n & 7], FIX(at[n & 7]), FIX(60));
+        show();
+        View view = current_view();
+        for (u8 i = 0; i < 8; i++) {
+            s16 left = on_screen((s16)(at[i] - (i * 16 - 32) - view.x), view.scale);
+            s16 right = (s16)(left + on_screen(64, view.scale));
+            u16 first = 0;
+            u8 count = 0;
+            u8 there = NGGraphicGetSpriteRange(NGActorGetGraphic(many[i]), &first, &count);
+            missing = (u16)(missing + (!there && right > 2 && left < 318));
+            too_many = (u16)(too_many + (there && (right < -2 || left > 322)));
+            u16 off = (u16)(there ? rt_sprite_x(first) - left + 1 : 1) & 0x1FF; /* X counts 512 */
+            elsewhere = (u16)(elsewhere + (off > 2));
+        }
+    }
+    RT_CHECK_EQ(missing, 0);
+    RT_CHECK_EQ(too_many, 0);
+    RT_CHECK_EQ(elsewhere, 0);
+    for (u8 i = 0; i < 8; i++)
+        NGActorDestroy(many[i]);
+    NGCameraSetScale(NG_CAM_SCALE_100);
+
     rt_case("shaking stays inside the world");
     NGCameraSetPos(FIX(0), FIX(0));
     NGCameraSetBounds(64 * 16, 16 * 16);

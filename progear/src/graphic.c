@@ -575,18 +575,22 @@ static inline void queue_full_width(const NGGraphic *g) {
 }
 
 /**
- * Height field that a graphic with less than 16 rows needs when it is shrunk.
- *
- * The last line of tiles on the screen may not be full. What is left of it shows more rows,
+ * Height field for a chain of less than 16 rows that is shrunk, and the rows up to its last line
  * which have to be blank: end is the first one that does not show.
+ *
+ * @param scaled rows * scale_y
  */
-static inline u8 shrunk_height(u8 rows, u16 scale_y, u8 *end) {
-    u16 size = (u16)NGMulu16(rows, scale_y);
-    s16 left = (s16)(-size & 0xFF);
+static inline u8 shrunk_height(const NGGraphic *g, u8 rows, u16 scaled, u8 *end) {
+    u16 scale_y = g->scale_y;
+    u16 size = (u16)(scaled << TILE_SHIFT);
+    if (g->spare)
+        size = (u16)(size - NGMulu16(g->spare, scale_y));
+    u8 height = (u8)((u16)(size + 0xFFF) >> 12);
+    s16 left = (s16)(((u16)height << 8) - scaled);
     for (; left > 0; left = (s16)(left - (s16)scale_y))
         rows++;
     *end = (rows < 16) ? rows : 16;
-    return (u8)((u16)(size + 0xFF) >> 8);
+    return height;
 }
 
 /**
@@ -601,7 +605,7 @@ static u8 height_field(const NGGraphic *g, u8 num_rows, s16 y) {
         return num_rows;
     if (num_rows < 16) {
         u8 end;
-        return shrunk_height(num_rows, g->scale_y, &end);
+        return shrunk_height(g, num_rows, (u16)NGMulu16(num_rows, g->scale_y), &end);
     }
     if (num_rows > 16 || y >= (s16)(SCREEN_HEIGHT - 2 * g->scale_y))
         return NG_SPRITE_HEIGHT_WRAP;
@@ -619,7 +623,7 @@ static u8 sprite_height(const NGGraphic *g) {
 static u8 end_of_rows(const NGGraphic *g, u8 num_rows) {
     u8 end = MAX_ROWS;
     if (num_rows < 16)
-        shrunk_height(num_rows, g->scale_y, &end);
+        shrunk_height(g, num_rows, (u16)NGMulu16(num_rows, g->scale_y), &end);
     return end;
 }
 
@@ -720,27 +724,25 @@ static void place_columns(NGGraphic *g, u8 head, u8 shown, s16 x, s16 second_x, 
  * Drawing: one sprite per column
  * ============================================================ */
 
-/* Part of a wide graphic is so far off screen that its sprites would come back
- * on the other side: show only the columns on screen. */
-static void place_part(NGGraphic *g, fixed step) {
+/* Show only those columns of a wide graphic that are on the screen. The others would use up some
+ * of the 96 sprites of a line, or even come back on the other side. */
+static void place_part(NGGraphic *g) {
     s16 screen_x = g->screen_x;
-    fixed edge = FIX_HALF;
-    s16 x = screen_x;
-    u8 head = 0;
-    for (;;) {
-        edge += step;
-        s16 right = (s16)(screen_x + FIX_INT(edge));
-        if (right > 0 || head + 1 >= g->hw_cols)
-            break;
-        x = right;
-        head++;
+    u16 scale = g->scale_x;
+    u16 head = 0, end = 1;
+    if (screen_x < 0) {
+        u16 remainder;
+        NG_DIVU16((u32)(-screen_x) << TILE_SHIFT, scale, head, remainder);
+        (void)remainder;
     }
-    u8 end = (u8)(head + 1);
-    while (end < g->hw_cols && screen_x + FIX_INT(edge) < (s16)SCREEN_WIDTH) {
-        edge += step;
-        end++;
-    }
-    place_columns(g, head, (u8)(end - head), x, 0, g->screen_y);
+    if (screen_x < (s16)SCREEN_WIDTH)
+        end = divide_up((u32)(SCREEN_WIDTH - screen_x) << TILE_SHIFT, scale);
+    if (end > g->hw_cols)
+        end = g->hw_cols;
+    if (head >= end)
+        head = (u16)(end - 1);
+    s16 x = (s16)(screen_x + FIX_INT((fixed)(NGMulu16(head, scale) << 12) + FIX_HALF));
+    place_columns(g, (u8)head, (u8)(end - head), x, 0, g->screen_y);
     g->parted = 1;
     g->box_w = NO_BOX;
 }
@@ -751,8 +753,6 @@ static void load_columns(NGGraphic *g, s16 first, s16 end) {
 }
 
 static void draw_fixed(NGGraphic *g) {
-    fixed step = (fixed)g->scale_x << 12; /* width of a column */
-
     if (g->dirty & (DIRTY_TILES | DIRTY_FRAME | DIRTY_RANGE))
         load_columns(g, 0, (s16)g->hw_cols);
 
@@ -768,11 +768,11 @@ static void draw_fixed(NGGraphic *g) {
         g->parted = 0;
         g->box_w = scale_px((s16)g->full_w, g->scale_x);
         g->box_h = scale_px((s16)g->full_h, g->scale_y);
-        /* Only wide ones can reach both ends of the 512 pixels */
+        /* A raster effect may move lines, so what is near the edge can be on the screen */
+        s16 beyond = g->line_effect ? 512 - SCREEN_WIDTH : (s16)(g->scale_x >> TILE_SHIFT);
         if (g->hw_cols > MAX_SIMPLE_COLS && !is_loop(g) &&
-            (g->screen_x < -192 ||
-             g->screen_x + scale_px((s16)(g->hw_cols * TILE_SIZE), g->scale_x) > 512))
-            place_part(g, step);
+            (g->screen_x < -beyond || g->screen_x + g->box_w > (s16)SCREEN_WIDTH + beyond))
+            place_part(g);
         else
             place_columns(g, 0, g->hw_cols, g->screen_x, 0, g->screen_y);
     }
@@ -831,11 +831,12 @@ static u8 place_simple(NGGraphic *g) {
         x = (s16)(NGMuls16(x, (s16)scale_x) >> 8);
         w = (s16)(NGMuls16(w, (s16)scale_x) >> 8);
         y = (s16)(NGMuls16(y, (s16)scale_y) >> 8);
-        h = (s16)(NGMulu16(rows, scale_y) >> 4);
+        u16 scaled = (u16)NGMulu16(rows, scale_y);
+        h = (s16)(scaled >> 4);
         if (scale_y == NG_GRAPHIC_SCALE_ONE) {
             end = rows;
         } else if (rows < 16) {
-            height = shrunk_height(rows, scale_y, &end);
+            height = shrunk_height(g, rows, scaled, &end);
         } else {
             height = NG_SPRITE_HEIGHT_WRAP;
             end = MAX_ROWS;
@@ -1403,6 +1404,7 @@ static void update_shape(NGGraphic *g) {
         g->num_cols = g->shape_columns;
         g->num_rows = g->shape_rows;
     }
+    g->spare = (g->shapes || rows > MAX_ROWS) ? 0 : (u8)((rows << TILE_SHIFT) - g->display_height);
     g->terrain = (g->tilemap16 && g->tile_mode == NG_GRAPHIC_TILE_CLIP && g->num_rows == MAX_ROWS &&
                   g->num_cols > SCREEN_WIDTH / TILE_SIZE)
                      ? 1

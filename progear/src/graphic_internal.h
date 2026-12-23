@@ -126,6 +126,7 @@ struct NGGraphic {
     /* Derived from the request */
     u16 num_cols;
     u8 num_rows;
+    u8 spare;       /**< Lines of the last row that are below the graphic */
     u8 can_simple;  /**< SIMPLE_...: at which scales it is */
     u8 simple;      /**< Moves with one X and one Y write: one chain, fixed height field */
     u8 whole;       /**< Shows whole frames of a packed map, which are one block in ROM */

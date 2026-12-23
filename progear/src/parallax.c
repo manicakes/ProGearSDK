@@ -49,6 +49,13 @@ static inline fixed fast_scale_fix(fixed v, fixed factor) {
         return 0;
     if (factor == FIX_ONE)
         return v;
+    if ((u32)factor < (u32)FIX_ONE) { /* as for most backgrounds, with half of the work */
+        u16 part = (u16)factor;
+        u32 product = NGMulu16((u16)(v >> 16), part) + (NGMulu16((u16)v, part) >> 16);
+        if (v < 0)
+            product -= (u32)part << 16;
+        return (fixed)product;
+    }
     return FIX_MUL(v, factor);
 }
 
@@ -101,23 +108,25 @@ static s16 layer_distance(fixed camera, fixed factor, fixed scroll, s16 shake, f
     return FIX_INT(distance);
 }
 
-static void sync_parallax_graphic(Parallax *p, const NGCameraView *view) {
+static void sync_parallax_graphic(Parallax *p, const NGCameraView *view, fixed cam_x, fixed cam_y) {
     if (!p->graphic || !p->asset || !p->visible)
         return;
     p->moved = 0;
 
-    s16 off_x = (s16)(layer_distance(NGCameraGetX(), p->parallax_x, p->scroll_x, view->shake_x,
-                                     p->shake_scale) -
-                      p->offset_x);
-    s16 off_y = (s16)(layer_distance(NGCameraGetY(), p->parallax_y, p->scroll_y, view->shake_y,
-                                     p->shake_scale) -
-                      p->offset_y);
+    s16 off_x =
+        (s16)(layer_distance(cam_x, p->parallax_x, p->scroll_x, view->shake_x, p->shake_scale) -
+              p->offset_x);
+    s16 off_y =
+        (s16)(layer_distance(cam_y, p->parallax_y, p->scroll_y, view->shake_y, p->shake_scale) -
+              p->offset_y);
 
     if (p->camera_scale != view->scale || p->camera_plan != view->plan_scale) {
         p->camera_scale = view->scale;
         p->camera_plan = view->plan_scale;
         p->scale = layer_scale(p, view->scale);
         p->plan_scale = layer_scale(p, view->plan_scale);
+        NGGraphicSetScale(p->graphic, p->scale);
+        _NGGraphicPlanScale(p->graphic, p->plan_scale);
     }
     u16 scale = p->scale;
     s16 screen_x = 0;
@@ -126,9 +135,7 @@ static void sync_parallax_graphic(Parallax *p, const NGCameraView *view) {
     else
         screen_x = _NGScalePixels((s16)-off_x, scale);
 
-    NGGraphicSetPosition(p->graphic, screen_x, _NGScalePixels((s16)-off_y, scale));
-    NGGraphicSetScale(p->graphic, scale);
-    _NGGraphicPlanScale(p->graphic, p->plan_scale);
+    graphic_move(p->graphic, screen_x, _NGScalePixels((s16)-off_y, scale));
 }
 
 NGParallaxHandle NGParallaxCreate(const NGVisualAsset *asset, u16 width, u16 height,
@@ -218,7 +225,7 @@ void NGParallaxAddToScene(NGParallaxHandle handle, s16 offset_x, s16 offset_y, u
         NGGraphicSetVisible(p->graphic, p->visible);
         NGCameraView view;
         _NGCameraGetView(&view);
-        sync_parallax_graphic(p, &view);
+        sync_parallax_graphic(p, &view, NGCameraGetX(), NGCameraGetY());
     }
 }
 
@@ -390,6 +397,6 @@ void _NGParallaxSyncGraphics(void) {
                 p->moved = 1;
         }
         if (p->visible && (camera_moved || p->moved))
-            sync_parallax_graphic(p, &view);
+            sync_parallax_graphic(p, &view, cam_x, cam_y);
     }
 }

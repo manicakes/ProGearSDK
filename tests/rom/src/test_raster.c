@@ -236,7 +236,9 @@ static void test_lean(void) {
         RT_CHECK_EQ(wrong_from(0, 100, NGSpriteSCB4(0)), 0);
         RT_CHECK_EQ(wrong_from(201, LINES, NGSpriteSCB4(0)), 0);
     }
-    /* All of the screen is covered, wherever the floor is */
+    /* All of the screen is covered, wherever an effect moves the floor */
+    static const s16 none[1] = {0};
+    NGRasterHandle below = NGRasterAddShift(g, 300, 1, none, 1); /* Writes nothing */
     NGRasterRemove(lean);
     u16 holes = 0;
     for (s16 x = -500; x < 500; x = (s16)(x + 99)) {
@@ -251,8 +253,6 @@ static void test_lean(void) {
     RT_CHECK_EQ(holes, 0);
 
     rt_case("it is a loop also when it starts at the right of the screen");
-    static const s16 none[1] = {0};
-    NGRasterHandle below = NGRasterAddShift(g, 300, 1, none, 1); /* Writes nothing */
     for (s16 x = -500; x < 700; x = (s16)(x + 119)) {
         NGGraphicSetPosition(g, x, 96);
         rt_frames(2);

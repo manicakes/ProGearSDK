@@ -160,6 +160,13 @@ u16 _NGEngineLine(void);
  * lines that it can lose without having less time for the next frame than usual */
 u16 _NGEngineLinesLeft(u16 line);
 
+/**
+ * Lines until this frame has to be finished, or the last picture stays for another frame.
+ * That is more than _NGEngineLinesLeft() when the engine works one frame ahead.
+ * @return 0xFFFF if it does not
+ */
+u16 _NGEngineLinesToDeadline(u16 line);
+
 /** Lines since _NGEngineLine() was `start`, if it is less than a frame ago */
 static inline u16 _NGLinesSince(u16 start, u16 now) {
     return (u16)(now >= start ? now - start : now + NG_FRAME_LINES - start);
