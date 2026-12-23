@@ -91,6 +91,15 @@ visual_assets:
   - { name: letters, source: assets/letters.png, frame_size: [16, 32], palette: letters }
   - { name: letters_cold, source: assets/letters_cold.png, frame_size: [16, 32], palette: letters_cold }
 
+  # --- The control panel of the tutorial: with all buttons up, and with all of them down ---
+  - name: panel
+    source: assets/panel.png
+    frame_size: [208, 64]
+    mode: highcolor
+    max_palettes: 4
+    dither: false
+  - { name: stick, source: assets/stick.png, frame_size: [48, 64], palette: stick }
+
 tilemaps:
   - { name: ground, source: assets/ground.tmx, layer: "ground", tileset: ground }
 

@@ -24,24 +24,25 @@
 #define PARRY_OPEN   12 /* Frames in which a parry works ... */
 #define PARRY_SHUT   15 /* ... and in which he only stands there after one that failed */
 #define BUFFER       9  /* Frames for which a button counts that comes too early */
+#define COMBO_GAP    24 /* Frames after a blow in which the next one still belongs to it */
 
 Hero hero;
 
 /* clang-format off */
 static const Attack jab = {
-    LOU_JAB, 3, {3, 6, 5}, 1, 1, {14, 62, 60, 96, 12}, 5, 7, HIT_STAGGER, 0, 0,
+    LOU_JAB, 3, {3, 6, 5}, 1, 1, {14, 74, 60, 96, 12}, 5, 7, HIT_STAGGER, 0, 0,
     NGSFX_WHOOSH, NGSFX_PUNCH};
 static const Attack cross = {
-    LOU_CROSS, 3, {4, 7, 6}, 1, 1, {14, 66, 60, 96, 12}, 7, 10, HIT_STAGGER, 0, 6,
+    LOU_CROSS, 3, {4, 7, 6}, 1, 1, {14, 80, 60, 96, 12}, 7, 10, HIT_STAGGER, 0, 6,
     NGSFX_WHOOSH, NGSFX_PUNCH};
 static const Attack upper = {
-    LOU_UPPER, 4, {5, 4, 8, 9}, 2, 2, {8, 52, 40, 130, 12}, 14, 18, HIT_FALL, ATK_HEAVY, 14,
+    LOU_UPPER, 4, {5, 4, 8, 9}, 2, 2, {8, 60, 40, 130, 12}, 14, 18, HIT_FALL, ATK_HEAVY, 14,
     NGSFX_HYA, NGSFX_SMACK};
 static const Attack kick = {
-    LOU_KICK, 3, {6, 8, 8}, 1, 1, {14, 72, 40, 90, 12}, 12, 16, HIT_FAR, ATK_HEAVY, 8,
+    LOU_KICK, 3, {6, 8, 8}, 1, 1, {14, 76, 40, 90, 12}, 12, 16, HIT_FAR, ATK_HEAVY, 8,
     NGSFX_HYA, NGSFX_SMACK};
 static const Attack stomp = {
-    LOU_STOMP, 2, {8, 13}, 1, 1, {4, 44, 0, 20, 16}, 11, 0, HIT_STAGGER, ATK_DOWN | ATK_HEAVY, 0,
+    LOU_STOMP, 2, {9, 13}, 1, 1, {14, 50, 0, 24, 16}, 11, 0, HIT_STAGGER, ATK_DOWN | ATK_HEAVY, 0,
     NGSFX_WHOOSH, NGSFX_SMACK};
 static const Attack riposte = {
     LOU_RIPOSTE, 3, {11, 15, 13}, 1, 1, {0, 84, 40, 96, 20}, 30, 0, HIT_FAR, ATK_HEAVY, 10,
@@ -63,9 +64,9 @@ static const Attack *const combos[3] = {&jab, &jab, &cross};
 /* === Buttons === */
 
 Stick HeroStick(void) {
-    Stick s = {0, 0};
     if (!hero.controlled)
-        return s;
+        return hero.stick;
+    Stick s;
     s.x = NGInputGetX(NG_PLAYER_1);
     s.y = NGInputGetY(NG_PLAYER_1);
     return s;
@@ -82,6 +83,10 @@ void HeroReadButtons(void) {
         else if (wishes[i] && !game.freeze)
             wishes[i]--;
     }
+}
+
+void HeroPress(u8 wish) {
+    wishes[wish] = BUFFER;
 }
 
 u8 HeroWants(u8 wish) {
@@ -112,6 +117,7 @@ void HeroReset(s16 x) {
     hero.f.y = FIX(284);
     hero.victim = 0;
     hero.combo = 0;
+    hero.stick.x = hero.stick.y = 0;
 }
 
 void HeroReturn(void) {
@@ -155,33 +161,65 @@ static void begin_roll(Stick s) {
     EffectDust(f->x, f->y);
 }
 
+/* To the front of him, or how far in another direction */
+static s16 distance_to(const Foe *foe) {
+    s16 dx = (s16)(FighterX(&foe->f) - FighterX(&hero.f));
+    return hero.f.left ? (s16)-dx : dx;
+}
+
+/* Until a blow lands he goes after whom it is meant for. So a combo stays with somebody who
+ * gets pushed away by it */
+static void follow(const Foe *foe, s16 near, s16 speed) {
+    Fighter *f = &hero.f;
+    s16 far = (s16)(distance_to(foe) - near);
+    if (far > 0)
+        f->x += Ahead(f, FIX(NG_MIN(far, speed)));
+    f->y += NGClamp(foe->f.y - f->y, FIX(-2), FIX(2));
+}
+
+/* The one that the combo has hit so far, if it can go on */
+static Foe *get_mark(void) {
+    Foe *foe = hero.mark;
+    if (!hero.combo || !foe || foe->f.life <= 0 || foe->f.state == ST_GONE ||
+        foe->f.state == ST_LIE || foe->f.state == ST_FALL)
+        return 0;
+    return Distance(distance_to(foe), 0) < 120 ? foe : 0;
+}
+
 static void begin_strike(void) {
     Fighter *f = &hero.f;
     /* Hit back at somebody without a guard */
-    Foe *foe = FoesFind(f, -10, 74, 18, FIND_DAZED);
+    Foe *foe = FoesFind(f, -10, 92, 20, FIND_DAZED);
     if (foe) {
-        f->y = foe->f.y;
         FighterAttack(f, &riposte);
+        hero.mark = foe;
         f->safe = 40;
         hero.combo = 0;
         WorldSetZoom(NG_CAM_SCALE_100, 8);
         return;
     }
     /* Those on the ground, unless somebody stands closer */
-    if (!FoesFind(f, 0, 66, 14, FIND_STANDING)) {
-        foe = FoesFind(f, -16, 56, 18, FIND_LYING);
-        if (foe) {
+    Stick s = HeroStick();
+    const Foe *mark = get_mark();
+    if (mark && !s.x) /* He may have walked past */
+        f->left = mark->f.x < f->x;
+    foe = mark ? 0 : FoesFind(f, -56, 76, 24, FIND_DOWN);
+    if (foe) {
+        const Foe *other = FoesFind(f, 0, 70, 14, FIND_UPRIGHT);
+        if (!other || distance_to(other) > Distance(distance_to(foe), 0)) {
+            f->left = foe->f.x < f->x;
             FighterAttack(f, &stomp);
+            hero.mark = foe;
             hero.combo = 0;
             return;
         }
     }
+    if (!hero.combo)
+        hero.mark = 0;
     if (hero.combo < 3) {
         FighterAttack(f, combos[hero.combo++]);
         return;
     }
-    Stick s = HeroStick();
-    hero.combo = 0;
     FighterAttack(f, (s.x && (s.x < 0) == f->left) ? &kick : &upper);
 }
 
@@ -244,7 +282,7 @@ static void update_walk(void) {
         return;
     Stick s = HeroStick();
     /* The combo goes on for a moment after the last blow */
-    if (hero.combo && ++f->timer > 24)
+    if (hero.combo && ++f->timer > COMBO_GAP)
         hero.combo = 0;
     if (!s.x && !s.y) {
         if (f->state != ST_STAND) {
@@ -297,9 +335,15 @@ static void update_strike(void) {
         return;
     }
 
+    if (f->step < a->hit_from) {
+        if (a == &stomp || a == &riposte)
+            follow(hero.mark, a == &stomp ? 36 : 60, 5);
+        else if (get_mark())
+            follow(hero.mark, (s16)(hero.mark->f.body->half_width + 30), 5);
+    }
     u8 over = FighterUpdateAttack(f);
     if (over) {
-        u8 combo = hero.combo;
+        u8 combo = a == &upper || a == &kick ? 0 : hero.combo;
         stand();
         hero.combo = combo;
         begin_move();
@@ -308,7 +352,10 @@ static void update_strike(void) {
     if (FighterIsHitting(f)) {
         if (f->ticks == 0 && f->step == a->hit_from)
             StageStrike((s16)(FighterX(f) + (f->left ? -40 : 40)), FighterY(f), 34);
-        if (FoesStrike(a, f) && a == &riposte) {
+        u8 count = FoesStrike(a, f);
+        if (count && !get_mark())
+            hero.mark = foe_shown;
+        if (count && a == &riposte) {
             GameFreeze(16);
             game.slow = 34;
             WorldShake(5, 22);
@@ -318,6 +365,8 @@ static void update_strike(void) {
     }
     /* A blow that hit goes over into the next one, or into a roll */
     if (f->landed && f->step > a->hit_to && a != &riposte) {
+        if (a == &upper || a == &kick)
+            hero.combo = 0;
         if (wishes[WISH_A] || wishes[WISH_C] || wishes[WISH_D])
             begin_move();
     }
@@ -339,8 +388,8 @@ static void update_jump(void) {
         f->frame = (u8)(LOU_JUMP + (f->vh > FIX(2) ? 0 : f->vh > FIX(-3) ? 1 : 2));
         if (HeroWants(WISH_A)) {
             /* The elbow is for those who lie */
-            Foe *foe = FoesFind(f, -30, 90, 24, FIND_LYING);
-            if (foe && !FoesFind(f, 0, 76, 14, FIND_STANDING)) {
+            Foe *foe = FoesFind(f, -30, 90, 24, FIND_DOWN);
+            if (foe && !FoesFind(f, 0, 76, 14, FIND_UPRIGHT)) {
                 FighterSetState(f, ST_AIR_ATTACK);
                 f->attack = &elbow;
                 /* Straight to where they are */
@@ -529,8 +578,11 @@ static void update_grab(void) {
         f->x += Ahead(f, FIX(2));
     f->frame = (u8)(LOU_GRAB + (f->timer > 4));
     if (f->timer > 3 && f->timer < 13) {
-        Foe *foe = FoesFind(f, 0, 48, 16, FIND_STANDING);
-        if (foe) {
+        /* As far as his hands go. If they are not close enough, he steps up to them */
+        Foe *foe = FoesFind(f, 0, 66, 18, FIND_STANDING);
+        if (foe && distance_to(foe) > foe->f.body->half_width + 33) {
+            follow(foe, 40, 5);
+        } else if (foe) {
             GrappleBegin(foe);
             return;
         }

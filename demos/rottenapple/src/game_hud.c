@@ -20,6 +20,8 @@
 #define PAL_HINT    5
 #define PAL_POSTURE 6
 #define PAL_RED     7
+#define PAL_GREEN   8
+#define PAL_BLUE    9
 
 #define FOE_X     21 /* The panel of whom the hero fights */
 #define FOE_WIDTH 12
@@ -134,6 +136,17 @@ void HudAddScore(u16 points) {
     NGCounterSet(&score, game.score);
 }
 
+/* The size of large text. It grows and shrinks with a spring, but where it stays, a pixel of the
+ * letters is a pixel of the screen. The video chip shrinks by leaving out lines, and letters
+ * that are only a little smaller look chewed */
+#define FULL_SIZE FIX(NG_GRAPHIC_SCALE_ONE)
+
+static u16 text_size(NGSpring *spring) {
+    NGSpringUpdate(spring);
+    s16 size = NGSpringGetInt(spring);
+    return (u16)(size > 240 ? NG_GRAPHIC_SCALE_ONE : NG_MAX(size, 16));
+}
+
 /* === Combo === */
 
 void HudAddHit(void) {
@@ -145,7 +158,7 @@ void HudAddHit(void) {
         max_hits = hits;
     combo_frames = 110;
     if (hits >= 2)
-        NGSpringImpulse(&combo_scale, FIX(20));
+        NGSpringImpulse(&combo_scale, FIX(-30));
 }
 
 void HudBreakCombo(void) {
@@ -175,9 +188,8 @@ static void update_combo(void) {
         NGSpringSnap(&combo_scale, FIX(24));
         return;
     }
-    NGSpringSetTarget(&combo_scale, combo_frames < 8 ? FIX(24) : FIX(190));
-    NGSpringUpdate(&combo_scale);
-    NGSpriteTextPlace(combo, 276, 88, (u16)NGClamp(NGSpringGetInt(&combo_scale), 24, 256));
+    NGSpringSetTarget(&combo_scale, combo_frames < 8 ? FIX(24) : FULL_SIZE);
+    NGSpriteTextPlace(combo, 268, 88, text_size(&combo_scale));
 }
 
 /* === Large text === */
@@ -185,7 +197,7 @@ static void update_combo(void) {
 void HudShowText(const char *text, u16 frames) {
     NGSpriteTextSet(banner, text);
     NGSpringSnap(&banner_scale, FIX(20));
-    NGSpringSetTarget(&banner_scale, FIX(248));
+    NGSpringSetTarget(&banner_scale, FULL_SIZE);
     banner_frames = frames;
 }
 
@@ -195,10 +207,12 @@ void HudHideText(void) {
 }
 
 void HudShout(const char *text) {
+    if (!shown) /* The tutorial says it already */
+        return;
     HudHideText();
     NGSpriteTextSet(shout, text);
     NGSpringSnap(&shout_scale, FIX(60));
-    NGSpringSetTarget(&shout_scale, FIX(236));
+    NGSpringSetTarget(&shout_scale, FULL_SIZE);
     shout_frames = 60;
 }
 
@@ -209,9 +223,7 @@ static void update_text(void) {
         } else {
             if (banner_frames == 10)
                 NGSpringSetTarget(&banner_scale, FIX(16));
-            NGSpringUpdate(&banner_scale);
-            NGSpriteTextPlace(banner, 160, 84,
-                              (u16)NGClamp(NGSpringGetInt(&banner_scale), 16, 256));
+            NGSpriteTextPlace(banner, 160, 84, text_size(&banner_scale));
         }
     }
     if (shout_frames) {
@@ -221,8 +233,7 @@ static void update_text(void) {
         }
         if (shout_frames == 8)
             NGSpringSetTarget(&shout_scale, FIX(16));
-        NGSpringUpdate(&shout_scale);
-        NGSpriteTextPlace(shout, 160, 62, (u16)NGClamp(NGSpringGetInt(&shout_scale), 16, 256));
+        NGSpriteTextPlace(shout, 160, 62, text_size(&shout_scale));
     }
 }
 
@@ -291,7 +302,44 @@ void HudHint(const char *text) {
         print_bottom(2, PAL_HINT, text);
 }
 
+void HudShowSkip(u8 visible) {
+    if (visible)
+        print_bottom(0, PAL_HINT, "A NEXT     START SKIP TUTORIAL");
+    else
+        NGFixClear(0, NG_FIX_SAFE_BOTTOM, 40, 1);
+}
+
+/* Under the control panel. The names of buttons have the colors that they have there */
+void HudShowLesson(u8 number, u8 count, const char *name, const char *how) {
+#define LESSON_ROW 12
+    static const u8 colors[4] = {PAL_RED, PAL_HINT, PAL_GREEN, PAL_BLUE};
+    NGFixClear(0, LESSON_ROW, 40, 2);
+    if (!name)
+        return;
+    NGTextSetFont(NGFIX_FONT_BOX);
+    char text[41];
+    NGTextFormat(text, sizeof(text), " %u/%u  %s ", number, count, name);
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_CENTER, NG_ALIGN_TOP, 0, LESSON_ROW - NG_FIX_SAFE_TOP),
+                PAL_TEXT, text);
+    u8 length = 0;
+    while (how[length])
+        length++;
+    u8 x = (u8)((40 - length) >> 1);
+    NGTextPrint(NGFixLayoutXY(x, LESSON_ROW + 1), PAL_FOE, how);
+    for (u8 i = 0; i < length; i++) {
+        char c = how[i], next = how[i + 1];
+        if (c < 'A' || c > 'D' || (i && how[i - 1] != ' ') || (next >= 'A' && next <= 'Z'))
+            continue;
+        text[0] = c;
+        text[1] = 0;
+        NGTextPrint(NGFixLayoutXY((u8)(x + i), LESSON_ROW + 1), colors[c - 'A'], text);
+    }
+    NGTextSetFont(NGFIX_FONT);
+}
+
 void HudTeachGrips(u8 visible) {
+    if (!shown)
+        return;
     HudHint(0);
     if (!visible)
         return;
@@ -323,6 +371,8 @@ void HudInit(void) {
     set_text_palette(PAL_HINT, NG_RGB(31, 27, 10));
     set_text_palette(PAL_POSTURE, NG_RGB(31, 31, 31));
     set_text_palette(PAL_RED, NG_RGB(31, 11, 9));
+    set_text_palette(PAL_GREEN, NG_RGB(10, 28, 14));
+    set_text_palette(PAL_BLUE, NG_RGB(13, 20, 31));
     NGGaugeSetColors(PAL_LIFE, NG_RGB(31, 25, 5), NG_RGB(29, 5, 5), NG_RGB(8, 3, 6));
     NGGaugeSetColors(PAL_FOE, NG_RGB(31, 13, 6), NG_RGB(31, 30, 22), NG_RGB(8, 3, 6));
     NGGaugeSetColors(PAL_POSTURE, NG_RGB(11, 24, 31), NG_RGB(31, 31, 31), NG_RGB(3, 4, 9));

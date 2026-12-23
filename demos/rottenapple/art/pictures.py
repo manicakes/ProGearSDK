@@ -80,7 +80,7 @@ LOU = [
     move('hurt', [7, 9], 'hurt1:4;5 | hurt2:5;4;2'),
     move('fall', [12, 9], 'fall:0! fall:1! fall:2! | fall:3! fall:4! fall:5!'),
     move('flat', 1, 'flat:0'),
-    move('rise', 6, 'rise:2;3 | rise:4;5 | rise:6 crouch:2;1'),
+    move('rise', 6, 'rise:0 | rise:1;2 | rise:3*0.87 crouch:2;1'),
     move('win', [8, 8, 24], 'win1:4;7 | win2:1;2 | win2:3;4;5;6'),
 ]
 

@@ -147,7 +147,10 @@ A finished frame then waits for its VBlank, whose interrupt uploads it, and the 
 works on the next one. A frame has almost twice as long, and only the average has to fit. It
 takes 6.6 KB of RAM, and what a controller does is seen one frame (17 ms) later. The code of
 the game stays the same. In [Rotten Apple](../demos/rottenapple/) it is the difference between
-one late frame in nineteen and one in 1700.
+one late frame in nineteen and one in 800.
+
+The tables for actors and graphics take RAM as well. If there is not enough left for this, or for
+what a game allocates later, a debug build says so in its log. Ask for as many as the game needs.
 
 ### actor.h - Game Objects
 

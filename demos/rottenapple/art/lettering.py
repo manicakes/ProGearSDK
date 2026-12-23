@@ -5,54 +5,22 @@ from pathlib import Path
 
 import numpy as np
 
-from drawings import find_colors, lab, to_colors, whole
-from pixels import PALETTES, Palette, save, save_indexed, sheet
+from drawings import find_colors, to_colors, whole
+from letters import COLORS, letter, shapes
+from pixels import PALETTES, Palette, rgb, save, save_indexed, sheet
 from things import flat
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tools'))
 from genfont import char_to_pixels  # noqa: E402
 
 
-
 def letters():
-    """
-    Two palettes for the same letters. The W of the drawing is not one, so it is made here, in the
-    colors that its lines have in the other letters
-    """
-    cells = whole('letters')
-    for a in cells:                     # White dots in the holes
-        a[a[..., 2] > 120] = 0
-    colors = np.array(find_colors(cells, 7, rare=0.2))
-    px = [to_colors(a, colors) for a in cells]
-    w = ord('W') - 32
-    body = lab(colors)[:, 0] > 45       # The rest is their side
-    front = np.array([False, *body])
-    rows = []
-    for y in range(32):
-        line = np.concatenate([px[c][y] for c in range(33, 59) if c != w])
-        line = line[front[line]]
-        rows.append(np.bincount(line).argmax() if len(line) else 0)
-    rows = [r or max(rows[max(y - 3, 0):y + 4]) for y, r in enumerate(rows)]
-    ys = np.nonzero(front[px[ord('V') - 32]].any(1))[0]
-    top, low = ys[0], ys[-1]
-    face = np.zeros((32, 16), bool)
-    for x0, x1, y0, y1 in ((2, 6, top, low - 1), (11, 15, top, low - 1), (7, 10, top + 9, low - 3),
-                           (3, 14, low - 5, low - 2), (3, 7, low - 2, low + 1),
-                           (10, 14, low - 2, low + 1)):
-        face[y0:y1, x0:x1] = True
-    side = np.bincount(np.concatenate([p[(p > 0) & ~front[p]] for p in px[33:59]])).argmax()
-    out = np.zeros((32, 16), px[w].dtype)
-    for y in range(31, -1, -1):
-        for x in range(16):
-            if face[y, x]:
-                out[y, x] = rows[y]
-            elif (x < 15 and y and face[y - 1, x + 1]) or (y and face[y - 1, x]) or (
-                    x < 15 and face[y, x + 1]):
-                out[y, x] = side
-    px[w] = out
-    # The same by night: red gets blue
+    """Two palettes for the same letters: by night, gold gets blue"""
+    px = [letter(s) for s in shapes()]
+    colors = np.array([rgb(c) for c in COLORS])
     r, g, b = colors.T
     cold = np.clip(np.stack([g * 0.85 - 20, g * 0.75 + r * 0.25, r * 1.05], 1), 0, 255)
+    cold[-1] = colors[-1]
     for name, c in (('letters', colors), ('letters_cold', cold)):
         save(name, sheet(px, 16), Palette.of(name, c))
 

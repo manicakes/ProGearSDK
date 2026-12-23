@@ -15,9 +15,15 @@
 #include "stage.h"
 #include "world.h"
 
+/* All 240 palettes for sprites are taken. The fix layer needs only ten of its sixteen */
+#define FOE_PALETTES 10
+
 Foe foes[FOES];
 Foe *boss;
 Foe *foe_shown;
+
+/* Frames for which a light blow stops somebody: long enough for the next one of a combo */
+#define STUNNED 34
 
 /* === What they do === */
 
@@ -123,9 +129,8 @@ static const Trade trades[KINDS] = {
 /* === Coming and going === */
 
 void FoesInit(void) {
-    u8 palettes = NGPalAlloc(FOES);
     for (u8 i = 0; i < FOES; i++)
-        FighterCreate(&foes[i].f, (u8)(palettes + i));
+        FighterCreate(&foes[i].f, (u8)(FOE_PALETTES + i));
     boss = foe_shown = 0;
 }
 
@@ -181,7 +186,7 @@ u8 FoesCount(void) {
 static u8 can_be_hit(const Foe *foe) {
     u8 s = foe->f.state;
     return s != ST_GONE && s != ST_HELD && s != ST_ENTER && s != ST_RISE &&
-           !(s == ST_LIE && foe->f.life <= 0);
+           (foe->f.life > 0 || s == ST_LIE);
 }
 
 u8 FoeCanBeHeld(const Foe *foe) {
@@ -190,22 +195,36 @@ u8 FoeCanBeHeld(const Foe *foe) {
            (s == ST_ATTACK && !FighterIsHitting(&foe->f) && foe->f.step > foe->f.attack->hit_to);
 }
 
+/* How one can find somebody, FIND_... */
+static u8 get_position(const Foe *foe) {
+    const Fighter *f = &foe->f;
+    switch (f->state) {
+        case ST_LIE:
+            if (f->life > 0)
+                return FIND_LYING | FIND_DOWN;
+            /* Until he disappears */
+            return f->timer > 12 ? FIND_DOWN : 0;
+        case ST_FALL:
+            return f->vh < 0 && f->h < FIX(30) ? FIND_DOWN : 0;
+        case ST_DAZED:
+            return FIND_STANDING | FIND_DAZED | FIND_UPRIGHT;
+        case ST_GONE:
+        case ST_HELD:
+        case ST_ENTER:
+        case ST_RISE:
+            return 0;
+        default:
+            return FoeCanBeHeld(foe) ? FIND_STANDING | FIND_UPRIGHT : FIND_UPRIGHT;
+    }
+}
+
 Foe *FoesFind(const Fighter *from, s16 near, s16 far, s16 depth, u8 what) {
     Foe *best = 0;
     s16 best_distance = 0x7FFF;
     for (u8 i = 0; i < FOES; i++) {
         Foe *foe = &foes[i];
         const Fighter *f = &foe->f;
-        if (f->state == ST_GONE || f->life <= 0)
-            continue;
-        u8 is = FIND_STANDING;
-        if (f->state == ST_LIE)
-            is = FIND_LYING;
-        else if (f->state == ST_DAZED)
-            is = FIND_STANDING | FIND_DAZED;
-        else if (!FoeCanBeHeld(foe))
-            continue;
-        if (!(is & what))
+        if (!(get_position(foe) & what))
             continue;
         s16 dx = (s16)(FighterX(f) - FighterX(from));
         if (from->left)
@@ -214,8 +233,8 @@ Foe *FoesFind(const Fighter *from, s16 near, s16 far, s16 depth, u8 what) {
         if (dx < near || dx > far + more ||
             Distance(FighterY(f), FighterY(from)) > depth + (more >> 1))
             continue;
-        if (dx < best_distance) {
-            best_distance = dx;
+        if (Distance(dx, 0) < best_distance) {
+            best_distance = Distance(dx, 0);
             best = foe;
         }
     }
@@ -285,9 +304,13 @@ void FoeHit(Foe *foe, const Attack *a, u8 right) {
     u8 lay = f->state == ST_LIE;
     u8 heavy = a->flags & ATK_HEAVY;
     u8 damage = a->damage;
+    u8 beaten = f->life <= 0; /* Another boot for him is only for the fun of it */
     if (f->state == ST_DAZED) /* Nothing protects them */
         damage = (u8)(damage + (damage >> 1));
-    FoeDamage(foe, damage, a->posture);
+    if (!beaten) {
+        FoeDamage(foe, damage, a->posture);
+        HudAddHit();
+    }
     foe->combo++;
 
     s16 height = (s16)((a->reach.low + a->reach.high) >> 1);
@@ -299,7 +322,6 @@ void FoeHit(Foe *foe, const Attack *a, u8 right) {
               heavy ? SPARK_HEAVY : SPARK_LIGHT);
     NGSfxPlayPan(a->hit_sound, WorldPan(f->x));
     GameFreeze(heavy ? 6 : 3);
-    HudAddHit();
     if (heavy)
         WorldFlash(f->x, f->y - FIX(height), 24, 20, 12);
 
@@ -307,7 +329,8 @@ void FoeHit(Foe *foe, const Attack *a, u8 right) {
         /* It hurts, and takes a while longer until they get up */
         f->frame = FOE_FLAT + 1;
         f->ticks = 0;
-        f->timer = f->life > 0 ? 50 : 40;
+        if (!beaten)
+            f->timer = f->life > 0 ? 50 : 40;
         return;
     }
 
@@ -316,6 +339,8 @@ void FoeHit(Foe *foe, const Attack *a, u8 right) {
     if (f->life <= 0)
         effect = HIT_FAR;
     fixed push = right ? FIX_ONE : -FIX_ONE;
+    if (f->state == ST_FALL && effect == HIT_STAGGER)
+        return; /* He goes on falling */
 
     if (effect != HIT_STAGGER && (!is_boss || f->life <= 0 || f->state == ST_DAZED)) {
         f->left = right;
@@ -455,6 +480,10 @@ static void begin_attack(Foe *foe, const Attack *a) {
         foe->rest >>= 1;
     if (game.difficulty == 0)
         foe->rest = (u16)(foe->rest + 50);
+}
+
+void FoeAttack(Foe *foe) {
+    begin_attack(foe, trades[foe->f.kind].choices[CHOICES - 1].attack);
 }
 
 static void think(Foe *foe) {
@@ -624,7 +653,7 @@ static void update_state(Foe *foe) {
             f->x += f->vx;
             f->vx = (f->vx * 3) >> 2;
             f->frame = (u8)(FOE_HURT + (f->timer > 7));
-            if (++f->timer > 19) {
+            if (++f->timer > STUNNED) {
                 foe->combo = 0;
                 FighterSetState(f, ST_STAND);
             }

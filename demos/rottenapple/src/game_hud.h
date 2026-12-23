@@ -37,6 +37,10 @@ void HudNextPage(void);
 
 /** A line at the bottom, 0 for none. */
 void HudHint(const char *text);
+/** What the tutorial shows: the number of the lesson out of so many. No name for none. */
+void HudShowLesson(u8 number, u8 count, const char *name, const char *how);
+/** How to get out of there. */
+void HudShowSkip(u8 visible);
 /** What one can do with somebody in the hands. */
 void HudTeachGrips(u8 visible);
 /** That some attacks can not be parried. Only for the first ones. */

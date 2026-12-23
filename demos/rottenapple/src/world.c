@@ -355,8 +355,8 @@ static void update_train(void) {
     s16 near_edge = (s16)(view_left >> 1); /* The left edge of the picture, at the houses */
     switch (train.state) {
         case TRAIN_AWAY:
-            /* Not behind the logo, there would be too many sprites next to each other */
-            if (game.act != ACT_TITLE && !--train.wait)
+            /* Not behind the logo or the panel, there would be too many sprites side by side */
+            if (game.act != ACT_TITLE && game.act != ACT_TUTORIAL && !--train.wait)
                 WorldSendTrain(0);
             return;
         case TRAIN_COMES:

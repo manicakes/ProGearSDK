@@ -43,6 +43,8 @@ extern Foe *foe_shown;
 void FoeHit(Foe *foe, const Attack *attack, u8 right);
 /** Only the damage, for those who are held. */
 void FoeDamage(Foe *foe, u8 damage, u8 posture);
+/** Strike, whoever's turn it is. */
+void FoeAttack(Foe *foe);
 /** An attack met a parry. */
 void FoeParried(Foe *foe);
 /** Let go of somebody. They fly, and `thrown` hits others on the way. */
@@ -56,9 +58,11 @@ u8 FoesStrike(const Attack *attack, Fighter *from);
 void FoesShake(fixed x, fixed y, s16 reach, u8 damage, const Foe *not_this_one);
 
 /** The closest one in front of the hero in one of these states. */
-#define FIND_STANDING 1
-#define FIND_LYING    2
-#define FIND_DAZED    4
+#define FIND_STANDING 1  /* One can get hold of them */
+#define FIND_LYING    2  /* The same for those who lie, and will get up again */
+#define FIND_DAZED    4  /* Without a guard */
+#define FIND_UPRIGHT  8  /* On their feet, whatever they do */
+#define FIND_DOWN     16 /* On the ground, or nearly. Also for good */
 Foe *FoesFind(const Fighter *from, s16 near, s16 far, s16 depth, u8 what);
 
 /** Does one of them come close to x? Birds want to know. */

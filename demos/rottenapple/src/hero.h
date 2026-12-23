@@ -11,11 +11,17 @@
 #include "foes.h"
 
 typedef struct {
+    s8 x, y;
+} Stick;
+
+typedef struct {
     Fighter f;
     Foe *victim; /* Whom he holds, or 0 */
+    Foe *mark;   /* Whom his blows are meant for, or 0 */
     u8 combo;
-    u8 butts; /* Headbutts so far in this hold */
-    u8 controlled;
+    u8 butts;      /* Headbutts so far in this hold */
+    u8 controlled; /* By the player */
+    Stick stick;   /* Where he goes if not */
 } Hero;
 
 extern Hero hero;
@@ -48,13 +54,12 @@ void GrappleBreak(void);
 
 /* === What the player wants === */
 
-typedef struct {
-    s8 x, y;
-} Stick;
 Stick HeroStick(void);
 enum { WISH_A, WISH_B, WISH_C, WISH_D, WISHES };
 /** Each frame, also while everybody stands still. */
 void HeroReadButtons(void);
+/** Press a button for him, while the player has no control. */
+void HeroPress(u8 wish);
 /** Was the button pressed a moment ago? Then it counts now, and only once. */
 u8 HeroWants(u8 wish);
 

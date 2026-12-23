@@ -14,12 +14,13 @@ import sys
 import cast
 import effects
 import lettering
+import panel
 import sound
 import street
 import things
 from pixels import write_palettes
 
-MODULES = {m.__name__: m for m in (sound, street, things, effects, lettering, cast)}
+MODULES = {m.__name__: m for m in (sound, street, things, effects, lettering, panel, cast)}
 
 
 def main():

@@ -7,6 +7,7 @@
 /* Rotten Apple, a beat 'em up: what its parts share.
  *
  *   main.c       The course of the game, from the title to the ending
+ *   tutorial.c   All that Lou can do, before it begins
  *   stage.c      Who waits where on the street, trash cans and what is in them
  *   world.c      Ninth Avenue: camera, light, trains, cars, birds, steam, neon
  *   fighter.c    What everybody has in common: falling, lying, being lit
@@ -40,6 +41,7 @@ typedef enum {
     ACT_BOSS,
     ACT_CLEAR,
     ACT_GAME_OVER,
+    ACT_TUTORIAL, /* Between the title and the introduction */
 } Act;
 
 typedef struct {

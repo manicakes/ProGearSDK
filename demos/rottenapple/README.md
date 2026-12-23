@@ -7,7 +7,8 @@ Lou takes out the garbage.
 ![The title, a piledriver, and Slick and the Landlord swung around by their feet](screenshots.png)
 
 One street with three fights, a boss more than half again as tall as everybody else, and an
-ending. It takes about four minutes.
+ending. It takes about four minutes. A tutorial before it shows all moves on a control panel,
+one after the other. A goes to the next one, and START skips the rest.
 
 ## Building
 
@@ -26,11 +27,11 @@ SDK, or name its directory with `NEOGEO_BIOS_PATH`.
 | Input | Does |
 |---|---|
 | Joystick | Walk, also up and down the pavement |
-| A | Hit: jab, jab, cross, and an uppercut. With forward, the last one is a kick |
+| A | Hit: jab, jab, cross, and an uppercut. With forward, the last one is a kick. Lou steps after whom he has hit, so that the next blow lands too |
 | B | Jump. A in the air is a jump kick |
 | C, standing still | Parry |
 | C, with a direction | Roll. Hardly anything hurts Lou meanwhile |
-| D | Grab |
+| D, close to somebody | Grab, see "Grips" |
 | A and B | Lariat: hits everybody around, and costs some life |
 | Start | Pause |
 
@@ -39,7 +40,7 @@ critical hit. A parry that comes too early leaves Lou open. Every blow also fill
 bar under a life bar: when it is full, the guard breaks and the critical hit is free. A red
 flash over somebody's head means that this attack cannot be parried, only avoided.
 
-**Grips.** Once Lou has somebody:
+**Grips.** To throw somebody, stand close to them and press D. Once Lou has them:
 
 | Input | Does |
 |---|---|
@@ -50,7 +51,7 @@ flash over somebody's head means that this attack cannot be parried, only avoide
 | B | Spinning piledriver. Joystick steers it, and the landing knocks over who is near |
 | D | Swings them around by the feet, into the others, and lets go |
 
-**People on the ground.** Walk up to them. A stomps, D pulls them up again by the feet, and
+**People on the ground.** Walk up to them. A stomps, also on those who are beaten. D pulls them up again by the feet, and
 an A on the way down from a jump is an elbow drop.
 
 All of this works on the Landlord too. He only has to be dazed or on the ground first.
@@ -74,13 +75,14 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
 | Taxis, vans, people on the other side, steam, neon, a newspaper, a rat | Actors that go around for ever. There are never more than 84 |
 | Impacts | Some frames of standstill, a flash of light, and slow motion for the big ones |
+| The tutorial | Nothing in it is recorded. A lesson is a list of what to do with the stick and the buttons, and Lou gets it the way he gets a player's hands. The control panel shows the same list |
 | Life bars, dialogs, score | Fix layer: `NGGauge`, `NGCounter`, `NGTextBox`, a font of its own |
 | Music | Two sequenced FM songs |
 
 ## The budget
 
-In a fight about one frame in nineteen comes late. With `PERF=1` it is one in 1700, or one in
-half a minute: the engine works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may
+In a fight about one frame in nineteen comes late. With `PERF=1` it is one in 800, or one in
+thirteen seconds: the engine works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may
 take long when its neighbours do not. Nothing looks different, but what you do appears one frame
 (17 ms) later.
 
@@ -113,6 +115,7 @@ These are the things that keep it that fast:
 rottenapple/
 ├── src/
 │   ├── main.c       # The course of the game, from the title to the ending; camera
+│   ├── tutorial.c   # All moves on a control panel, before the game begins
 │   ├── stage.c      # Who waits where on the street, trash cans and what is in them
 │   ├── world.c      # Ninth Avenue: light, trains, cars, birds, steam, neon
 │   ├── fighter.c    # What everybody has in common: falling, lying, being lit
@@ -143,7 +146,7 @@ of each person as reference kept them the same person in all moves. Some moves a
 the model, others single key poses. Sizes need a look: in some moves a person came out up to a
 sixth smaller than when he stands, and one only notices when he shrinks in the middle of a fight.
 
-`art/drawn/` has the 174 files that were kept, and `prompts.json` in there what was asked for
+`art/drawn/` has the 177 drawings that were kept, and `prompts.json` in there what was asked for
 each of them. `art/retro.py` asks again, or for something new. What comes back is no sprite yet.
 These scripts make one of it:
 
@@ -156,10 +159,12 @@ These scripts make one of it:
 | `grips.py` | Where Lou's hands are in every picture of a grip |
 | `light.py` | Guesses from place and brightness where each of the 15 colors faces, for `dynlight.h` |
 | `street.py` | Joins three drawings to one street, makes it night, and keeps signs and windows lit |
+| `panel.py` | Puts the control panel of the tutorial together, with all buttons up and all of them down |
+| `letters.py` | The shapes of the large letters, pixel by pixel. Their colors are from a drawing |
 | `things.py`, `effects.py`, `lettering.py` | Everything else |
 
-Drawn by scripts are only the shadows, the small font, the letters on the stop sign and the green
-plate on the lamp post.
+Drawn by scripts are only the shadows, the letters, the ones on the stop sign, and the green plate
+on the lamp post. The model draws beautiful letters, but no two of them on the same pixel grid.
 `art/sound.py` makes the sounds from sine waves and noise. To change something:
 
 ```bash

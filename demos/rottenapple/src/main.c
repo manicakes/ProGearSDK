@@ -12,6 +12,7 @@
 #include "game_hud.h"
 #include "hero.h"
 #include "stage.h"
+#include "tutorial.h"
 #include "world.h"
 
 Game game;
@@ -66,14 +67,19 @@ void GameSetAct(u8 act) {
             NGArcadeSetMode(NG_ARCADE_DEMO);
             NGArcadeAcceptStart(NG_ARCADE_P1);
             break;
-        case ACT_INTRO:
+        case ACT_TUTORIAL:
             HudHint(0);
             HudShowTitle(0);
-            HudReset();
-            game.lives = (u8)NGSoftDipGet(NG_SOFT_DIP_LIVES);
             NGArcadeSetMode(NG_ARCADE_GAME);
             NGArcadeAcceptStart(0);
             NGSfxPlay(NGSFX_SELECT);
+            TutorialBegin();
+            break;
+        case ACT_INTRO:
+            HeroReset(84);
+            StageReset();
+            HudReset();
+            game.lives = (u8)NGSoftDipGet(NG_SOFT_DIP_LIVES);
             break;
         case ACT_STREET:
             HudShow(1);
@@ -106,7 +112,7 @@ static void update_title(void) {
     else if ((game.act_frames & 63) == 20)
         HudHint(0);
     if (NGArcadeGetStarted() || NGInputPressed(NG_PLAYER_1, NG_BTN_START))
-        GameSetAct(ACT_INTRO);
+        GameSetAct(ACT_TUTORIAL);
 }
 
 /* Returns 1 when everything is said */
@@ -229,6 +235,10 @@ static void update_act(void) {
         case ACT_TITLE:
             update_title();
             break;
+        case ACT_TUTORIAL:
+            if (TutorialUpdate())
+                GameSetAct(ACT_INTRO);
+            break;
         case ACT_INTRO:
             update_intro();
             break;
@@ -264,6 +274,12 @@ static void look_at_fight(void) {
     s16 x = FighterX(&hero.f);
     if (game.act == ACT_TITLE || game.act == ACT_INTRO) {
         WorldLookAt(x, 0);
+        return;
+    }
+    if (game.act == ACT_TUTORIAL) {
+        WorldLookAt(160, 0);
+        if (!game.slow && hero.f.state < ST_HOLD)
+            WorldSetZoom(NG_CAM_SCALE_100, 1);
         return;
     }
     if (game.act == ACT_BOSS_INTRO) {
@@ -333,6 +349,8 @@ static void update_action(void) {
         if (game.slow & 1)
             return;
     }
+    if (game.act == ACT_TUTORIAL)
+        TutorialPlay();
     HeroUpdate();
     FoesUpdate();
 }
@@ -355,7 +373,9 @@ static void update_game(void) {
 }
 
 int main(void) {
-    static const NGEngineLimits limits = {.actors = 84, .graphics = 104, .frames_ahead = PERF};
+    /* A whole game has at most 63 and 79 at once. With more room for them, PERF=1 leaves no RAM
+     * for the large letters */
+    static const NGEngineLimits limits = {.actors = 72, .graphics = 90, .frames_ahead = PERF};
     NGEngineInitWith(&limits);
     /* Everything lives as long as the game, in one arena */
     NGArenaSystemConfigure(0, 512);
@@ -379,6 +399,7 @@ int main(void) {
     EffectsInit();
     HudInit();
     StageInit();
+    TutorialInit();
     GameSetAct(ACT_TITLE);
 
     for (;;) {
