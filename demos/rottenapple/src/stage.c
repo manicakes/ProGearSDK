@@ -199,7 +199,7 @@ typedef struct {
 #define CANS 9
 static const Can can_list[CANS] = {
     {176, 246, 1},  {432, 288, 0},  {646, 246, 2},  {1012, 290, 1}, {1150, 250, 0},
-    {1462, 286, 3}, {1690, 290, 2}, {1812, 244, 1}, {2040, 288, 3},
+    {1462, 286, 3}, {1690, 290, 2}, {1812, 266, 1}, {2040, 288, 3},
 };
 
 /* Never more than this are in the picture, one after the other */
@@ -288,8 +288,8 @@ void StageStrike(s16 x, s16 y, s16 reach) {
         cans[i].vh = FIX(4.2);
         cans[i].vx = x < c->x ? FIX(1.8) : FIX(-1.8);
         NGActorSetFrame(cans[i].actor, CAN_FRAME_OPEN);
-        EffectBits(FIX(c->x), FIX(c->y), FIX(40), 6, BIT_SCRAP);
-        EffectHit(FIX(c->x), FIX(c->y), FIX(30), SPARK_LIGHT);
+        EffectBits(FIX(c->x), FIX(c->y), FIX(56), 6, BIT_SCRAP);
+        EffectHit(FIX(c->x), FIX(c->y), FIX(42), SPARK_LIGHT);
         NGSfxPlayPan(NGSFX_CLANK, WorldPan(FIX(c->x)));
         HudAddScore(50);
         if (c->food)
@@ -341,7 +341,7 @@ void StageLightThings(void) {
         const Can *c = &can_list[next];
         if (!WorldIsNear(c->x))
             continue;
-        ShadeUpdate(&can_shade[next % CAN_SHADES], FIX_INT(cans[next].x), (s16)(c->y - 24), 0);
+        ShadeUpdate(&can_shade[next % CAN_SHADES], FIX_INT(cans[next].x), (s16)(c->y - 34), 0);
         return;
     }
 }
@@ -379,7 +379,7 @@ void StageInit(void) {
         ShadeInit(&can_shade[i], &can_material, (u8)(palettes + i), CAN_SHINES);
     for (u8 i = 0; i < CANS; i++) {
         NGActorHandle a = cans[i].actor = NGActorCreate(&NGVisualAsset_can);
-        NGActorSetAnchorPixels(a, 24, 61);
+        NGActorSetAnchorPixels(a, 32, 77);
         NGActorSetPalette(a, (u8)(palettes + i % CAN_SHADES));
         NGActorAddToScene(a, FIX(can_list[i].x), FIX(can_list[i].y), DepthOf(can_list[i].y));
     }

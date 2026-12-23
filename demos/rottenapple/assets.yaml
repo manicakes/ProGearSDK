@@ -50,7 +50,7 @@ visual_assets:
 
   # --- What stands on the pavement ---
   - { name: hydrant, source: assets/hydrant.png, palette: hydrant }
-  - { name: can, source: assets/can.png, frame_size: [48, 64], palette: can, trim: true }
+  - { name: can, source: assets/can.png, frame_size: [64, 80], palette: can, trim: true }
   - { name: barrel, source: assets/barrel.png, palette: barrel }
   - { name: booth, source: assets/booth.png, palette: booth }
   - { name: mailbox, source: assets/mailbox.png, palette: mailbox }

@@ -37,8 +37,8 @@ REPAIRS = {'lord_dazed': FUR, 'lord_bounce': SKIN, 'lord_stand': SKIN, 'lord_ris
 
 # Where the head of the boss hangs together with his vest
 HEADS = {('lord_rise', 0): (50, 88, 92, 119), ('lord_swung1', 0): (144, 124, 178, 160),
-         ('lord_swung2', 0): (90, 126, 125, 160), ('lord_smash', 0): (116, 64, 150, 99),
-         ('lord_raise', 3): (102, 54, 142, 90),
+         ('lord_swung2', 0): (90, 80, 121, 106), ('lord_swung3', 0): (74, 28, 92, 44),
+         ('lord_smash', 0): (116, 64, 150, 99), ('lord_raise', 3): (102, 54, 142, 90),
          ('lord_raise', 4): (103, 55, 143, 91),
          ('lord_raise', 5): (112, 62, 151, 98)}
 

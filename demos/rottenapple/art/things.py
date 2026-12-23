@@ -7,7 +7,7 @@ last colors of a palette, which the light leaves alone.
 
 import numpy as np
 
-from drawings import find_colors, parts, put, to_colors, turned, whole
+from drawings import find_colors, grown, parts, put, to_colors, turned, whole
 from light import HEAD, SRC, facing, material
 from pixels import Palette, save, sheet
 
@@ -94,17 +94,45 @@ def vehicles():
 
 # === Furniture of the street ===
 
+def with_street_sign(a):
+    """The drawing had one with half a name on it. This one is plain: the camera steps back in a
+    fight, the hardware leaves out columns then, and nobody can read small letters. The post was in
+    two pieces as well, which did not stand on each other"""
+    black, steel, white = (4, 8, 8, 255), (126, 134, 132, 255), (232, 238, 228, 255)
+    green, light, dark = (18, 124, 74, 255), (40, 158, 98, 255), (10, 92, 58, 255)
+    out = a.copy()
+    out[:44] = 0
+    out[:44, :-3] = a[:44, 3:]
+    for y in range(44, 93):             # Nothing but post, from a piece where it is clean
+        out[y] = 0
+        out[y, 16:24] = a[64 + (y - 44) % 16, 16:24]
+    out[44:48, 15:25] = black           # Where it gets thicker
+    out[45:47, 16:24] = a[70, 16:24]
+    for y in (52, 58):                  # Two straps around the post hold the plate
+        out[y - 1:y + 2, 15:26] = black
+        out[y, 16:26] = steel
+    out[50:61, 25:48] = black
+    out[51:60, 26:47] = white
+    out[52:59, 27:46] = green
+    out[52, 27:46], out[58, 27:46] = light, dark
+    return out
+
+
 def furniture():
     for name, size in (('hydrant', (48, 64)), ('mailbox', (48, 80)), ('booth', (80, 160)),
                        ('sacks', (80, 64))):
         lit(name, [standing(whole(name)[0], size)])
-    lit('can', [dimmed(standing(a, (48, 64)), (.8, .8, .84)) for a in whole('cans')])
+    # Not wider than three sprites and not higher than four: they stand where a line is full soon
+    cans = [grown(a, high, (40, 90), wide / high)
+            for a, wide, high in zip(whole('cans'), (.87, .87, .775), (.94, .94, .86))]
+    lit('can', [dimmed(standing(a, (64, 80)), (.8, .8, .84)) for a in cans])
     lit('barrel', [standing(whole('barrel')[0], (48, 80))],
         lambda a: shining(a, (225, 105, 0), (256, 256, 96)), 3)
     # The lamp is wide at the top only. A piece is cut out of the post: one should see its light
     a = whole('lamp')[0]
     a = np.concatenate([a[:104], a[172:]])
     a = put(a, (96, 160), 0, 158 - np.nonzero(a[..., 3].any(1))[0][-1] - 1)
+    a = with_street_sign(a)
     night, bulb = dimmed(a, (.72, .70, .92)), shining(a)
     night[bulb] = a[bulb]
     a = night

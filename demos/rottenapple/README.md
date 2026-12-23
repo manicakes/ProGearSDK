@@ -4,7 +4,7 @@ A beat 'em up in the New York of the eighties. Lou is the super of number 418, N
 Avenue. The new landlord wants everybody out by tonight and has sent his boys to ask, so
 Lou takes out the garbage.
 
-![The title, a piledriver that hits three, somebody swung around by the feet, and the Landlord](screenshots.png)
+![The title, a piledriver, and Slick and the Landlord swung around by their feet](screenshots.png)
 
 One street with three fights, a boss more than half again as tall as everybody else, and an
 ending. It takes about four minutes.
@@ -76,7 +76,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 In a fight about one frame in eight comes late, against the boss one in ten. A line of the
 picture can show 96 sprites, and when four people stand next to each other in front of a van,
-that is where it ends: in about one frame of twelve a piece of a lamp post or of the text goes
+that is where it ends: in about one frame of ten a piece of a lamp post or of the text goes
 missing.
 
 These are the things that keep it that fast:
@@ -129,9 +129,10 @@ on all of them.
 
 The pictures are the work of [Retro Diffusion](https://retrodiffusion.ai), a model for pixel
 art. An older version of this demo had 3D models for people, and snapshots of their poses were
-what it began with. So sizes, angles and the places of hands were right from the start, and one
-drawing of each person as reference kept them the same person in all moves. Some moves are
-animations of the model, others single key poses.
+what it began with. So angles and the places of hands were right from the start, and one drawing
+of each person as reference kept them the same person in all moves. Some moves are animations of
+the model, others single key poses. Sizes need a look: in some moves a person came out up to a
+sixth smaller than when he stands, and one only notices when he shrinks in the middle of a fight.
 
 `art/drawn/` has the 174 files that were kept, and `prompts.json` in there what was asked for
 each of them. `art/retro.py` asks again, or for something new. What comes back is no sprite yet.
@@ -140,7 +141,7 @@ These scripts make one of it:
 | Script | Does |
 |---|---|
 | `drawings.py` | Cuts the figures out, and gives all pictures of a person the same 15 colors |
-| `pictures.py` | Which drawings a move is made of, how long each one shows, turned or scaled how |
+| `pictures.py` | Which drawings a move is made of, how long each one shows, how it is turned, and what makes it as large as the others |
 | `cast.py` | Sheets and tables of the five characters. The Landlord also gets a turquoise suit: it was cream, and in the light of the fire he seemed to have no trousers on |
 | `sign.py` | The letters on the Landlord's stop sign, which no two drawings agreed about |
 | `grips.py` | Where Lou's hands are in every picture of a grip |
@@ -148,7 +149,8 @@ These scripts make one of it:
 | `street.py` | Joins three drawings to one street, makes it night, and keeps signs and windows lit |
 | `things.py`, `effects.py`, `lettering.py` | Everything else |
 
-Drawn by scripts are only the shadows, the small font and the letters on the stop sign.
+Drawn by scripts are only the shadows, the small font, the letters on the stop sign and the green
+plate on the lamp post.
 `art/sound.py` makes the sounds from sine waves and noise. To change something:
 
 ```bash
