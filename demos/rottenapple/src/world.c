@@ -203,8 +203,8 @@ void WorldFlash(fixed x, fixed y, u8 r, u8 g, u8 b) {
 /* Of the lamp, from its foot */
 #define BULB_X 52
 #define BULB_Y 134
-/* The top of the barrel */
-#define FIRE_Y     62
+/* The fire stands in the opening of the barrel, just behind its front edge */
+#define FIRE_Y     60
 #define NEAR_SPOTS 2
 
 typedef struct {
@@ -249,7 +249,7 @@ static void create_spots(void) {
     barrel_actor = create_prop(&NGVisualAsset_barrel, 24, 77, barrels[0].x, barrels[0].y);
     fire_actor =
         create_prop(&NGVisualAsset_fire, 24, 61, barrels[0].x, (s16)(barrels[0].y - FIRE_Y));
-    NGActorSetZ(fire_actor, NGSceneGroundZ(BARREL_Y) - 1);
+    NGActorSetZ(fire_actor, NGSceneGroundZ(BARREL_Y) + 1);
     steam_actor = create_prop(&NGVisualAsset_steam, 32, 95, steams[0].x, steams[0].y);
     lamp_now = barrel_now = steam_now = 0;
 }
