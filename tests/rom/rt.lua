@@ -6,7 +6,8 @@
 
 local machine = manager.machine
 local mem = machine.devices[":maincpu"].spaces["program"]
-local max_frames = tonumber(os.getenv("RT_FRAMES") or "6000")
+-- Only there to end a cartridge that hangs: the longest test takes 5900 frames
+local max_frames = tonumber(os.getenv("RT_FRAMES") or "12000")
 local press = os.getenv("RT_PRESS")      -- "frame:button,..." scripted input
 local snap = os.getenv("RT_SNAP")
 
