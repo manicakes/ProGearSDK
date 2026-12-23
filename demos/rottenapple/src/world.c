@@ -67,16 +67,24 @@ static void update_zoom(void) {
     NGCameraSetScale(zoom);
 }
 
+/* So that it glides on when a fight is over and the way is free */
+#define CAMERA_SPEED FIX(4)
+
 static void update_camera(void) {
     s16 width = (s16)NGCameraGetVisibleWidth(), height = (s16)NGCameraGetVisibleHeight();
-    camera_x += (look_x - camera_x) >> 3;
-    s16 left = (s16)(FIX_INT(camera_x) - (width >> 1));
+    fixed step = (look_x - camera_x) >> 3;
+    step = NG_MIN(step, CAMERA_SPEED);
+    camera_x += NG_MAX(step, -CAMERA_SPEED);
+    s16 free_left = (s16)(FIX_INT(camera_x) - (width >> 1));
+    s16 left = free_left;
     if (left > right_limit - width)
         left = (s16)(right_limit - width);
     if (left < left_limit)
         left = left_limit;
     if (left > STREET_LENGTH - width)
         left = (s16)(STREET_LENGTH - width);
+    if (left != free_left) /* It goes on from where it stands at the limit */
+        camera_x = FIX(left + (width >> 1));
     view_left = left;
     view_right = (s16)(left + width);
     view_top = (s16)(VIEW_BOTTOM - height);
