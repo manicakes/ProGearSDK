@@ -39,7 +39,7 @@
 #define NG_TILE_SIZE         16                /**< Tile size in pixels */
 #define NG_TILEMAP_MAX_COLS  42                /**< Covers down to 50% zoom; unused cols hidden */
 #define NG_TILEMAP_MAX_ROWS  32                /**< Vertical cycling buffer (SCB3 height=33 wrap) */
-#define NG_TILEMAP_MAX_ZONES 24                /**< Maximum cycling horizontal lighting zones */
+#define NG_TILEMAP_MAX_ZONES 32                /**< Maximum cycling horizontal lighting zones */
 /** @} */
 
 /** @name Handle Type */

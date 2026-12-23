@@ -2,6 +2,7 @@
 """Unit tests for tools/progear_assets.py."""
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -297,6 +298,23 @@ class TestProgearAssets(unittest.TestCase):
                         {'name': 'x', 'source': 'picture.png', 'palette': 'for_sprites'}):
                 with self.assertRaises(progear_assets.ProgearAssetsError):
                     process(**bad)
+
+    def test_one_name_for_two_palettes(self):
+        """A picture on the fix layer makes a palette with its name, and that must not be the one
+        of a sprite as well."""
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            Image.new('RGBA', (8, 8), (255, 0, 0, 255)).save(os.path.join(tmp, 'face.png'))
+            for name, ok in (('other', True), ('face', False)):
+                path = os.path.join(tmp, 'assets.yaml')
+                with open(path, 'w') as f:
+                    f.write('fix_tiles:\n  - { name: face, source: face.png }\n'
+                            f'palettes:\n  {name}: {{ colors: [0x8000, 0x4F00] }}\n')
+                done = subprocess.run([sys.executable, progear_assets.__file__, path, '-o', tmp],
+                                      capture_output=True, text=True)
+                self.assertEqual(done.returncode == 0, ok, done.stderr)
+                self.assertEqual("'face': there is a palette for the fix layer" in done.stderr,
+                                 not ok)
 
     def test_map_banks(self):
         """Maps fill the banks they may use, and those with a bank stay there."""

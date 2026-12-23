@@ -3311,6 +3311,9 @@ def main():
     # Process explicit sprite palette definitions (indices 16-255)
     for pal_name, pal_def in palettes_config.items():
         try:
+            if pal_name in palette_registry:
+                raise ProgearAssetsError(f"Sprite palette '{pal_name}': there is a palette for "
+                                         "the fix layer with this name already")
             colors = process_palette_def(pal_name, pal_def, yaml_dir)
             if 'index' in pal_def:
                 idx = int(pal_def['index'])

@@ -373,9 +373,41 @@ static void test_alloc(void) {
     RT_CHECK_EQ(last, 254);
 }
 
+/* The light of a lamp from the left, on two surfaces */
+static void test_dynlight(void) {
+    rt_case("dynamic light");
+    NGDynLightMaterial m = {.bucket_count = 15};
+    for (u8 i = 0; i < 15; i++)
+        m.buckets[i] = (NGDynLightBucket){16, 16, 16, (i & 1) ? 100 : -100, 0, 78};
+    NGDynLightWorld world;
+    NGDynLightWorldInit(&world, 8, 8, 8);
+    NGDynLightPrepped plain, shiny;
+    NGDynLightPrepMaterial(&m, &plain);
+    m.specular = 12;
+    NGDynLightPrepMaterial(&m, &shiny);
+
+    NGColor pal[NG_PAL_SIZE];
+    NGDynLightComputePrepped(&world, &plain, 100, 100, pal);
+    RT_CHECK_EQ(pal[1], pal[2]); /* Only ambient light */
+    NGColor dark = pal[1];
+    NGDynLightSetPoint(&world, 0, 40, 100, 30, 28, 20, 10, 200);
+    NGDynLightComputePrepped(&world, &plain, 100, 100, pal);
+    RT_CHECK(NGColorGetRed(pal[1]) > NGColorGetRed(dark) + 3);
+    RT_CHECK(NGColorGetRed(pal[1]) > NGColorGetRed(pal[2]) + 3);
+    RT_CHECK(NGColorGetRed(pal[1]) > NGColorGetBlue(pal[1]));
+    NGDynLightComputePreppedFlipped(&world, &plain, 100, 100, 1, 0, pal);
+    RT_CHECK(NGColorGetRed(pal[2]) > NGColorGetRed(pal[1]) + 3);
+
+    RT_TIME("a palette, one light", 12000, NGDynLightComputePrepped(&world, &plain, 100, 100, pal));
+    NGDynLightSetPoint(&world, 1, 160, 100, 30, 10, 20, 28, 200);
+    RT_TIME("two lights", 20000, NGDynLightComputePrepped(&world, &plain, 100, 100, pal));
+    RT_TIME("with specular", 42000, NGDynLightComputePrepped(&world, &shiny, 100, 100, pal));
+}
+
 int main(void) {
     NGEngineInit();
     test_alloc();
+    test_dynlight();
     test_queue();
     test_layers();
     test_presets();

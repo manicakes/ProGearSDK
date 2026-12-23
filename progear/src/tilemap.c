@@ -608,6 +608,9 @@ void NGTilemapSetZonePalettes(NGTilemapHandle handle, u8 base_pal, u8 zone_count
 
     if (zone_count == 0 || zone_width_tiles == 0 || zone_count > NG_TILEMAP_MAX_ZONES ||
         (u16)base_pal + (u16)zone_count > 256u) {
+        if (zone_count)
+            NG_LOG("no zones: %d from palette %d, there can be %d", zone_count, base_pal,
+                   NG_TILEMAP_MAX_ZONES);
         tm->zone_base_pal = 0;
         tm->zone_count = 0;
         tm->zone_width_tiles = 0;

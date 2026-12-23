@@ -206,6 +206,47 @@ static void test_two(void) {
     RT_CHECK(rt_peak_load() >= 21);
 }
 
+/* Every column has the palette of its zone */
+static u8 wrong_zones(u8 base, u8 zones, u8 split) {
+    View view = current_view();
+    u8 wrong = 0;
+    for (s16 x = 8; x < 320; x += 16) {
+        for (s16 y = 8; y < 200; y += 16) {
+            RtTile t = world_tile_at(x, y);
+            if (!t.tile)
+                continue;
+            u8 expect = (u8)(base + ((view.x + x) >> 4) % zones);
+            if ((view.y + y) >> 4 >= split)
+                expect = (u8)(expect + zones);
+            if (t.palette != expect)
+                wrong++;
+        }
+    }
+    return wrong;
+}
+
+static void test_zones(void) {
+    rt_case("as many zones of light as there can be");
+    rt_reset();
+    NGTilemapHandle tm = NGTilemapCreate(&NGTilemapAsset_level_b);
+    NGTilemapAddToScene(tm, FIX(0), FIX(0), 0);
+    NGTilemapSetZonePalettes(tm, 100, NG_TILEMAP_MAX_ZONES, 1);
+    NGTilemapSetZoneSplit(tm, 5);
+    show();
+    RT_CHECK_EQ(wrong_zones(100, NG_TILEMAP_MAX_ZONES, 5), 0);
+    NGCameraSetPos(FIX(384), FIX(0));
+    show();
+    RT_CHECK_EQ(wrong_zones(100, NG_TILEMAP_MAX_ZONES, 5), 0);
+
+    rt_case("too many zones are none");
+    RT_CHECK(world_tile_at(8, 200).tile != 0);
+    u8 before = world_tile_at(8, 200).palette;
+    NGTilemapSetZonePalettes(tm, 100, NG_TILEMAP_MAX_ZONES + 1, 1);
+    show();
+    RT_CHECK(world_tile_at(8, 200).palette != before);
+    RT_CHECK_EQ(world_tile_at(8, 200).palette, world_tile_at(24, 200).palette);
+}
+
 static void test_mutate(void) {
     const NGTilemapAsset *map = &NGTilemapAsset_level_a;
     NGArenaMark mark = NGArenaSave(&ng_arena_state);
@@ -464,6 +505,7 @@ int main(void) {
     test_zoom();
     test_plan();
     test_two();
+    test_zones();
     test_mutate();
     test_camera();
     test_parallax();
