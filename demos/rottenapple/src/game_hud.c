@@ -21,7 +21,7 @@
 #define PAL_POSTURE 6
 #define PAL_RED     7
 
-#define FOE_X     22 /* The panel of whom the hero fights */
+#define FOE_X     21 /* The panel of whom the hero fights */
 #define FOE_WIDTH 12
 
 static NGGauge life, foe_life, foe_posture;
@@ -47,17 +47,17 @@ static u8 hint_frames, dangers;
 void HudShowLives(void) {
     char text[8];
     NGTextFormat(text, sizeof(text), "x%u ", game.lives);
-    NGTextPrint(NGFixLayoutXY(15, ROW), PAL_TEXT, text);
+    NGTextPrint(NGFixLayoutXY(16, ROW), PAL_TEXT, text);
 }
 
 static void draw_panel(void) {
     static const char *const names[KINDS] = {"", "      RAZOR", "      SLICK", "       TANK",
                                              "THE LANDLORD"};
     const Fighter *f = &panel->f;
-    NGFixClear(FOE_X, ROW, 18, 4);
+    NGFixClear(FOE_X, ROW, 18, 5);
     panel_kind = f->kind;
     u8 is_boss = f->kind == KIND_LORD;
-    u8 right = is_boss ? 34 : 39;
+    u8 right = is_boss ? 33 : 39;
     const char *name = names[f->kind];
     NGTextPrint(NGFixLayoutXY((u8)(right - (is_boss ? 12 : 11)), ROW), PAL_FOE, name);
     NGGaugeInit(&foe_life, (u8)(right - FOE_WIDTH), ROW + 1, FOE_WIDTH, f->body->life, PAL_FOE);
@@ -68,7 +68,7 @@ static void draw_panel(void) {
     NGGaugeSetMirrored(&foe_posture, 1);
     NGGaugeJump(&foe_posture, (u16)f->posture);
     if (is_boss)
-        NGFixDrawImage(35, ROW, &NGFixImage_portrait_lord);
+        NGFixDrawImage(34, ROW, &NGFixImage_portrait_lord);
 }
 
 static void update_panel(void) {
@@ -77,7 +77,7 @@ static void update_panel(void) {
         if (panel)
             draw_panel();
         else
-            NGFixClear(FOE_X, ROW, 18, 4);
+            NGFixClear(FOE_X, ROW, 18, 5);
     }
     if (!panel)
         return;
@@ -94,7 +94,7 @@ void HudRedraw(void) {
     if (!shown)
         return;
     NGFixDrawImage(1, ROW, &NGFixImage_portrait_lou);
-    NGTextPrint(NGFixLayoutXY(6, ROW), PAL_TEXT, "LOU");
+    NGTextPrint(NGFixLayoutXY(7, ROW), PAL_TEXT, "LOU");
     HudShowLives();
     NGGaugeRedraw(&life);
     NGCounterRedraw(&score);
@@ -110,11 +110,11 @@ void HudShow(u8 visible) {
     if (visible)
         HudRedraw();
     else
-        NGFixClear(0, ROW, 40, 4);
+        NGFixClear(0, ROW, 40, 5);
 }
 
 void HudReset(void) {
-    NGGaugeInit(&life, 6, ROW + 1, 12, bodies[KIND_LOU].life, PAL_LIFE);
+    NGGaugeInit(&life, 7, ROW + 1, 12, bodies[KIND_LOU].life, PAL_LIFE);
     NGGaugeJump(&life, bodies[KIND_LOU].life);
     game.score = 0;
     NGCounterJump(&score, 0);
@@ -322,7 +322,7 @@ void HudInit(void) {
     NGGaugeSetColors(PAL_FOE, NG_RGB(31, 13, 6), NG_RGB(31, 30, 22), NG_RGB(8, 3, 6));
     NGGaugeSetColors(PAL_POSTURE, NG_RGB(11, 24, 31), NG_RGB(31, 31, 31), NG_RGB(3, 4, 9));
 
-    NGCounterInit(&score, 6, ROW + 3, 7, PAL_TEXT);
+    NGCounterInit(&score, 7, ROW + 3, 7, PAL_TEXT);
     NGCounterSetZeros(&score, 1);
     NGTextBoxInit(&box, 2, 17, 36, 7, PAL_TEXT);
     NGTextBoxSetFont(&box, NGFIX_FONT_BOX);

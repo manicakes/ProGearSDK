@@ -115,7 +115,7 @@ static void update_bits(void) {
         else if (tile == BIT_COLD && b->life < 8)
             tile = 4;
         NGSpriteBatchPush((s16)((b->x >> 4) - 8), (s16)((b->y >> 4) - 8), bit_tiles[tile],
-                          NGPAL_HIT);
+                          NGPAL_SPARKS);
     }
 }
 
@@ -127,7 +127,8 @@ void EffectStars(fixed x, fixed y, s16 height) {
     for (u8 i = 0; i < 3; i++) {
         angle_t a = (angle_t)(game.frame * 5 + i * 85);
         s16 dx = (s16)((NGCos(a) * 20) >> 16), dy = (s16)((NGSin(a) * 5) >> 16);
-        NGSpriteBatchPush((s16)(sx + dx - 8), (s16)(sy + dy - 8), bit_tiles[BIT_STAR], NGPAL_HIT);
+        NGSpriteBatchPush((s16)(sx + dx - 8), (s16)(sy + dy - 8), bit_tiles[BIT_STAR],
+                          NGPAL_SPARKS);
     }
 }
 
@@ -162,7 +163,7 @@ static void update_warning(void) {
         }
     } else if (warning.frames > WARNING_FRAMES - 12) {
         u8 step = (u8)((WARNING_FRAMES - warning.frames) >> 2);
-        NGSpriteBatchPush(x, (s16)(y - 12), bit_tiles[BIT_GLINT + step], NGPAL_HIT);
+        NGSpriteBatchPush(x, (s16)(y - 12), bit_tiles[BIT_GLINT + step], NGPAL_SPARKS);
     }
 }
 

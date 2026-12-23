@@ -6,16 +6,18 @@
 
 /* Ninth Avenue. The houses are far away and move at half the speed of the pavement, and
  * so does everything that belongs to them: trains, neon signs, people on the other side.
- * Four lights move through the scene and change the colors of everybody, and of the
- * pavement: a street lamp, a burning barrel, the windows of a train, and headlights. */
+ * It is dark, and four lights move through the scene and change the colors of everybody, of what
+ * stands and drives there, and of the pavement: a street lamp, a burning barrel, headlights, and
+ * the shops behind them or the windows of a train. */
 
 #include "world.h"
 #include "foes.h"
 #include "hero.h"
+#include "shade.h"
 
 NGDynLightWorld world_light;
 
-enum { LIGHT_LAMP, LIGHT_FIRE, LIGHT_TRAIN, LIGHT_CAR };
+enum { LIGHT_LAMP, LIGHT_FIRE, LIGHT_HOUSES, LIGHT_CAR };
 
 /* From the back to the front, in the background... */
 enum {
@@ -45,8 +47,7 @@ static s16 view_left, view_right, view_top;
 
 /* Every graphic gets another size when the camera zooms, which takes longer than a frame.
  * Larger steps in every third frame look the same, and leave time for the others */
-#define ZOOM_EVERY  3
-#define ZOOM_WIDEST 208
+#define ZOOM_EVERY 3
 static u16 zoom, zoom_target;
 static u8 zoom_step;
 
@@ -132,19 +133,13 @@ typedef struct {
 static const Layer layers[LAYERS] = {
     [CLOUDS] = {&NGVisualAsset_clouds, NG_PARALLAX_WIDTH_INFINITE, 0, -6, Z_CLOUDS, FIX(0.05),
                 FIX(0.23), 0},
-    [SKYLINE] = {&NGVisualAsset_skyline, NG_PARALLAX_WIDTH_INFINITE, 0, 21, Z_SKYLINE, FIX(0.1),
-                 FIX(0.35), 0},
+    [SKYLINE] = {&NGVisualAsset_skyline, NG_PARALLAX_WIDTH_INFINITE, 0, -6, Z_SKYLINE, FIX(0.1),
+                 FIX(0.62), 0},
     [HOUSES] = {&NGVisualAsset_block, LOT_X, 0, 48, Z_HOUSES, FIX(0.5), FIX_ONE, FIX_ONE},
     [LOT] = {&NGVisualAsset_lot, 384, LOT_X - 1, 112, Z_HOUSES + 1, FIX(0.5), FIX_ONE, FIX_ONE},
-    [TRAIN] = {&NGVisualAsset_train, 800, -2000, 76, Z_TRAIN, FIX(0.5), FIX_ONE, FIX_ONE},
+    [TRAIN] = {&NGVisualAsset_train, 800, -2000, 80, Z_TRAIN, FIX(0.5), FIX_ONE, FIX_ONE},
 };
 static NGParallaxHandle layer[LAYERS];
-
-/* From the night above to the glow of the city, 5 lines each. The horizon is lower when the
- * camera steps back, so the last color goes on for a while */
-#define SKY_BLEND 14
-#define SKY_STEPS (SKY_BLEND + 4)
-static NGColor sky[SKY_STEPS];
 
 static void create_layers(void) {
     for (u8 i = 0; i < LAYERS; i++) {
@@ -157,37 +152,25 @@ static void create_layers(void) {
     }
     NGParallaxSetAutoScroll(layer[CLOUDS], FIX(0.22), 0);
 
-    static const u8 stops[3][3] = {{2, 1, 7}, {12, 5, 14}, {27, 12, 13}};
-    for (u8 i = 0; i < SKY_BLEND; i++) {
-        const u8 *a = stops[i / (SKY_BLEND / 2)], *b = a + 3;
-        s16 t = i % (SKY_BLEND / 2);
-        sky[i] = NG_RGB(a[0] + (b[0] - a[0]) * t / (SKY_BLEND / 2),
-                        a[1] + (b[1] - a[1]) * t / (SKY_BLEND / 2),
-                        a[2] + (b[2] - a[2]) * t / (SKY_BLEND / 2));
-    }
-    for (u8 i = SKY_BLEND; i < SKY_STEPS; i++)
-        sky[i] = sky[SKY_BLEND - 1];
-    NGRasterInit(&ng_arena_state, SKY_STEPS + 8);
-    /* Below the horizon there is no gap in the picture, so the last step can be the first
-     * one of the next picture already. It shows when an upload runs into the top lines */
-    NGPalSetBackdrop(sky[0]);
-    NGRasterAddBackdrop(0, 5, sky, SKY_STEPS);
+    /* The skyline is as high as the picture. This is what one sees until it is there */
+    NGPalSetBackdrop(NG_RGB(2, 1, 6));
 }
 
 /* === Light === */
 
 /* For people. The street is darker than they are */
-#define AMBIENT_R 24
-#define AMBIENT_G 22
-#define AMBIENT_B 27
-#define GROUND_R  15
-#define GROUND_G  13
-#define GROUND_B  20
+#define AMBIENT_R 13
+#define AMBIENT_G 12
+#define AMBIENT_B 20
+#define GROUND_R  7
+#define GROUND_G  6
+#define GROUND_B  12
 
-#define LAMP_R 22
-#define LAMP_G 18
-#define LAMP_B 11
+#define LAMP_R 30
+#define LAMP_G 25
+#define LAMP_B 14
 
+static u8 train_shines; /* Its windows are above the pavement */
 static u8 flash_frames, flash_r, flash_g, flash_b;
 static s16 flash_x, flash_y;
 
@@ -202,11 +185,16 @@ void WorldFlash(fixed x, fixed y, u8 r, u8 g, u8 b) {
 
 /* === Street lamps, the barrel, steam: a few actors that wait where the camera is === */
 
-#define LAMPS      4
-#define LAMP_Y     233
-#define BARREL_Y   238
-#define STEAM_Y    239
-#define MANHOLE_Y  279
+#define LAMPS    4
+#define LAMP_Y   233
+#define BARREL_Y 238
+#define STEAM_Y  239
+#define STEAMS   4
+/* Of the lamp, from its foot */
+#define BULB_X 52
+#define BULB_Y 134
+/* The top of the barrel */
+#define FIRE_Y     62
 #define NEAR_SPOTS 2
 
 typedef struct {
@@ -214,9 +202,10 @@ typedef struct {
 } Spot;
 
 static const Spot lamps[LAMPS] = {{250, LAMP_Y}, {800, LAMP_Y}, {1370, LAMP_Y}, {1930, LAMP_Y}};
-static const Spot barrels[2] = {{905, BARREL_Y}, {1742, BARREL_Y}};
-static const Spot steams[4] = {
-    {470, MANHOLE_Y}, {686, STEAM_Y}, {1238, MANHOLE_Y}, {1710, STEAM_Y}};
+static const Spot barrels[2] = {{905, BARREL_Y}, {1660, BARREL_Y}};
+/* Where the pavement has a grate, behind everybody */
+static const Spot steams[STEAMS] = {
+    {170, STEAM_Y}, {750, STEAM_Y}, {1162, STEAM_Y}, {1742, STEAM_Y}};
 
 static NGActorHandle post_actor, lamp_actor, barrel_actor, fire_actor, steam_actor;
 static u8 lamp_now, barrel_now, steam_now;
@@ -245,12 +234,13 @@ static NGActorHandle create_prop(const NGVisualAsset *asset, s16 origin_x, s16 o
 }
 
 static void create_spots(void) {
-    post_actor = create_prop(&NGVisualAsset_post, 8, 168, lamps[0].x, lamps[0].y);
-    lamp_actor = create_prop(&NGVisualAsset_lamp, 16, 232, lamps[0].x, lamps[0].y);
-    barrel_actor = create_prop(&NGVisualAsset_barrel, 24, 58, barrels[0].x, barrels[0].y);
-    fire_actor = create_prop(&NGVisualAsset_fire, 16, 48, barrels[0].x, barrels[0].y - 45);
+    post_actor = create_prop(&NGVisualAsset_post, 20, 108, lamps[0].x, lamps[0].y);
+    lamp_actor = create_prop(&NGVisualAsset_lamp, 20, 156, lamps[0].x, lamps[0].y);
+    barrel_actor = create_prop(&NGVisualAsset_barrel, 24, 77, barrels[0].x, barrels[0].y);
+    fire_actor =
+        create_prop(&NGVisualAsset_fire, 24, 61, barrels[0].x, (s16)(barrels[0].y - FIRE_Y));
     NGActorSetZ(fire_actor, DepthOf(BARREL_Y) - 1);
-    steam_actor = create_prop(&NGVisualAsset_steam, 24, 95, steams[0].x, steams[0].y);
+    steam_actor = create_prop(&NGVisualAsset_steam, 32, 95, steams[0].x, steams[0].y);
     lamp_now = barrel_now = steam_now = 0;
 }
 
@@ -265,9 +255,9 @@ static void update_spots(void) {
     if (i != barrel_now) {
         barrel_now = i;
         NGActorSetPos(barrel_actor, FIX(barrels[i].x), FIX(barrels[i].y));
-        NGActorSetPos(fire_actor, FIX(barrels[i].x), FIX(barrels[i].y - 45));
+        NGActorSetPos(fire_actor, FIX(barrels[i].x), FIX(barrels[i].y - FIRE_Y));
     }
-    i = closest(steams, 4);
+    i = closest(steams, STEAMS);
     if (i != steam_now) {
         steam_now = i;
         NGActorSetPos(steam_actor, FIX(steams[i].x), FIX(steams[i].y));
@@ -277,21 +267,36 @@ static void update_spots(void) {
 
 /* === Furniture. It hops when a train goes by === */
 
+/* Two of the same kind are never in the picture, so there is one palette for each kind */
+enum { HYDRANT, MAILBOX, BOOTH, SACKS, FURNITURE_KINDS };
+
 typedef struct {
     const NGVisualAsset *asset;
-    s16 origin_x, origin_y, x;
+    const NGDynLightMaterial *material;
+    s16 origin_x, origin_y;
+    u8 palette;
+} FurnitureKind;
+
+static const FurnitureKind kinds[FURNITURE_KINDS] = {
+    [HYDRANT] = {&NGVisualAsset_hydrant, &hydrant_material, 24, 61, NGPAL_HYDRANT},
+    [MAILBOX] = {&NGVisualAsset_mailbox, &mailbox_material, 24, 77, NGPAL_MAILBOX},
+    [BOOTH] = {&NGVisualAsset_booth, &booth_material, 40, 157, NGPAL_BOOTH},
+    [SACKS] = {&NGVisualAsset_sacks, &sacks_material, 40, 61, NGPAL_SACKS},
+};
+
+typedef struct {
+    u8 kind;
+    s16 x;
 } Furniture;
 
 #define FURNITURE   9
 #define FURNITURE_Y 234
 
 static const Furniture furniture[FURNITURE] = {
-    {&NGVisualAsset_hydrant, 16, 44, 132},  {&NGVisualAsset_mailbox, 24, 58, 372},
-    {&NGVisualAsset_booth, 24, 120, 590},   {&NGVisualAsset_sacks, 32, 42, 760},
-    {&NGVisualAsset_hydrant, 16, 44, 1090}, {&NGVisualAsset_booth, 24, 120, 1180},
-    {&NGVisualAsset_sacks, 32, 42, 1300},   {&NGVisualAsset_mailbox, 24, 58, 1500},
-    {&NGVisualAsset_sacks, 32, 42, 1860},
+    {HYDRANT, 132}, {MAILBOX, 372}, {BOOTH, 590},    {SACKS, 760},  {HYDRANT, 1090},
+    {BOOTH, 1230},  {SACKS, 1310},  {MAILBOX, 1500}, {SACKS, 1860},
 };
+static Shade furniture_shade[FURNITURE_KINDS], barrel_shade;
 static NGActorHandle furniture_actor[FURNITURE];
 
 /* What is out of the picture for long does not have to follow the camera */
@@ -426,23 +431,28 @@ enum { CAR_CAB, CAR_SEDAN, CAR_VAN, CAR_KINDS };
 
 static const NGVisualAsset *const car_assets[CAR_KINDS] = {&NGVisualAsset_cab, &NGVisualAsset_sedan,
                                                            &NGVisualAsset_van};
+static Shade car_shade[CAR_KINDS];
 
 #define CARS 2
 static Car cars[CARS];
 
 static void send_car(Car *c) {
     /* One is enough while many people fight in front of it */
-    if ((boss || FoesCount() > 2) &&
+    if ((boss || FoesCount() > 1) &&
         (cars[0].actor != NG_ACTOR_INVALID || cars[1].actor != NG_ACTOR_INVALID)) {
         c->wait = 60;
         return;
     }
     /* The van has something written on it, which would be mirrored in the other lane */
     c->kind = (u8)(c->lane ? NGMulu16(Random(), CAR_KINDS) >> 16 : Random() & 1);
+    /* Two of the same kind would have the same light */
+    const Car *other = &cars[!c->lane];
+    if (other->actor != NG_ACTOR_INVALID && other->kind == c->kind)
+        c->kind = !c->kind;
     const NGVisualAsset *asset = car_assets[c->kind];
     c->actor = NGActorCreate(asset);
     NGActorSetLayer(c->actor, NG_GRAPHIC_LAYER_WORLD);
-    NGActorSetAnchorPixels(c->actor, 80, (s16)(asset->height_pixels - 6));
+    NGActorSetAnchorPixels(c->actor, 80, (s16)(asset->height_pixels - 3));
     NGActorSetHFlip(c->actor, !c->lane);
     fixed speed = FIX(3) + ((fixed)Random() << 1);
     if (c->lane) {
@@ -453,6 +463,7 @@ static void send_car(Car *c) {
         c->speed = -speed;
     }
     NGActorAddToScene(c->actor, c->x, FIX(c->lane ? 213 : 203), (u8)(Z_CARS + c->lane));
+    ShadeUpdate(&car_shade[c->kind], FIX_INT(c->x), 180, !c->lane);
     if ((Random() & 7) == 0)
         NGSfxPlayPriority(NGSFX_HONK, NG_PAN_CENTER, NG_SFX_PRIORITY_LOW);
 }
@@ -470,7 +481,7 @@ static void update_cars(s16 moved) {
         c->x += c->speed + (FIX(moved) >> (c->lane ? 2 : 1));
         s16 x = FIX_INT(c->x);
         NGActorSetPos(c->actor, c->x, FIX(c->lane ? 213 : 203));
-        NGActorSetFrame(c->actor, (game.frame >> 1) & 1);
+        NGActorSetFrame(c->actor, (game.frame >> 1) & 3);
         if (x < view_left - 100 || x > view_right + 100) {
             NGActorDestroy(c->actor);
             c->actor = NG_ACTOR_INVALID;
@@ -478,7 +489,7 @@ static void update_cars(s16 moved) {
             continue;
         }
         if (c->lane) {
-            NGDynLightSetPoint(&world_light, LIGHT_CAR, (s16)(x + 85), 205, 34, 24, 23, 15, 120);
+            NGDynLightSetPoint(&world_light, LIGHT_CAR, (s16)(x + 95), 200, 40, 31, 29, 18, 150);
             headlights = 1;
         }
     }
@@ -493,7 +504,8 @@ typedef struct {
     u8 who;
 } Walker;
 
-#define WALKERS 3
+#define WALKERS   3
+#define WALKERS_Y 198
 static Walker walkers[WALKERS];
 
 static void update_walkers(void) {
@@ -508,7 +520,7 @@ static void update_walkers(void) {
         w->x += FIX(480);
     else if (on_screen > 440)
         w->x -= FIX(480);
-    NGActorSetFrame(w->actor, (u8)(left * 6 + ((game.frame >> 3) + w->who) % 6));
+    NGActorSetFrame(w->actor, (u8)(((game.frame >> 3) + w->who * 3) & 7));
 }
 
 static void place_walkers(u8 moved) {
@@ -516,7 +528,7 @@ static void place_walkers(u8 moved) {
         if (!moved && i != (game.frame & 3))
             continue;
         Walker *w = &walkers[i];
-        NGActorSetPos(w->actor, at_houses(FIX_INT(w->x)), FIX(190));
+        NGActorSetPos(w->actor, at_houses(FIX_INT(w->x)), FIX(WALKERS_Y));
     }
 }
 
@@ -524,7 +536,7 @@ static void place_walkers(u8 moved) {
 
 #define SIGNS 4
 
-static const Spot signs[SIGNS] = {{496, 56}, {202, 122}, {612, 122}, {704, 122}};
+static const Spot signs[SIGNS] = {{496, 56}, {255, 122}, {676, 122}, {772, 122}};
 static NGActorHandle sign_actor[SIGNS];
 static u8 sign_dark[SIGNS];
 
@@ -537,7 +549,7 @@ static void update_signs(u8 moved) {
     } else if ((Random() & 63) == 0) {
         sign_dark[i] = (u8)RandomBetween(1, 8);
     }
-    NGActorSetFrame(sign_actor[i], (u8)(i * 2 + ((sign_dark[i] & 3) != 0)));
+    NGActorSetPalette(sign_actor[i], (sign_dark[i] & 3) ? NGPAL_NEON_OFF : NGPAL_NEON);
 }
 
 /* === Birds === */
@@ -618,7 +630,7 @@ static void update_flock(void) {
         bird->h += bird->vh;
         bird->vh += FIX(0.04);
         NGActorSetPos(bird->actor, bird->x, bird->y - bird->h);
-        NGActorSetFrame(bird->actor, (u8)(3 + ((game.frame >> 1) + b * 2) % 6));
+        NGActorSetFrame(bird->actor, (u8)(3 + (((game.frame >> 1) + b * 3) & 7)));
         if (FIX_INT(bird->y - bird->h) > view_top - 20)
             gone = 0;
     }
@@ -645,7 +657,7 @@ static void update_sky_birds(void) {
         Bird *b = &sky_birds[i];
         b->x -= FIX(1.1);
         NGActorSetPos(b->actor, b->x, b->y + (NGSin((angle_t)(game.frame + i * 60)) << 2));
-        NGActorSetFrame(b->actor, (u8)(3 + ((game.frame >> 2) + i) % 6));
+        NGActorSetFrame(b->actor, (u8)(3 + (((game.frame >> 2) + i * 3) & 7)));
     }
     if (sky_birds[SKY_BIRDS - 1].x < FIX(-20)) {
         sky_wait = (u16)RandomBetween(200, 500);
@@ -677,7 +689,7 @@ static void update_litter(void) {
         if (jump < 0)
             jump = -jump;
         NGActorSetPos(paper.actor, paper.x, FIX(paper.y) - (jump << 4) - FIX(12));
-        NGActorSetFrame(paper.actor, (u8)(11 + (game.frame >> 3) % 6));
+        NGActorSetFrame(paper.actor, (u8)(2 + (game.frame >> 3) % 7));
         if (FIX_INT(paper.x) < view_left - 20) {
             NGActorSetVisible(paper.actor, 0);
             paper.wait = (u16)RandomBetween(100, 500);
@@ -692,7 +704,7 @@ static void update_litter(void) {
     } else {
         rat.x += FIX(2.6);
         NGActorSetPos(rat.actor, rat.x, FIX(WALK_TOP));
-        NGActorSetFrame(rat.actor, (u8)(9 + ((game.frame >> 2) & 1)));
+        NGActorSetFrame(rat.actor, (u8)((game.frame >> 2) & 1));
         if (FIX_INT(rat.x) > view_right + 20) {
             NGActorSetVisible(rat.actor, 0);
             rat.wait = (u16)RandomBetween(500, 1500);
@@ -702,14 +714,16 @@ static void update_litter(void) {
 
 /* === Light === */
 
-/* The pavement is flat, and so the light is the same for all colors of a place. Zones of two
- * tiles, in two rows, have a palette each. The engine could do this as well, for any shape
- * and four lights, but this way a zone costs a tenth */
-#define ZONES           14
-#define ZONE_WIDTH      32
-#define ZONE_ROWS       2
-#define ZONES_PER_FRAME 4
-#define LEVELS          32
+/* The pavement is flat, and so the light is the same for all colors of a place. Each column of
+ * tiles has two palettes, one above the other. The engine could do this as well, for any shape
+ * and four lights, but this way a place costs a tenth. Some of them are looked at in each frame,
+ * and only those that have changed get new colors */
+#define ZONES       28
+#define ZONE_ROWS   2
+#define LEVELS      32
+#define BRIGHTEST   26 /* Brighter than this one does not see the cracks */
+#define UPPER_ROW_Y 236
+#define LOWER_ROW_Y 266
 
 static NGTilemapHandle ground;
 static u8 ground_palettes;
@@ -717,20 +731,23 @@ static u8 ground_palettes;
 static NGColor reds[15][LEVELS], greens[15][LEVELS], blues[15][LEVELS];
 /* How much of a light is left, by the square of the distance */
 static u8 falloff[64];
+/* The levels that a palette was made for */
+static u16 zone_levels[ZONES * ZONE_ROWS];
 
 static void create_ground(void) {
     ground = NGTilemapCreate(&NGTilemapAsset_ground);
     ground_palettes = NGPalAlloc(ZONES * ZONE_ROWS);
-    NGTilemapSetZonePalettes(ground, ground_palettes, ZONES, ZONE_WIDTH / 16);
+    NGTilemapSetZonePalettes(ground, ground_palettes, ZONES, 1);
     NGTilemapSetZoneSplit(ground, 3);
     NGTilemapAddToScene(ground, 0, FIX(208), Z_GROUND);
 
     for (u8 i = 0; i < 15; i++) {
-        const NGDynLightBucket *c = &ground_material.buckets[i];
+        NGColor c = NGPal_ground[i + 1];
+        u8 r = NGColorGetRed(c), g = NGColorGetGreen(c), b = NGColorGetBlue(c);
         for (u8 level = 0; level < LEVELS; level++) {
-            reds[i][level] = NG_RGB((c->r * level) >> 5, 0, 0);
-            greens[i][level] = NG_RGB(0, (c->g * level) >> 5, 0);
-            blues[i][level] = NG_RGB(0, 0, (c->b * level) >> 5);
+            reds[i][level] = NG_RGB((r * level) >> 5, 0, 0);
+            greens[i][level] = NG_RGB(0, (g * level) >> 5, 0);
+            blues[i][level] = NG_RGB(0, 0, (b * level) >> 5);
         }
     }
     for (u8 i = 0; i < 64; i++) {
@@ -739,35 +756,75 @@ static void create_ground(void) {
     }
 }
 
-static void light_zone(s16 x, s16 y, u8 palette) {
-    NGColor *colors = NGPalQueueAlloc(palette);
-    if (!colors)
-        return;
-    u16 r = GROUND_R << 6, g = GROUND_G << 6, b = GROUND_B << 6;
+/* The lights as the pavement has them. It takes a few frames to get to all places, so nothing may
+ * change faster than that: when the lamp fails, or one window of the train comes after the other,
+ * one sees it on people */
+typedef struct {
+    s16 x, y;
+    u8 r, g, b;
+} GroundLight;
+
+static GroundLight ground_lights[NG_DYNLIGHT_MAX];
+static u8 ground_light_count;
+
+static void collect_ground_lights(void) {
+    GroundLight *out = ground_lights;
     for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
         const NGDynLight *l = &world_light.lights[i];
         if (!l->active)
             continue;
+        out->x = l->x;
+        out->y = l->y;
+        out->r = l->r;
+        out->g = l->g;
+        out->b = l->b;
+        if (i == LIGHT_LAMP) {
+            out->r = LAMP_R - 6;
+            out->g = LAMP_G - 5;
+            out->b = LAMP_B - 2;
+        } else if (i == LIGHT_HOUSES) {
+            if (train_shines) {
+                out->x = (s16)((view_left + view_right) >> 1);
+                out->r = 13;
+                out->g = 12;
+                out->b = 8;
+            } else { /* Colors are stronger when they are not bright */
+                out->r >>= 1;
+                out->g >>= 1;
+                out->b >>= 1;
+            }
+        }
+        out++;
+    }
+    ground_light_count = (u8)(out - ground_lights);
+}
+
+/* Returns whether it has changed */
+static u8 light_zone(s16 x, s16 y, u8 zone) {
+    u16 r = GROUND_R << 6, g = GROUND_G << 6, b = GROUND_B << 6;
+    const GroundLight *l = ground_lights;
+    for (u8 i = ground_light_count; i; i--, l++) {
         s16 dx = (s16)(l->x - x), dy = (s16)(l->y - y);
         if (dx < -255 || dx > 255 || dy < -255 || dy > 255)
             continue;
         u16 d = (u16)((NGMuls16(dx, dx) + NGMuls16(dy, dy)) >> 10);
         if (d > 63)
             continue;
-        u16 rest = falloff[d];
-        if (i == LIGHT_LAMP) { /* When the lamp fails, one sees it on people. Zones would jump */
-            r = (u16)(r + rest * LAMP_R);
-            g = (u16)(g + rest * LAMP_G);
-            b = (u16)(b + rest * LAMP_B);
-            continue;
-        }
+        u8 rest = falloff[d];
         r = (u16)(r + rest * l->r);
         g = (u16)(g + rest * l->g);
         b = (u16)(b + rest * l->b);
     }
-    r = (u16)NG_MIN(r >> 6, LEVELS - 1);
-    g = (u16)NG_MIN(g >> 6, LEVELS - 1);
-    b = (u16)NG_MIN(b >> 6, LEVELS - 1);
+    r = (u16)NG_MIN(r >> 6, BRIGHTEST);
+    g = (u16)NG_MIN(g >> 6, BRIGHTEST);
+    b = (u16)NG_MIN(b >> 6, BRIGHTEST);
+    u16 levels = (u16)((r << 10) | (g << 5) | b);
+    if (levels == zone_levels[zone])
+        return 0;
+    NGColor *colors = NGPalQueueAlloc((u8)(ground_palettes + zone));
+    if (!colors)
+        return 1;
+    zone_levels[zone] = levels;
     const NGColor *red = &reds[0][r], *green = &greens[0][g], *blue = &blues[0][b];
     *colors++ = NG_COLOR_REFERENCE;
     for (u8 i = 0; i < 15; i++) {
@@ -776,47 +833,86 @@ static void light_zone(s16 x, s16 y, u8 palette) {
         green += LEVELS;
         blue += LEVELS;
     }
+    return 1;
 }
 
-static void light_column(s16 zone, u8 row) {
-    light_zone((s16)(zone * ZONE_WIDTH + ZONE_WIDTH / 2), row ? 275 : 225,
-               (u8)(ground_palettes + (row ? ZONES : 0) + zone % ZONES));
+static u8 light_place(s16 column, u8 row) {
+    u8 zone = (u8)((u16)column % ZONES);
+    return light_zone((s16)((column << 4) + 8), row ? LOWER_ROW_Y : UPPER_ROW_Y,
+                      (u8)(row ? ZONES + zone : zone));
 }
 
-/* Some zones in each frame, all of those in the picture after each other */
+/* All places in the picture after each other, until the time for this frame is over */
 static void light_ground(void) {
     static u8 next;
     static s16 lit_first, lit_last;
-    s16 first = (s16)(view_left >> 5), last = (s16)(view_right >> 5);
+    s16 first = (s16)(view_left >> 4), last = (s16)(view_right >> 4);
     u8 visible = (u8)(last - first + 1);
 
     /* What comes into the picture has the colors of what left it at the other side */
     if (first < lit_first) {
-        light_column(first, 0);
-        light_column(first, 1);
+        light_place(first, 0);
+        light_place(first, 1);
     }
     if (last > lit_last) {
-        light_column(last, 0);
-        light_column(last, 1);
+        light_place(last, 0);
+        light_place(last, 1);
     }
     lit_first = first;
     lit_last = last;
 
-    u8 count = WorldIsBusy() && !(game.frame & 1) ? 1 : ZONES_PER_FRAME;
-    for (u8 i = 0; i < count; i++) {
+    u8 looks = 10, changes = 6;
+    if (WorldIsBusy()) {
+        looks = 5;
+        changes = 2;
+    }
+    while (looks--) {
         if (next >= visible * ZONE_ROWS)
             next = 0;
-        light_column((s16)(first + (next >> 1)), next & 1);
+        u8 changed = light_place((s16)(first + (next >> 1)), next & 1);
         next++;
+        if (changed && !--changes)
+            break;
     }
+}
+
+/* Behind everybody there is always a shop, and its signs have a color. On the way from one to the
+ * next this changes slowly */
+typedef struct {
+    s16 x;
+    u8 r, g, b;
+} Shop;
+
+#define SHOPS 14
+
+static const Shop shops[SHOPS] = {
+    {-100, 10, 26, 14}, {40, 10, 26, 14},  {157, 28, 21, 8},   {239, 30, 8, 20},  {320, 6, 23, 30},
+    {448, 9, 9, 14},    {549, 31, 7, 10},  {652, 30, 18, 8},   {747, 8, 15, 31},  {837, 26, 13, 7},
+    {925, 31, 14, 7},   {1040, 28, 13, 5}, {1150, 16, 10, 26}, {2000, 6, 20, 26},
+};
+
+static void light_from_shops(void) {
+    static u8 next = 1;
+    s16 middle = (s16)((view_left + view_right) >> 1);
+    s16 x = (s16)(middle - (view_left - (view_left >> 1))); /* At the houses */
+    while (next < SHOPS - 1 && shops[next].x < x)
+        next++;
+    while (next > 1 && shops[next - 1].x > x)
+        next--;
+    const Shop *a = &shops[next - 1], *b = &shops[next];
+    s16 t = (s16)((s16)((x - a->x) << 5) / (s16)(b->x - a->x));
+    NGDynLightSetPoint(&world_light, LIGHT_HOUSES, middle, 170, 46,
+                       (u8)(a->r + ((NGMuls16((s16)(b->r - a->r), t)) >> 5)),
+                       (u8)(a->g + ((NGMuls16((s16)(b->g - a->g), t)) >> 5)),
+                       (u8)(a->b + ((NGMuls16((s16)(b->b - a->b), t)) >> 5)), 220);
 }
 
 static void update_light(void) {
     /* The lamp has seen better days */
     const Spot *l = &lamps[lamp_now];
     u8 weak = (game.frame & 0x1C0) == 0x40 && (Random() & 3) == 0;
-    NGDynLightSetPoint(&world_light, LIGHT_LAMP, (s16)(l->x + 44), 130, 60, weak ? 8 : LAMP_R,
-                       weak ? 6 : LAMP_G, weak ? 4 : LAMP_B, 210);
+    NGDynLightSetPoint(&world_light, LIGHT_LAMP, (s16)(l->x + BULB_X), LAMP_Y - BULB_Y, 60,
+                       weak ? 8 : LAMP_R, weak ? 6 : LAMP_G, weak ? 4 : LAMP_B, 240);
 
     /* A heavy blow is brighter than the fire */
     if (flash_frames) {
@@ -827,8 +923,8 @@ static void update_light(void) {
     } else {
         s16 flicker =
             (s16)((NGSin((angle_t)(game.frame * 11)) + NGSin((angle_t)(game.frame * 29))) >> 14);
-        NGDynLightSetPoint(&world_light, LIGHT_FIRE, barrels[barrel_now].x, BARREL_Y - 44, 34,
-                           (u8)(26 + (flicker >> 1)), (u8)(14 + (flicker >> 1)), 4, 170);
+        NGDynLightSetPoint(&world_light, LIGHT_FIRE, barrels[barrel_now].x, BARREL_Y - 70, 44,
+                           (u8)(28 + (flicker >> 1)), (u8)(15 + (flicker >> 1)), 4, 200);
     }
 
     /* The windows of the train throw one patch of light after the other */
@@ -840,15 +936,38 @@ static void update_light(void) {
         if (head > middle + 60 || head + TRAIN_LENGTH < middle - 60) {
             passing = 0;
         } else {
-            u8 bright = ((FIX_INT(train.x) & 63) < 40) ? 26 : 9;
+            u8 bright = ((FIX_INT(train.x) & 63) < 40) ? 30 : 8;
             s16 x = (s16)(middle - 60 + (FIX_INT(train.x) & 127));
-            NGDynLightSetPoint(&world_light, LIGHT_TRAIN, x, 130, 50, bright, (u8)(bright - 3),
+            NGDynLightSetPoint(&world_light, LIGHT_HOUSES, x, 130, 50, bright, (u8)(bright - 3),
                                (u8)(bright >> 1), 260);
         }
     }
-    NGDynLightSetEnabled(&world_light, LIGHT_TRAIN, passing);
+    train_shines = passing;
+    if (!passing)
+        light_from_shops();
+    collect_ground_lights();
 
     light_ground();
+}
+
+/* One after the other. Cars are fast, so they have every other turn */
+void WorldLightThings(void) {
+    static u8 turn, car;
+    turn++;
+    if (turn & 1) {
+        car = !car;
+        const Car *c = &cars[car];
+        if (c->actor != NG_ACTOR_INVALID) {
+            ShadeUpdate(&car_shade[c->kind], FIX_INT(c->x), 180, !c->lane);
+            return;
+        }
+    }
+    u8 i = (u8)((turn >> 1) % (FURNITURE + 1));
+    if (i == FURNITURE) {
+        ShadeUpdate(&barrel_shade, barrels[barrel_now].x, BARREL_Y - 30, 0);
+    } else if (WorldIsNear(furniture[i].x)) {
+        ShadeUpdate(&furniture_shade[furniture[i].kind], furniture[i].x, FURNITURE_Y - 40, 0);
+    }
 }
 
 /* === All of it === */
@@ -860,8 +979,8 @@ static NGActorHandle create_far(const NGVisualAsset *asset, u8 z) {
     return a;
 }
 
-static NGActorHandle create_small(void) {
-    NGActorHandle a = NGActorCreate(&NGVisualAsset_birds);
+static NGActorHandle create_small(const NGVisualAsset *asset) {
+    NGActorHandle a = NGActorCreate(asset);
     NGActorSetAnchorPixels(a, 16, 30);
     NGActorAddToScene(a, FIX(-300), 0, 0);
     NGActorSetVisible(a, 0);
@@ -873,7 +992,7 @@ void WorldInit(void) {
     NGCameraSetScale(zoom);
     /* All layers have the sprites for the widest view from the beginning. To load all of them
      * again in the middle of a fight takes more than one VBlank */
-    NGCameraPlanScale(ZOOM_WIDEST);
+    NGCameraPlanScale(ZOOM_FAR);
     WorldSetLimits(0, STREET_LENGTH);
     WorldLookAt(160, 1);
     update_camera();
@@ -884,46 +1003,53 @@ void WorldInit(void) {
 
     create_spots();
     for (u8 i = 0; i < FURNITURE; i++) {
-        const Furniture *f = &furniture[i];
-        furniture_actor[i] = create_prop(f->asset, f->origin_x, f->origin_y, f->x, FURNITURE_Y);
+        const FurnitureKind *k = &kinds[furniture[i].kind];
+        furniture_actor[i] =
+            create_prop(k->asset, k->origin_x, k->origin_y, furniture[i].x, FURNITURE_Y);
     }
+    for (u8 i = 0; i < FURNITURE_KINDS; i++)
+        ShadeInit(&furniture_shade[i], kinds[i].material, kinds[i].palette, 0);
+    ShadeInit(&barrel_shade, &barrel_material, NGPAL_BARREL, BARREL_SHINES);
+    ShadeInit(&car_shade[CAR_CAB], &cab_material, NGPAL_CAB, CAB_SHINES);
+    ShadeInit(&car_shade[CAR_SEDAN], &sedan_material, NGPAL_SEDAN, SEDAN_SHINES);
+    ShadeInit(&car_shade[CAR_VAN], &van_material, NGPAL_VAN, VAN_SHINES);
     for (u8 i = 0; i < CARS; i++) {
         cars[i].actor = NG_ACTOR_INVALID;
         cars[i].lane = i;
         cars[i].wait = (u16)(30 + i * 70);
     }
+    static const NGVisualAsset *const people[WALKERS] = {
+        &NGVisualAsset_walker_a, &NGVisualAsset_walker_b, &NGVisualAsset_walker_c};
     for (u8 i = 0; i < WALKERS; i++) {
         Walker *w = &walkers[i];
-        w->actor = create_far(&NGVisualAsset_walkers, (u8)(Z_WALKERS + i));
-        NGActorSetAnchorPixels(w->actor, 15, 44);
+        w->actor = create_far(people[i], (u8)(Z_WALKERS + i));
+        NGActorSetAnchorPixels(w->actor, 24, 62);
         w->who = i;
-        if (i == 2)
-            NGActorSetPalette(w->actor, NGPAL_WALKERS2);
         NGActorSetHFlip(w->actor, i & 1);
         w->x = FIX(60 + i * 150);
     }
     for (u8 i = 0; i < SIGNS; i++) {
         sign_actor[i] = create_far(&NGVisualAsset_neon, Z_NEON);
-        NGActorSetFrame(sign_actor[i], (u8)(i * 2));
+        NGActorSetFrame(sign_actor[i], i);
         sign_dark[i] = 0;
     }
     /* The one of the hotel is higher up, behind the train */
     NGActorSetLayer(sign_actor[0], NG_GRAPHIC_LAYER_BACKGROUND);
     NGActorSetZ(sign_actor[0], Z_HOTEL);
     for (u8 i = 0; i < BIRDS; i++) {
-        birds[i].actor = create_small();
+        birds[i].actor = create_small(&NGVisualAsset_birds);
         birds[i].phase = (u8)(i * 3);
     }
     for (u8 i = 0; i < SKY_BIRDS; i++) {
-        NGActorHandle a = sky_birds[i].actor = create_small();
+        NGActorHandle a = sky_birds[i].actor = create_small(&NGVisualAsset_birds);
         NGActorSetLayer(a, NG_GRAPHIC_LAYER_BACKGROUND);
         NGActorSetZ(a, Z_SKY_BIRDS);
         NGActorSetScreenSpace(a, 1);
         NGActorSetScale(a, 144, 144);
         NGActorSetHFlip(a, 1);
     }
-    paper.actor = create_small();
-    rat.actor = create_small();
+    paper.actor = create_small(&NGVisualAsset_litter);
+    rat.actor = create_small(&NGVisualAsset_litter);
     NGActorSetZ(rat.actor, DepthOf(WALK_TOP));
     paper.wait = 90;
     rat.wait = 700;
@@ -935,9 +1061,9 @@ void WorldInit(void) {
     flash_frames = 0;
 
     update_light();
-    for (s16 zone = 0; zone < ZONES; zone++) {
-        light_column(zone, 0);
-        light_column(zone, 1);
+    for (u8 zone = 0; zone < ZONES; zone++) {
+        light_place(zone, 0);
+        light_place(zone, 1);
     }
 }
 

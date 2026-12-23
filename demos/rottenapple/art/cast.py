@@ -1,196 +1,247 @@
 """
-cast.py - Draws everybody into sheets, and writes down where their hands and waists are
+cast.py - Puts the drawings of everybody into sheets, and writes down which frame of a move has
+which pictures, where their hands and waists are, and how light falls on their colors
 """
 
-import sys
-from pathlib import Path
+import colorsys
+from functools import lru_cache
+from multiprocessing import Pool
 
 import numpy as np
 
-import moves_foes
-import moves_lou
-import people
-from figure import Joints
-from pixels import ASSETS, Palette, image
-from render import render, sum_normals, to_pixels, turn
+import drawings
+import sign
+from grips import GRIPS
+from light import HEAD, SRC, facing, material
+from pictures import MOVES
+from pixels import ASSETS, PALETTES, Palette, image
 
-PITCH = 7                               # Seen from a little above
-SRC = Path(__file__).resolve().parent.parent / 'src'
+FLOOR = 3                               # The lowest pixel of who stands, below the origin
+WIDEST = 192                            # What the sprites of a trimmed frame can have
+COLUMNS = 10
 
 # Frame size, and the point in it that stands on the ground
 SIZES = {'lou': ((208, 176), (104, 160)), 'razor': ((208, 176), (104, 160)),
          'slick': ((208, 176), (104, 160)), 'tank': ((224, 192), (112, 176)),
          'lord': ((384, 336), (192, 304))}
 
-# These lie on the ground, or touch it with whatever is lowest
-GROUNDED = {'roll': range(1, 5), 'elbow': [2], 'flat': range(9), 'rise': range(9), 'suplex': [4],
-            'driver': [2, 11], 'special': []}
+# The hues of what everybody wears, and is lighter in some drawings than in others: from, to
+CLOTH = {'razor': (190, 225), 'slick': (345, 12), 'tank': (38, 52), 'lord': (270, 300)}
+
+# Colors that have to be there, however small the things are
+FIXED = {'lord': [(200, 24, 32), (156, 156, 168)]}
+
+# Red dots in the purple fur, and red hands
+FUR, SKIN = (0.55, 0.35, 0.62), (1.0, 0.62, 0.48)
+REPAIRS = {'lord_dazed': FUR, 'lord_bounce': SKIN, 'lord_stand': SKIN, 'lord_rise': SKIN}
+
+# Where the head of the boss hangs together with his vest
+HEADS = {('lord_rise', 0): (50, 88, 92, 119), ('lord_swung1', 0): (144, 124, 178, 160),
+         ('lord_swung2', 0): (90, 126, 125, 160), ('lord_smash', 0): (116, 64, 150, 99),
+         ('lord_raise', 3): (102, 54, 142, 90),
+         ('lord_raise', 4): (103, 55, 143, 91),
+         ('lord_raise', 5): (112, 62, 151, 98)}
+
+STANDS = ('walk', 'raise', 'smash', 'sweep', 'wind', 'stomp', 'hurt', 'dazed', 'laugh')
 
 
-def moves(who):
-    return moves_lou.MOVES if who == 'lou' else moves_foes.moves(who)
+def middle(a):
+    ys, xs = np.nonzero(a[..., 3])
+    return (xs.min() + xs.max() + 1) / 2, (ys.min() + ys.max() + 1) / 2
 
 
-def window(model, size, origin, zoom):
-    """The part of the frame that has something in it"""
-    b = np.array(model.bounds, float)
-    view = turn('x', -PITCH)[:3, :3]
-    p, r = b[:, :3] @ view * zoom, b[:, 3] * zoom + 2
-    x0, x1 = origin[0] + (p[:, 0] - r).min(), origin[0] + (p[:, 0] + r).max()
-    y0, y1 = origin[1] - (p[:, 1] + r).max(), origin[1] - (p[:, 1] - r).min()
-    return (max(int(x0), 0), max(int(y0), 0), min(int(x1) + 1, size[0]),
-            min(int(y1) + 1, size[1]))
+def cloth(who, name):
+    """How light the cloth is in a file: the upper quarter of its pixels"""
+    lo, hi = CLOTH[who]
+    px = np.concatenate([p[p[..., 3] > 0][:, :3] for p in drawings.pictures(f'{who}_{name}')])
+    hue, value, strong = drawings.hue(px)
+    ours = strong & ((hue >= lo) & (hue <= hi) if lo < hi else (hue >= lo) | (hue <= hi))
+    return np.percentile(value[ours], 75) if ours.sum() > 100 else None
 
 
-def draw(who, name, i, p):
-    """The pixels of a frame, its grip and its share of the light"""
-    body, look, dress = people.CAST[who]
-    who = who.split('_')[0]
+@lru_cache(None)
+def gain(who, name):
+    """Some drawings are darker than the first one, and are made as light as that"""
+    if who not in CLOTH:
+        return 1.0
+    a, b = cloth(who, 'idle'), cloth(who, name)
+    return float(np.clip(a / b, 0.85, 1.45)) if a and b else 1.0
+
+
+@lru_cache(None)
+def drawing(who, name, number, angle, dx, dy, factor, wide, air):
+    """A drawing in the frame of its character, in all of its colors"""
     size, origin = SIZES[who]
-    j = Joints(body, p)
-    model = dress(j)
-    x0, y0, x1, y1 = window(model, size, origin, body.size)
-    pic = render(model, (x1 - x0, y1 - y0), (origin[0] - x0, origin[1] - y0), pitch=PITCH,
-                 zoom=body.size, samples=4)
-    part = to_pixels(pic, look.tones)
-    light = sum_normals(pic, part)
-    px = np.zeros((size[1], size[0]), np.int32)
-    px[y0:y1, x0:x1] = part
-    rows = np.nonzero(px.any(1))[0]
-    down = 0
-    if i in GROUNDED.get(name, ()):
-        down = origin[1] + 1 - rows[-1]
-        px = np.roll(px, down, 0)
-    if px[0].any() or px[-1].any() or px[:, 0].any() or px[:, -1].any():
-        print(f'{who} {name}{i} does not fit', px[0].any(), px[-1].any(), px[:, 0].any(),
-              px[:, -1].any())
-    wide = np.nonzero(px.any(0))[0]
-    if wide[-1] - wide[0] >= 192:       # The most that the sprites of a trimmed frame can have
-        print(f'{who} {name}{i} is {wide[-1] - wide[0] + 1} pixels wide')
-    if who == 'lou' and name in moves_lou.GRIPS:
-        g = moves_lou.GRIPS[name][i]
-        at = (g[0], g[1], g[2] if len(g) > 2 else 0)
-    elif who == 'lou' and name == 'swing':
-        at = (j.arm['r'][2] + j.arm['l'][2]) / 2
-    elif name == 'swung':
-        at = j.point((0, 2, 0))
-    else:                               # The waist, between hips and chest
-        at = j.point(j.hips[:3, 3] * 0.45 + j.chest[:3, 3] * 0.55)
-    x, y, _ = pic.project(at)
-    return px, (round(x + x0 - origin[0]), round(origin[1] - y - y0 - down)), light
-
-
-def job(args):
-    who, name, i, p = args
-    return draw(who, name, i, p)
+    x, y, _, _ = drawings.places()[f'{who}_{name}']
+    a = drawings.pictures(f'{who}_{name}')[number]
+    if f'{who}_{name}' in REPAIRS:
+        a = drawings.repaired(a, REPAIRS[f'{who}_{name}'])
+    if who == 'lord':
+        a = drawings.new_suit(a, HEADS.get((f'{who}_{name}', number)), name in STANDS)
+    a = drawings.lighter(a, gain(who, name))
+    if angle == 180:                    # On its canvas: it may be too tall for the frame
+        a, angle = a[::-1, ::-1], 0
+    a = drawings.put(a, size, x + dx, y + dy)
+    if who == 'lou':
+        a = drawings.smooth_cloth(a)
+    if factor != 1 or wide != 1:
+        a = drawings.grown(a, factor, origin, wide)
+    if angle:
+        a = drawings.turned(a, angle, middle(a))
+    if not air:                         # On its feet, or whatever is the lowest
+        low = np.nonzero(a[..., 3].any(1))[0][-1]
+        a = drawings.put(a, size, 0, origin[1] + FLOOR - low)
+    return a
 
 
 def frames(who):
-    """The boss has all frames with his sign twice: the text would be mirrored to one side"""
-    out = [(who, name, i, p) for name, _, _, poses in moves(who) for i, p in enumerate(poses)]
-    if who == 'lord':
-        out += [('lord_left', name, i, p) for _, name, i, p in out if p['tool'] is not None]
+    """All pictures in order: the move, its frame, the number in the run, and the pixels"""
+    out = []
+    for name, _, runs in MOVES[who]:
+        for i, r in enumerate(runs):
+            for k, (source, number, c) in enumerate(r):
+                out.append((name, i, k, drawing(who, source, number, c['angle'], c['x'], c['y'],
+                                                c['size'], c['wide'], c['air'])))
     return out
 
 
-CODE = {'lou': 'LOU', 'razor': 'RAZOR', 'slick': 'SLICK', 'tank': 'TANK', 'lord': 'LORD'}
-LEFT = 57                               # Frames before the ones for looking to the left
+def grip(who, name, i, k, a):
+    """Where somebody holds, or is held: x to the front of the feet, y up"""
+    _, (ox, oy) = SIZES[who]
+    if who == 'lou':
+        n = sum(len(r) for r in dict((m, r) for m, _, r in MOVES[who])[name][:i]) + k
+        return GRIPS[name][n] if name in GRIPS else (0, 60)
+    ys, xs = np.nonzero(a[..., 3])
+    if name == 'swung':                 # By the feet: they are at the left, above, or below
+        at = [xs < xs.min() + 14, xs < xs.min() + 14, ys < ys.min() + 14, ys > ys.max() - 14,
+              xs < xs.min() + 14][i]
+        ys, xs = ys[at], xs[at]
+    return round(float(xs.mean())) - ox, oy - round(float(ys.mean()))
 
 
-def make_one(who):
-    jobs = frames(who)
-    done = [job(a) for a in jobs]
-    size, origin = SIZES[who]
-    columns = 10
-    rows = -(-len(done) // columns)
-    sheet = np.zeros((rows * size[1], columns * size[0]), np.int32)
-    light = np.zeros((16, 3))
-    low = []
-    for n, (px, _, l) in enumerate(done):
-        y, x = n // columns * size[1], n % columns * size[0]
-        sheet[y:y + size[1], x:x + size[0]] = px
-        light += l
-        low.append(int(np.nonzero(px.any(1))[0][-1]) - origin[1])
-    image(sheet, people.CAST[who][1].palette).save(ASSETS / f'{who}.png', optimize=True)
-    np.savez(ASSETS.parent / 'build' / f'{who}.npz', grips=np.array([g for _, g, _ in done]),
-             light=light, low=np.array(low))
-    print(who, len(done), 'frames')
+# === Sheets and tables ===
+
+CODE = ('lou', 'razor', 'slick', 'tank', 'lord')
 
 
-HEAD = '''/*
- * This file is part of ProGearSDK.
- * Copyright (c) 2024-2025 ProGearSDK contributors
- * SPDX-License-Identifier: MIT
- */
-
-/* Written by art/cast.py */
-
-/* clang-format off */
-'''
-
-
-# Others of the gang wear something else, and are somebody else
+# Others of the gang wear something else, and are somebody else: hues from and to, the new hue
+# (or none), and factors for saturation and lightness
 OTHERS = {
-    'razor': Palette('razor2', line='140c1c', skin='301c1c 644030 a47048 d8a878',
-                     hair='1c5834 30b058 98f088', denim='3c1c2c 743448 b06070',
-                     black='242030 44404c 706c7c', white='e8e4e0'),
-    'slick': Palette('slick2', line='140c1c', skin='583034 9c5c4c d49470 f8cca4',
-                     suit='182c5c 2850a0 508ce0', white='807c94 c8c4d0 fcf8f0', hair='602c18 a05828',
-                     gold='a87018 f8c848'),
-    'tank': Palette('tank2', line='140c1c', skin='2c1c1c 603c30 986444 c89464',
-                    shirt='342044 684084 a470c0', pants='30303c 505468 7c84a0', beard='1c1418 403038',
-                    white='e8e0d0'),
+    'razor': [(300, 345, 128, 0.9, 0.95), (190, 225, 352, 0.95, 0.9), (0, 50, None, 1.0, 0.82)],
+    'slick': [(335, 12, 222, 0.95, 1.05), (13, 45, None, 0.8, 1.45)],
+    'tank': [(37, 58, 285, 0.62, 0.95), (345, 12, 95, 0.8, 0.9), (13, 36, None, 1.0, 0.72)],
 }
 
 
-def material(palette, light, name, specular=8):
-    """For NGDynLight: the colors as they are, and where they face"""
-    lines = [f'const NGDynLightMaterial {name} = {{', f'    .palette = NGPAL_{palette.name.upper()},',
-             '    .bucket_count = 15,', f'    .specular = {specular},', '    .buckets = {']
-    for i in range(1, 16):
-        color = palette.colors[i] if i < len(palette.colors) else (0, 0, 0)
-        n = light[i]
-        n = n / max(np.linalg.norm(n), 1e-6) if np.linalg.norm(n) > 1 else np.zeros(3)
-        r, g, b = (v >> 3 for v in color)
-        x, y, z = (int(round(v * 126)) for v in (n[0], -n[1], n[2]))
-        lines.append(f'        {{{r}, {g}, {b}, {x}, {y}, {z}}},')
-    return '\n'.join(lines + ['    },', '};', ''])
+def other(colors, rules):
+    """The same person in other clothes"""
+    out = []
+    for r, g, b in colors:
+        h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+        for lo, hi, hue, more, light in rules:
+            at = h * 360
+            if s > 0.16 and ((lo <= at <= hi) if lo < hi else (at >= lo or at <= hi)):
+                h = h if hue is None else hue / 360
+                s, l = min(s * more, 1), min(l * light, 0.93)
+                break
+        out.append(tuple(round(v * 31) * 255 // 31 for v in colorsys.hls_to_rgb(h, l, s)))
+    return out
 
 
-def tables():
-    """Numbers of the frames, where to hold them, and how light falls on them"""
+def make_one(who):
+    size, origin = SIZES[who]
+    pictures = frames(who)
+    fixed = FIXED.get(who, [])
+    rgba = [a for _, _, _, a in pictures]
+    if who == 'lord':                   # The signs are painted anew, so that one can read them
+        found = [sign.find(a) for a in rgba]
+        plain = [a if s is None else sign.without(a, s) for a, s in zip(rgba, found)]
+    else:
+        found, plain = [None] * len(rgba), rgba
+    colors = drawings.find_colors(plain, 15 - len(fixed))
+    colors = np.array(sorted([*map(tuple, colors), *fixed], key=lambda c: drawings.lab(c)[..., 0]))
+    red = colors.tolist().index(list(fixed[0])) if fixed else None
+    cells = [drawings.to_colors(a, colors, () if s or red is None else (red,))
+             for a, s in zip(rgba, found)]
+    left = []                           # What has a sign, for looking to the left
+    if who == 'lord':
+        paint = sign.Paint(colors, red)
+        for n, s in enumerate(found):
+            if s:
+                left.append(n)
+                cells.append(paint(cells[n], s, True))
+                cells[n] = paint(cells[n], s, False)
+    points, low = [], []
+    for (name, i, k, a), px in zip(pictures, cells):
+        points.append(grip(who, name, i, k, a))
+        low.append(int(np.nonzero(px.any(1))[0][-1]) - origin[1])
+        wide = np.nonzero(px.any(0))[0]
+        if wide[-1] - wide[0] >= WIDEST:
+            print(f'    {who} {name}{i}.{k} is {wide[-1] - wide[0] + 1} pixels wide')
+    rows = -(-len(cells) // COLUMNS)
+    sheet = np.zeros((rows * size[1], COLUMNS * size[0]), np.uint8)
+    for n, px in enumerate(cells):
+        y, x = n // COLUMNS * size[1], n % COLUMNS * size[0]
+        sheet[y:y + size[1], x:x + size[0]] = px
+    p = Palette.of(who, colors)
+    image(sheet, p).save(ASSETS / f'{who}.png', optimize=True)
+    out = dict(palette=p, facing=facing(cells, colors, 6), points=points, low=low, left=left)
+    if who in OTHERS:
+        out['other'] = Palette.of(who + '2', other(colors, OTHERS[who]))
+    print(f'    {who}: {len(cells)} pictures')
+    return out
+
+
+def rows(items, count):
+    return ['    ' + ', '.join(items[i:i + count]) + ',' for i in range(0, len(items), count)]
+
+
+def runs(who):
+    """For each frame its first picture, their number, and how long each is shown"""
+    out, first = [], 0
+    for _, ticks, moves in MOVES[who]:
+        for t, r in zip(ticks, moves):
+            out.append(f'{{{first}, {len(r)}, {max(1, -(-t // len(r)))}}}')
+            first += len(r)
+    return out
+
+
+def tables(results):
+    """Numbers of the frames, their pictures, where to hold them, and how light falls on them"""
     h = [HEAD, '#ifndef CAST_DATA_H', '#define CAST_DATA_H', '', '#include <dynlight.h>', '']
     for who, prefix in (('lou', 'LOU'), ('razor', 'FOE')):
         n = 0
         h.append('enum {')
-        for name, _, _, poses in moves(who):
+        for name, _, moves in MOVES[who]:
             h.append(f'    {prefix}_{name.upper()} = {n},')
-            h.append(f'    {prefix}_{name.upper()}_COUNT = {len(poses)},')
-            n += len(poses)
+            h.append(f'    {prefix}_{name.upper()}_COUNT = {len(moves)},')
+            n += len(moves)
         h += [f'    {prefix}_FRAMES = {n},', '};', '']
-    h += ['/* A point of a frame, from the feet: x to the front, y up. What holds or is held */',
+    h += ['/* A frame of a move is a run of pictures, and the last one stays */',
+          'typedef struct {', '    u16 picture;', '    u8 count;',
+          '    u8 ticks; /* How long each of them is shown */', '} FrameRun;', '',
+          '/* A point of a picture, from the feet: x to the front, y up. What holds or is held */',
           'typedef struct {', '    s16 x, y;', '    s16 low; /* The lowest pixel, below the feet */',
-          '} FramePoint;', '']
+          '} FramePoint;', '',
+          '/* The sign of the boss has text on it. This is what its picture is when he looks to the',
+          ' * left, or 0 */', 'extern const u16 lord_left[];', '']
     c = [HEAD, '#include "cast_data.h"', '', '#include <progear_assets.h>', '']
-    for who, name in CODE.items():
-        d = np.load(ASSETS.parent / 'build' / f'{who}.npz')
-        h.append(f'extern const FramePoint {who}_points[];')
-        h.append(f'extern const NGDynLightMaterial {who}_material;')
-        c.append(f'const FramePoint {who}_points[] = {{')
-        points = [f'{{{x}, {y}, {low}}}' for (x, y), low in zip(d['grips'], d['low'])]
-        for i in range(0, len(points), 6):
-            c.append('    ' + ', '.join(points[i:i + 6]) + ',')
-        c += ['};', '']
-        c.append(material(people.CAST[who][1].palette, d['light'], f'{who}_material'))
-        if who in OTHERS:
+    for who in CODE:
+        d = results[who]
+        h += [f'extern const FrameRun {who}_runs[];', f'extern const FramePoint {who}_points[];',
+              f'extern const NGDynLightMaterial {who}_material;']
+        c += [f'const FrameRun {who}_runs[] = {{', *rows(runs(who), 7), '};', '']
+        c += [f'const FramePoint {who}_points[] = {{',
+              *rows([f'{{{x}, {y}, {low}}}' for (x, y), low in zip(d['points'], d['low'])], 6),
+              '};', '']
+        c.append(material(d['palette'], d['facing'], f'{who}_material'))
+        if 'other' in d:
             h.append(f'extern const NGDynLightMaterial {who}2_material;')
-            c.append(material(OTHERS[who], d['light'], f'{who}2_material'))
-    # The pavement: it faces up and to the viewer. Darker things face away
-    from city import GROUND
-    light = np.zeros((16, 3))
-    light[1:] = (0, 90, 80)
-    h.append('extern const NGDynLightMaterial ground_material;')
-    c.append(material(GROUND, light, 'ground_material', 4))
+            c.append(material(d['other'], d['facing'], f'{who}2_material'))
+    count, left = len(results['lord']['points']), results['lord']['left']
+    c += ['const u16 lord_left[] = {',
+          *rows([str(count + left.index(n)) if n in left else '0' for n in range(count)], 16),
+          '};', '']
     h += ['', '#endif', '/* clang-format on */', '']
     c += ['/* clang-format on */', '']
     SRC.mkdir(exist_ok=True)
@@ -198,12 +249,15 @@ def tables():
     (SRC / 'cast_data.c').write_text('\n'.join(c))
 
 
-def make(names=tuple(CODE)):
-    (ASSETS.parent / 'build').mkdir(exist_ok=True)
-    for who in names:
-        make_one(who)
-    tables()
+def make():
+    with Pool() as pool:
+        results = dict(zip(CODE, pool.map(make_one, CODE, chunksize=1)))
+    for r in results.values():
+        for p in (r['palette'], r.get('other')):
+            if p:
+                PALETTES[p.name] = p
+    tables(results)
 
 
 if __name__ == '__main__':
-    make(sys.argv[1:] or tuple(CODE))
+    make()

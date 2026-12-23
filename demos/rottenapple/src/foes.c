@@ -434,7 +434,8 @@ static u8 walk_to(Foe *foe, s16 x, s16 y) {
     if (f->state != ST_WALK)
         FighterSetState(f, ST_WALK);
     FighterAnimate(f, FOE_WALK, FOE_WALK_COUNT, t->walk_ticks);
-    if (back) /* Without turning around */
+    f->backwards = back; /* Without turning around */
+    if (back)
         f->frame = (u8)(FOE_WALK + FOE_WALK_COUNT - 1 - f->step);
     return 0;
 }

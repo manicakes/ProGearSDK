@@ -168,7 +168,7 @@ ProGearSDK/
 ├── demos/
 │   ├── showcase/         # Feature demo
 │   ├── tidebreaker/      # One-scene game that uses every feature; art/ draws its assets
-│   ├── rottenapple/      # Beat 'em up with large characters; art/ draws its assets
+│   ├── rottenapple/      # Beat 'em up with large characters; art/ makes its assets from drawings
 │   ├── template/         # Starter template
 │   └── hal-template/     # Starter template without the engine
 ├── mk/                   # Shared build rules

@@ -13,8 +13,11 @@
 
 #define GRAVITY FIX(0.36)
 
+#define NO_FRAME 0xFF /* The run of pictures begins again */
+
 const Body bodies[KINDS] = {
     [KIND_LOU] = {&NGVisualAsset_lou,
+                  lou_runs,
                   lou_points,
                   {&lou_material, &lou_material},
                   104,
@@ -26,6 +29,7 @@ const Body bodies[KINDS] = {
                   120,
                   100},
     [KIND_RAZOR] = {&NGVisualAsset_razor,
+                    razor_runs,
                     razor_points,
                     {&razor_material, &razor2_material},
                     104,
@@ -37,6 +41,7 @@ const Body bodies[KINDS] = {
                     56,
                     46},
     [KIND_SLICK] = {&NGVisualAsset_slick,
+                    slick_runs,
                     slick_points,
                     {&slick_material, &slick2_material},
                     104,
@@ -48,6 +53,7 @@ const Body bodies[KINDS] = {
                     46,
                     38},
     [KIND_TANK] = {&NGVisualAsset_tank,
+                   tank_runs,
                    tank_points,
                    {&tank_material, &tank2_material},
                    112,
@@ -59,6 +65,7 @@ const Body bodies[KINDS] = {
                    112,
                    76},
     [KIND_LORD] = {&NGVisualAsset_lord,
+                   lord_runs,
                    lord_points,
                    {&lord_material, &lord_material},
                    192,
@@ -120,6 +127,8 @@ void FighterSetState(Fighter *f, State state) {
     f->step = f->ticks = 0;
     f->timer = 0;
     f->landed = 0;
+    f->run_frame = NO_FRAME;
+    f->backwards = 0;
 }
 
 void FighterShow(Fighter *f, u8 frame) {
@@ -208,7 +217,7 @@ u8 FighterUpdateFall(Fighter *f) {
     f->h += f->vh;
     f->vh -= GRAVITY;
     /* Until the lowest point of the picture is on the ground */
-    fixed ground = FIX(f->body->points[f->frame].low);
+    fixed ground = FIX(f->body->points[FighterPicture(f)].low);
     if (ground > 0)
         ground = 0;
     if (f->h > ground || f->vh > 0)
@@ -235,26 +244,43 @@ u8 FighterUpdateFall(Fighter *f) {
 
 /* === Picture === */
 
-/* The boss carries a sign with text. These frames exist a second time for looking to
- * the left, or it would be mirrored */
-#define SIGN_FRAMES 25 /* The first ones: standing, walking and attacks */
-#define SIGN_LEFT   FOE_FRAMES
+/* The game counts in frames of a move, and each of them is a run of pictures. The last one
+ * stays for as long as the frame does */
+u16 FighterPicture(const Fighter *f) {
+    const FrameRun *r = &f->body->runs[f->frame];
+    if (f->run_frame != f->frame)
+        return (u16)(f->backwards ? r->picture + r->count - 1 : r->picture);
+    return (u16)(r->picture + (f->backwards ? r->count - 1 - f->run : f->run));
+}
 
-static u8 picture_of(const Fighter *f) {
-    if (f->kind != KIND_LORD || !f->left)
-        return f->frame;
-    if (f->frame < SIGN_FRAMES)
-        return (u8)(f->frame + SIGN_LEFT);
-    if (f->frame >= FOE_TAUNT)
-        return (u8)(f->frame - FOE_TAUNT + SIGN_LEFT + SIGN_FRAMES);
-    return f->frame;
+static void next_picture(Fighter *f) {
+    const FrameRun *r = &f->body->runs[f->frame];
+    if (f->run_frame != f->frame) {
+        f->run_frame = f->frame;
+        f->run = 0;
+        f->run_wait = r->ticks;
+    } else if (f->run + 1 < r->count && --f->run_wait == 0) {
+        f->run++;
+        f->run_wait = r->ticks;
+    }
+}
+
+void FighterHoldPicture(Fighter *f) {
+    f->run_frame = f->frame;
+    f->run = 0;
+    f->run_wait = 0xFF;
 }
 
 void FighterDraw(Fighter *f) {
     if (f->state == ST_GONE)
         return;
     NGActorSetVisible(f->actor, f->visible);
-    NGActorSetFrame(f->actor, picture_of(f));
+    next_picture(f);
+    u16 picture = FighterPicture(f);
+    /* The boss carries a sign with text, which would be mirrored when he looks to the left */
+    if (f->kind == KIND_LORD && f->left && lord_left[picture])
+        picture = lord_left[picture];
+    NGActorSetFrame(f->actor, picture);
     NGActorSetHFlip(f->actor, f->left);
     NGActorSetPos(f->actor, f->x, f->y - f->h);
     u8 z = DepthOf(FighterY(f));

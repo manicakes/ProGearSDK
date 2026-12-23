@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
 """
-make_art.py - Draws every picture and sound of the demo into assets/
+make_art.py - Makes every picture and sound of the demo in assets/
 
-The results are in the repository, so this is only needed after changing something here.
-It needs numpy, numba, Pillow and PyYAML:
+The pictures come from the drawings in drawn/. The results are in the repository, so this is only
+needed after changing something here. It needs numpy, Pillow and PyYAML:
 
-    python3 art/make_art.py             # Everything, in about three minutes
-    python3 art/make_art.py city sound  # Only these modules
+    python3 art/make_art.py               # Everything, in about a minute
+    python3 art/make_art.py street sound  # Only these modules
 """
 
 import sys
 
 import cast
-import city
 import effects
 import lettering
 import sound
+import street
 import things
 from pixels import write_palettes
 
-MODULES = {m.__name__: m for m in (sound, city, things, effects, lettering, cast)}
+MODULES = {m.__name__: m for m in (sound, street, things, effects, lettering, cast)}
 
 
 def main():
     for name in sys.argv[1:] or MODULES:
         print(name)
         MODULES[name].make()
-    write_palettes()
+    write_palettes(every=not sys.argv[1:])
 
 
 if __name__ == '__main__':

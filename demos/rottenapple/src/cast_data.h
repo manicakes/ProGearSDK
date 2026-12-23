@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Written by art/cast.py */
+/* Written by art/make_art.py */
 
 /* clang-format off */
 
@@ -107,26 +107,41 @@ enum {
     FOE_FRAMES = 57,
 };
 
-/* A point of a frame, from the feet: x to the front, y up. What holds or is held */
+/* A frame of a move is a run of pictures, and the last one stays */
+typedef struct {
+    u16 picture;
+    u8 count;
+    u8 ticks; /* How long each of them is shown */
+} FrameRun;
+
+/* A point of a picture, from the feet: x to the front, y up. What holds or is held */
 typedef struct {
     s16 x, y;
     s16 low; /* The lowest pixel, below the feet */
 } FramePoint;
 
+/* The sign of the boss has text on it. This is what its picture is when he looks to the
+ * left, or 0 */
+extern const u16 lord_left[];
+
+extern const FrameRun lou_runs[];
 extern const FramePoint lou_points[];
 extern const NGDynLightMaterial lou_material;
+extern const FrameRun razor_runs[];
 extern const FramePoint razor_points[];
 extern const NGDynLightMaterial razor_material;
 extern const NGDynLightMaterial razor2_material;
+extern const FrameRun slick_runs[];
 extern const FramePoint slick_points[];
 extern const NGDynLightMaterial slick_material;
 extern const NGDynLightMaterial slick2_material;
+extern const FrameRun tank_runs[];
 extern const FramePoint tank_points[];
 extern const NGDynLightMaterial tank_material;
 extern const NGDynLightMaterial tank2_material;
+extern const FrameRun lord_runs[];
 extern const FramePoint lord_points[];
 extern const NGDynLightMaterial lord_material;
-extern const NGDynLightMaterial ground_material;
 
 #endif
 /* clang-format on */

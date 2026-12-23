@@ -44,6 +44,15 @@ class Palette:
             raise ValueError(f'{name}: {len(self.colors) - 1} colors')
         PALETTES[name] = self
 
+    @classmethod
+    def of(cls, name, colors):
+        """From a list of colors"""
+        p = cls(name)
+        p.colors += [tuple(int(v) >> 3 << 3 | int(v) >> 5 for v in c) for c in colors]
+        if len(p.colors) > 16:
+            raise ValueError(f'{name}: {len(colors)} colors')
+        return p
+
     def __getattr__(self, name):
         try:
             return self.__dict__['ramps'][name]
@@ -90,55 +99,12 @@ def save_indexed(name, indexes, palette):
     out.save(ASSETS / f'{name}.png', optimize=True, bits=4)
 
 
-def write_palettes():
-    lines = ['# Written by art/make_art.py', 'palettes:']
-    lines += [p.yaml() for p in PALETTES.values()]
-    (ASSETS / 'palettes.yaml').write_text('\n'.join(lines) + '\n')
-
-
-def noise(shape, cells, seed, octaves=4, wrap=(False, False), gain=0.5):
-    """Fractal value noise from 0 to 1. `cells` (y, x) are the cells of the first octave,
-    and `wrap` makes the edges fit together."""
-    rng = np.random.default_rng(seed)
-    h, w = shape
-    total, weight, norm = np.zeros(shape), 1.0, 0.0
-    cy, cx = cells
-    for _ in range(octaves):
-        grid = rng.random((cy + 1, cx + 1))
-        if wrap[0]:
-            grid[-1] = grid[0]
-        if wrap[1]:
-            grid[:, -1] = grid[:, 0]
-        y, x = np.arange(h) * cy / h, np.arange(w) * cx / w
-        y0, x0 = y.astype(int), x.astype(int)
-        fy, fx = y - y0, x - x0
-        fy, fx = fy * fy * (3 - 2 * fy), fx * fx * (3 - 2 * fx)
-        a = grid[np.ix_(y0, x0)] * (1 - fx) + grid[np.ix_(y0, x0 + 1)] * fx
-        b = grid[np.ix_(y0 + 1, x0)] * (1 - fx) + grid[np.ix_(y0 + 1, x0 + 1)] * fx
-        total += weight * (a * (1 - fy)[:, None] + b * fy[:, None])
-        norm += weight
-        weight *= gain
-        cy, cx = cy * 2, cx * 2
-    return total / norm
-
-
-def steps(values, thresholds, indexes):
-    """Values as flat color steps: indexes[0] below the first threshold, and so on"""
-    return np.asarray(indexes)[np.digitize(values, thresholds)]
-
-
-def majority(indexes, iterations=1):
-    """Give pixels that differ from most of their eight neighbors the color of these"""
-    out = np.asarray(indexes).copy()
-    for _ in range(iterations):
-        p = np.pad(out, 1, mode='edge')
-        around = np.stack([p[1 + dy:p.shape[0] - 1 + dy, 1 + dx:p.shape[1] - 1 + dx]
-                           for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dy or dx])
-        same = (around == out).sum(0)
-        best, count = out.copy(), np.zeros(out.shape, int)
-        for v in np.unique(out):
-            c = (around == v).sum(0)
-            best = np.where(c > count, v, best)
-            count = np.maximum(c, count)
-        out = np.where((same <= 1) & (count >= 5), best, out)
-    return out
+def write_palettes(every):
+    """All of them, or only the new ones into those that are there"""
+    path = ASSETS / 'palettes.yaml'
+    lines = {}
+    if not every:
+        for line in path.read_text().splitlines()[2:]:
+            lines[line.split(':')[0].strip()] = line
+    lines |= {p.name: p.yaml() for p in PALETTES.values()}
+    path.write_text('\n'.join(['# Written by art/make_art.py', 'palettes:', *lines.values()]) + '\n')

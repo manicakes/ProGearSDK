@@ -77,7 +77,8 @@ typedef struct {
 /* How somebody is built */
 typedef struct {
     const NGVisualAsset *asset;
-    const FramePoint *points;
+    const FrameRun *runs;     /* For each frame */
+    const FramePoint *points; /* For each picture */
     const NGDynLightMaterial *materials[2];
     s16 origin_x, origin_y; /* The point of the frames that is on the ground */
     u16 size;               /* 256 is Lou */
@@ -98,6 +99,9 @@ typedef struct {
     u8 left; /* Looks to the left */
     u8 frame;
     u8 step, ticks; /* Of an animation */
+    /* The pictures of the frame: which one, and how long it stays */
+    u8 run_frame, run, run_wait;
+    u8 backwards;
     u16 timer;
     const Attack *attack;
     u8 landed; /* The attack has hit somebody */
@@ -135,6 +139,10 @@ void FighterLaunch(Fighter *f, fixed vx, fixed vh);
 /** Returns 1 when the ground stops the fall for good. */
 u8 FighterUpdateFall(Fighter *f);
 
+/** The picture that shows now. */
+u16 FighterPicture(const Fighter *f);
+/** Stay with the first picture of the frame. */
+void FighterHoldPicture(Fighter *f);
 void FighterDraw(Fighter *f);
 void FighterUpdateLight(Fighter *f);
 

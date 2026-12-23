@@ -595,4 +595,6 @@ void HeroUpdate(void) {
         f->y = FIX(WALK_BOTTOM);
     f->visible = !(f->safe > 40 && (game.frame & 2)); /* He is back, and nothing can hit him */
     FighterDraw(f);
+    if (hero.victim) /* They follow his hands from picture to picture */
+        GrapplePlaceVictim();
 }

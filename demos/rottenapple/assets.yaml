@@ -1,4 +1,4 @@
-# Rotten Apple: everything here is drawn and synthesized by art/make_art.py
+# Rotten Apple: art/make_art.py makes everything here, out of the drawings in art/drawn
 
 game:
   title: "ROTTEN APPLE"
@@ -16,53 +16,56 @@ visual_assets:
   - { name: shadow, source: assets/shadow.png, frame_size: [96, 16], palette: shadow, trim: true }
 
   # --- The city ---
-  - { name: block, source: assets/block.png, mode: highcolor, max_palettes: 40, dither: false }
-  - { name: lot, source: assets/lot.png, mode: highcolor, max_palettes: 16, dither: false }
-  - { name: train, source: assets/train.png, mode: highcolor, max_palettes: 10, dither: false }
-  - { name: skyline, source: assets/skyline.png, mode: highcolor, max_palettes: 6, dither: false }
+  - { name: block, source: assets/block.png, mode: highcolor, max_palettes: 60, dither: false }
+  - { name: lot, source: assets/lot.png, mode: highcolor, max_palettes: 22, dither: false }
+  - { name: train, source: assets/train.png, mode: highcolor, max_palettes: 14, dither: false }
+  - { name: skyline, source: assets/skyline.png, mode: highcolor, max_palettes: 12, dither: false }
   - { name: clouds, source: assets/clouds.png, palette: clouds }
   - { name: ground, source: assets/ground.png, palette: ground }
-  - { name: neon, source: assets/neon.png, frame_size: [48, 64], palette: neon, trim: true }
+  - { name: neon, source: assets/neon.png, frame_size: [32, 64], palette: neon, trim: true }
 
   # --- What moves in it ---
   - { name: cab, source: assets/cab.png, frame_size: [160, 64], palette: cab, trim: true }
   - { name: sedan, source: assets/sedan.png, frame_size: [160, 64], palette: sedan, trim: true }
   - { name: van, source: assets/van.png, frame_size: [160, 96], palette: van, trim: true }
-  - { name: walkers, source: assets/walkers.png, frame_size: [32, 48], palette: walkers, trim: true }
-  - { name: birds, source: assets/birds.png, frame_size: [32, 32], palette: bird, trim: true }
+  - { name: walker_a, source: assets/walker_a.png, frame_size: [48, 64], palette: walker_a, trim: true }
+  - { name: walker_b, source: assets/walker_b.png, frame_size: [48, 64], palette: walker_b, trim: true }
+  - { name: walker_c, source: assets/walker_c.png, frame_size: [48, 64], palette: walker_c, trim: true }
+  - { name: birds, source: assets/birds.png, frame_size: [32, 32], palette: birds, trim: true }
+  - { name: litter, source: assets/litter.png, frame_size: [32, 32], palette: litter, trim: true }
   - name: steam
     source: assets/steam.png
-    frame_size: [48, 96]
+    frame_size: [64, 96]
     palette: steam
     trim: true
     animations:
       rise: { frames: [0-7], speed: 5, loop: true }
   - name: fire
     source: assets/fire.png
-    frame_size: [32, 48]
+    frame_size: [48, 64]
     palette: fire
     trim: true
     animations:
       burn: { frames: [0-7], speed: 4, loop: true }
 
   # --- What stands on the pavement ---
-  - { name: hydrant, source: assets/hydrant.png, palette: street }
-  - { name: can, source: assets/can.png, frame_size: [64, 64], palette: street, trim: true }
-  - { name: barrel, source: assets/barrel.png, palette: street, trim: true, frame_size: [48, 64] }
-  - { name: booth, source: assets/booth.png, palette: street }
-  - { name: mailbox, source: assets/mailbox.png, palette: street }
-  - { name: sacks, source: assets/sacks.png, palette: street }
-  - { name: post, source: assets/post.png, palette: street }
-  - { name: lamp, source: assets/lamp.png, palette: street }
-  - { name: sign, source: assets/sign.png, frame_size: [128, 48], palette: lord, trim: true }
+  - { name: hydrant, source: assets/hydrant.png, palette: hydrant }
+  - { name: can, source: assets/can.png, frame_size: [48, 64], palette: can, trim: true }
+  - { name: barrel, source: assets/barrel.png, palette: barrel }
+  - { name: booth, source: assets/booth.png, palette: booth }
+  - { name: mailbox, source: assets/mailbox.png, palette: mailbox }
+  - { name: sacks, source: assets/sacks.png, palette: sacks }
+  - { name: post, source: assets/post.png, palette: lamp, frame_size: [48, 112], trim: true }
+  - { name: lamp, source: assets/lamp.png, palette: lamp, frame_size: [96, 48], trim: true }
+  - { name: sign, source: assets/sign.png, frame_size: [128, 48], palette: sign, trim: true }
   - { name: food, source: assets/food.png, frame_size: [32, 32], palette: food, trim: true }
 
   # --- Effects ---
-  - { name: sparks, source: assets/sparks.png, frame_size: [16, 16], palette: hit }
+  - { name: sparks, source: assets/sparks.png, frame_size: [16, 16], palette: sparks }
   - name: hits
     source: assets/hits.png
     frame_size: [64, 64]
-    palette: hit
+    palette: hits
     trim: true
     animations:
       light: { frames: [0-3], speed: 2, loop: false }
@@ -71,14 +74,14 @@ visual_assets:
   - name: wave
     source: assets/wave.png
     frame_size: [128, 48]
-    palette: hit
+    palette: wave
     trim: true
     animations:
       spread: { frames: [0-4], speed: 4, loop: false }
   - name: dust
     source: assets/dust.png
     frame_size: [32, 32]
-    palette: hit
+    palette: dust
     trim: true
     animations:
       puff: { frames: [0-4], speed: 4, loop: false }
@@ -86,7 +89,7 @@ visual_assets:
   # --- Lettering ---
   - { name: title, source: assets/title.png, palette: title }
   - { name: letters, source: assets/letters.png, frame_size: [16, 32], palette: letters }
-  - { name: letters_cold, source: assets/letters_cold.png, frame_size: [16, 32], palette: letters }
+  - { name: letters_cold, source: assets/letters_cold.png, frame_size: [16, 32], palette: letters_cold }
 
 tilemaps:
   - { name: ground, source: assets/ground.tmx, layer: "ground", tileset: ground }

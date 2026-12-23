@@ -268,7 +268,7 @@ static void look_at_fight(void) {
     }
     if (game.act == ACT_BOSS_INTRO) {
         WorldLookAt(1900, 0);
-        WorldSetZoom(214, 1);
+        WorldSetZoom(ZOOM_FAR, 1);
         return;
     }
     /* Between Lou and those around him */
@@ -304,9 +304,9 @@ static void look_at_fight(void) {
     s16 spread = (s16)(high - low);
     u16 scale = NG_CAM_SCALE_100;
     if (boss)
-        scale = spread > 150 ? 212 : 226;
+        scale = ZOOM_FAR; /* All of him, and his sign */
     else if (spread > 180)
-        scale = 232;
+        scale = ZOOM_FIGHT;
     /* No nervous changes */
     static u16 last_scale = NG_CAM_SCALE_100;
     static u8 wait;
@@ -359,6 +359,16 @@ static void light_fighters(void) {
     }
 }
 
+/* What stands around does not move, and so its light may be late */
+static void light_things(void) {
+    if (!(game.frame & 1))
+        return;
+    if (game.frame & 6)
+        WorldLightThings();
+    else
+        StageLightThings();
+}
+
 static void update_game(void) {
     game.frame++;
     update_act();
@@ -369,6 +379,7 @@ static void update_game(void) {
     NGProfileBegin(ZONE_ACTION, "ACTION");
     update_action();
     light_fighters();
+    light_things();
     StageUpdateThings();
     EffectsUpdate();
     NGProfileEnd(ZONE_ACTION);

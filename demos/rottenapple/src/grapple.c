@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Lou has got hold of somebody. For each frame of his there is one of theirs, and in both
- * the point where they touch: the generator writes down where his hands and their waist
- * are. Because all of them have these frames, the boss flies like anybody else. */
+/* Lou has got hold of somebody. For each frame of his there is one of theirs, and in the
+ * pictures of both there is the point where they touch: the generator writes down where his
+ * hands and their waist are. Because all of them have these frames, the boss flies like anybody else. */
 
 #include "effects.h"
 #include "game_hud.h"
@@ -87,7 +87,7 @@ static s16 arm_length(const Fighter *v) {
     return (s16)(30 + ((12 * v->body->size) >> 8));
 }
 
-static void place_victim(void) {
+void GrapplePlaceVictim(void) {
     if (!hero.victim)
         return;
     Fighter *f = &hero.f, *v = &hero.victim->f;
@@ -97,13 +97,16 @@ static void place_victim(void) {
     v->frame = g->frame;
     v->in_front = (g->flags & FRONT) ? 1 : -1;
     v->y = f->y;
+    const FramePoint *his = &lou_points[FighterPicture(f)];
     if (g->flags & STAND) {
         s16 x = g->frame == FOE_FLAT ? (s16)((36 * v->body->size) >> 8) : arm_length(v);
-        v->x = f->x + Ahead(f, FIX(x));
+        v->x = f->x + Ahead(f, FIX(x + his->x));
         v->h = 0;
         return;
     }
-    const FramePoint *his = &lou_points[f->frame], *theirs = &v->body->points[g->frame];
+    if (g->flags & FLOOR)
+        FighterHoldPicture(v);
+    const FramePoint *theirs = &v->body->points[FighterPicture(v)];
     s16 x = (s16)(his->x + (same ? -theirs->x : theirs->x));
     s16 h = (s16)(his->y - theirs->y);
     v->x = f->x + Ahead(f, FIX(x));
@@ -115,7 +118,7 @@ static void place_victim(void) {
 
 static void show(u8 frame) {
     hero.f.frame = frame;
-    place_victim();
+    GrapplePlaceVictim();
 }
 
 /* === Getting hold of somebody === */
@@ -236,7 +239,7 @@ static void update_hold(void) {
 static u8 advance(const u8 *ticks, u8 first) {
     Fighter *f = &hero.f;
     if (++f->ticks < ticks[f->step]) {
-        place_victim();
+        GrapplePlaceVictim();
         return 0;
     }
     f->ticks = 0;
@@ -359,7 +362,7 @@ static void update_driver(void) {
             return;
         f->vh = FIX(8.4);
         f->timer = 0;
-        WorldSetZoom(208, 5);
+        WorldSetZoom(ZOOM_FAR, 5);
         EffectDust(f->x, f->y);
         NGSfxPlayPan(NGSFX_HYA, WorldPan(f->x));
         return;

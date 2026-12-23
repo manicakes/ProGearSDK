@@ -4,7 +4,7 @@ A beat 'em up in the New York of the eighties. Lou is the super of number 418, N
 Avenue. The new landlord wants everybody out by tonight and has sent his boys to ask, so
 Lou takes out the garbage.
 
-![The title, a critical hit while a train passes, parrying the Landlord, and his piledriver](screenshots.png)
+![The title, a piledriver that hits three, somebody swung around by the feet, and the Landlord](screenshots.png)
 
 One street with three fights, a boss more than half again as tall as everybody else, and an
 ending. It takes about four minutes.
@@ -60,12 +60,12 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 | On screen | How |
 |---|---|
-| Fighters of 100 to 160 pixels. Lou has 106 frames, the others 57 each | Actors with trimmed frames |
-| Everybody is lit by the lamp, the burning barrel, headlights and the train | `dynlight.h` works out a palette for each one from the directions of their surfaces |
-| The pavement is lit too | `NGTilemapSetZonePalettes`: a palette for each 32 pixels, mixed from tables |
-| The camera goes up with a piledriver, and steps back when a fight spreads out | Hardware shrinking, `NGCameraSetScale` every third frame |
+| Fighters of 105 to 125 pixels, and a boss of nearly 190 with his stop sign. Lou has 216 frames, the others about 110 each | Actors with trimmed frames. A table says how long each one shows, and which one hits |
+| A night street that lights everybody: lamp, burning barrel, headlights, the windows of the train, and the colors of the shops one walks past | `dynlight.h` works out a palette for each person from the directions of their surfaces |
+| Cars, trash cans, the mailbox and the booth catch the same light | `shade.c`: the same for things, one of them in each frame |
+| The pavement is lit too | `NGTilemapSetZonePalettes`: a palette for every 16 pixels and two rows of them, mixed from tables |
+| The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetScale` every third frame |
 | Clouds, skyline, houses, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
-| Dusk behind the clouds | `NGRasterAddBackdrop` |
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
 | Taxis, vans, people on the other side, steam, neon, a newspaper, a rat | Actors that go around for ever. There are never more than 84 |
 | Impacts | Some frames of standstill, a flash of light, and slow motion for the big ones |
@@ -74,16 +74,22 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 ## The budget
 
-With three opponents on the screen, about one frame in ten comes late, in the boss fight a
-few less. A line of the picture can show 96 sprites, and when four people stand next to each
-other in front of a van, that is where it ends: for some frames a piece of a lamp post or of
-the text goes missing.
+In a fight about one frame in eight comes late, against the boss one in ten. A line of the
+picture can show 96 sprites, and when four people stand next to each other in front of a van,
+that is where it ends: in about one frame of twelve a piece of a lamp post or of the text goes
+missing.
 
 These are the things that keep it that fast:
 
 - Who is lit changes from frame to frame: one person at a time, and only a few zones of the
   pavement. The one who was hit comes first.
 - The camera stands still for most of a fight. When it moves, every sprite has to.
+- The camera steps back to one of two places, see `ZOOM_FIGHT` in `world.h`. The hardware counts
+  sprites in steps of 16 lines, also when they are shrunk. At these two sizes the houses are a
+  whole number of steps high. Anywhere else their last row, where hardly anything is left to
+  see, takes 30 sprites from the lines where people stand.
+- Nothing has specular light. The highlights are in the drawings, and without it a palette takes
+  half of the time.
 - While the train passes there is one car, no more.
 - Each layer has a fixed share of the sprites, see `NGGraphicSetBands` in `main.c`. The houses
   and the sky are in one where nothing else comes and goes, so they never have to move to other
@@ -99,35 +105,54 @@ rottenapple/
 │   ├── main.c       # The course of the game, from the title to the ending; camera
 │   ├── stage.c      # Who waits where on the street, trash cans and what is in them
 │   ├── world.c      # Ninth Avenue: light, trains, cars, birds, steam, neon
+│   ├── shade.c      # Palettes of things that follow the light
 │   ├── fighter.c    # What everybody has in common: falling, lying, being lit
 │   ├── hero.c       # Lou: hits, parry, roll, jumps
 │   ├── grapple.c    # What he does to people that he has got hold of
 │   ├── foes.c       # The gang and the Landlord, and how they take turns
 │   ├── effects.c    # Sparks, dust, shock waves
 │   ├── game_hud.c   # Life bars, score, dialogs, large text
-│   └── cast_data.c  # Numbers about the pictures, written by art/cast.py
-├── art/             # Scripts that draw all pictures and synthesize all sounds
+│   ├── cast_data.c  # Numbers about the pictures of people, written by art/cast.py
+│   └── things_data.c # The same for things, written by art/things.py
+├── art/             # The drawings, and the scripts that make assets of them
 ├── assets/          # What they wrote, and the songs
 └── assets.yaml      # Asset definitions
 ```
 
-A new attack is one line in a table: frames, how long each one shows, which of them hit,
-and where. A new grip needs a pose of Lou and one of his victim, and a line in `grapple.c`
-that says which belong together. All opponents have the same list of poses, so every grip
-works on all of them.
+A new attack is one line in `art/pictures.py`, which drawings and how long each one shows, and
+one in a table of the game: which of them hits, and where. A new grip needs pictures of Lou and
+of his victim, a line in `art/grips.py` with the places of his hands, and one in `grapple.c`
+that says which belong together. All opponents have the same list of moves, so every grip works
+on all of them.
 
 ## The art
 
-Nothing in this demo was drawn by hand or recorded, scripts made it all. The people are 3D
-models: `art/figure.py` is a skeleton that all of them share, `art/people.py` their bodies
-and clothes, and `art/moves_lou.py` and `art/moves_foes.py` the poses. `art/render.py` ray
-marches them. A pixel takes the material that most of its samples hit and one step of that
-material's color ramp, and an outline goes around the figure. So sprites have hard edges and
-few colors, without dithering or smoothing. `art/city.py` draws the street, and
+The pictures are the work of [Retro Diffusion](https://retrodiffusion.ai), a model for pixel
+art. An older version of this demo had 3D models for people, and snapshots of their poses were
+what it began with. So sizes, angles and the places of hands were right from the start, and one
+drawing of each person as reference kept them the same person in all moves. Some moves are
+animations of the model, others single key poses.
+
+`art/drawn/` has the 174 files that were kept, and `prompts.json` in there what was asked for
+each of them. `art/retro.py` asks again, or for something new. What comes back is no sprite yet.
+These scripts make one of it:
+
+| Script | Does |
+|---|---|
+| `drawings.py` | Cuts the figures out, and gives all pictures of a person the same 15 colors |
+| `pictures.py` | Which drawings a move is made of, how long each one shows, turned or scaled how |
+| `cast.py` | Sheets and tables of the five characters. The Landlord also gets a turquoise suit: it was cream, and in the light of the fire he seemed to have no trousers on |
+| `sign.py` | The letters on the Landlord's stop sign, which no two drawings agreed about |
+| `grips.py` | Where Lou's hands are in every picture of a grip |
+| `light.py` | Guesses from place and brightness where each of the 15 colors faces, for `dynlight.h` |
+| `street.py` | Joins three drawings to one street, makes it night, and keeps signs and windows lit |
+| `things.py`, `effects.py`, `lettering.py` | Everything else |
+
+Drawn by scripts are only the shadows, the small font and the letters on the stop sign.
 `art/sound.py` makes the sounds from sine waves and noise. To change something:
 
 ```bash
-pip install numpy numba pillow pyyaml
-python3 art/make_art.py          # Everything, in about three minutes
-python3 art/make_art.py city     # One module
+pip install numpy pillow pyyaml
+python3 art/make_art.py          # Everything, in less than a minute
+python3 art/make_art.py street   # One module
 ```

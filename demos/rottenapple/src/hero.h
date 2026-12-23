@@ -41,6 +41,8 @@ void GrappleBegin(Foe *foe);
 void GrappleFeet(Foe *foe);
 /** While he holds somebody, or throws them. */
 void GrappleUpdate(void);
+/** Where his hands are. After every new picture of his. */
+void GrapplePlaceVictim(void);
 /** Let go, because something hit him. */
 void GrappleBreak(void);
 

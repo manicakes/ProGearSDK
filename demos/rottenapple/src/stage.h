@@ -15,6 +15,8 @@ void StageReset(void);
 u8 StageUpdateStreet(void);
 /** Trash cans, food, the sign. Always. */
 void StageUpdateThings(void);
+/** Light for one of the trash cans. */
+void StageLightThings(void);
 
 /** The boss comes with the train. Returns 1 when he is there. */
 u8 StageUpdateArrival(void);
