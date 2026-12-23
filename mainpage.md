@@ -43,9 +43,12 @@ Platform-independent utilities with no hardware dependencies. Headers use the `n
 
 | Module | Description |
 |--------|-------------|
-| @ref ng_types.h | Base types (`u8`, `u16`, `u32`, `s8`, `s16`, `s32`, `fixed`) |
+| @ref ng_types.h | Base types (`u8`, `u16`, `u32`, `s8`, `s16`, `s32`) |
 | @ref ng_math.h | Fixed-point math, trigonometry, vectors |
 | @ref ng_arena.h | Bump-pointer arena memory allocator |
+| @ref ng_rand.h | Random numbers |
+| @ref ng_string.h | `memcpy()` and the like |
+| @ref ng_log.h | Messages and assertions for debug builds |
 
 Include `<neogeo_core.h>` for all Core modules.
 
@@ -55,13 +58,20 @@ Low-level access to NeoGeo hardware. Headers use the `ng_` prefix.
 
 | Module | Description |
 |--------|-------------|
-| @ref ng_hardware.h | Hardware registers, VRAM access, BIOS functions |
+| @ref ng_hardware.h | Hardware registers, VRAM access, VBlank |
+| @ref ng_vramq.h | VRAM writes that are prepared at any time and uploaded in VBlank |
 | @ref ng_color.h | 16-bit color manipulation |
 | @ref ng_palette.h | Palette RAM management (256 palettes × 16 colors) |
 | @ref ng_sprite.h | Sprite Control Block operations |
 | @ref ng_fix.h | Fix layer (40×32 text overlay) |
-| @ref ng_input.h | Controller input with edge detection |
-| @ref ng_audio.h | ADPCM-A sound effects and ADPCM-B music |
+| @ref ng_copper.h | Register writes at chosen scanlines |
+| @ref ng_interrupt.h | VBlank and timer interrupts |
+| @ref ng_input.h | Controller input with edge detection, buffered presses and motions |
+| @ref ng_audio.h | Sound effects, streamed music and sequenced songs |
+| @ref ng_bank.h | Program ROM beyond 1 MB |
+| @ref ng_arcade.h | Coins, start buttons, attract mode, soft DIPs |
+| @ref ng_save.h | Save data in backup RAM and on memory cards |
+| @ref ng_bios.h, @ref ng_system.h, @ref ng_memcard.h, @ref ng_sram.h | What the two above are made of: system ROM calls, DIP switches, the clock, memory cards, backup RAM |
 
 Include `<neogeo_hal.h>` for all HAL modules (includes Core automatically).
 
@@ -71,18 +81,31 @@ High-level game development abstractions.
 
 | Module | Description |
 |--------|-------------|
-| @ref engine.h | Game loop lifecycle (`NGEngineInit`, `NGEngineFrameStart`, `NGEngineFrameEnd`) |
-| @ref actor.h | Game objects with position, animation, and appearance |
-| @ref scene.h | World management and rendering |
+| @ref engine.h | Game loop lifecycle, limits, working one frame ahead |
+| @ref screen.h | Title, game, game over: screens that clean up after themselves |
+| @ref scene.h | World management, and the ground that people walk on |
+| @ref actor.h | Game objects with position, height, animation, and appearance |
 | @ref camera.h | Viewport control, zoom, shake, actor tracking |
 | @ref parallax.h | Parallax scrolling background layers |
 | @ref tilemap.h | Tile-based levels with collision detection |
+| @ref collision.h | The collision bits of tiles |
 | @ref physics.h | 2D rigid body simulation |
-| @ref lighting.h | Palette-based visual effects (day/night, flashes) |
+| @ref hitbox.h | Hit boxes, and attacks that hit once |
+| @ref pool.h | Bullets, enemies, coins: many of the same, created once |
+| @ref lighting.h | Colors of the whole scene (day/night, flashes) |
 | @ref lit.h | Things and floors in dynamic light, in the time that a frame has left |
 | @ref dynlight.h | Lights at a place, and what they do to a palette |
+| @ref raster.h | Effects from line to line: gradients, waves, floors in perspective |
+| @ref hud.h | Gauges, counters and text boxes on the fix layer |
+| @ref sprite_text.h | Large text made of sprites |
 | @ref ui.h | Menu system with spring animations |
+| @ref spring.h | Values that swing into place |
+| @ref graphic.h | Rectangles of hardware sprites, which everything above is made of |
+| @ref rig.h | Figures of jointed parts, limbs that reach for a point, ropes |
+| @ref scaler3d.h | Sprites placed in a 3D world |
+| @ref flipbook.h | Long pre-rendered animations |
 | @ref visual.h | Visual asset structures |
+| @ref debug.h | Frame time, profiler, sprite budget, boxes on screen |
 
 Include `<progear.h>` for all modules (includes HAL automatically).
 
@@ -92,7 +115,7 @@ Include `<progear.h>` for all modules (includes HAL automatically).
 
 The SDK organizes games around three core abstractions:
 
-- **Scene**: An infinite canvas with X (right+), Y (down+), Z (depth) coordinates
+- **Scene**: A canvas with X (right+, no limit), Y (down+, up to 512) and Z (depth) coordinates
 - **Actor**: Visual objects created from assets, placed in the scene
 - **Camera**: A 320×224 viewport into the scene
 
@@ -147,11 +170,11 @@ int main(void) {
     // Create game objects...
 
     for (;;) {
-        NGEngineFrameStart();  // VBlank, watchdog, input
+        NGEngineFrameStart();  // Wait for VBlank, upload what changed, read the controllers
 
         // Your game logic...
 
-        NGEngineFrameEnd();    // Update scene, render
+        NGEngineFrameEnd();    // Animate, move the camera, work out what changed on screen
     }
 }
 ```
@@ -178,7 +201,9 @@ music:
     source: assets/theme.wav
 ```
 
-Run `progear_assets.py` to generate `progear_assets.h` and ROM data.
+The build runs `progear_assets.py`, which generates `progear_assets.h` and the ROM data.
+The [tools README](https://github.com/manicakes/ProGearSDK/blob/main/tools/README.md) has all
+settings, from hit boxes to pictures with hundreds of colors.
 
 ## Hardware Limits
 
@@ -196,12 +221,12 @@ Run `progear_assets.py` to generate `progear_assets.h` and ROM data.
 make              # Build Core + HAL + SDK + demos
 make core         # Build Core only
 make hal          # Build Core + HAL
-make sdk          # Build Core + HAL + SDK
+make progear      # Build Core + HAL + SDK
 make docs         # Generate this documentation
 ```
 
 ## See Also
 
-- [HAL README](hal/README.md) - Hardware abstraction details
-- [ProGear README](progear/README.md) - Game engine details
+- [ProGear README](https://github.com/manicakes/ProGearSDK/blob/main/progear/README.md) - A tour of the game engine
+- [HAL README](https://github.com/manicakes/ProGearSDK/blob/main/hal/README.md) - A tour of the hardware layer
 - [NeoGeo Dev Wiki](https://wiki.neogeodev.org) - Hardware documentation

@@ -45,3 +45,6 @@ FULL_SIDEBAR           = NO
 QUIET                  = YES
 WARNINGS               = YES
 WARN_IF_UNDOCUMENTED   = NO
+
+# Diagrams would need Graphviz
+HAVE_DOT               = NO

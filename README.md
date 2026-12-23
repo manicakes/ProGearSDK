@@ -57,6 +57,24 @@ int main(void) {
 }
 ```
 
+## What Is in It
+
+- **Actors** with trimmed animation frames, hit boxes, heights above the ground and shadows,
+  up to 128 at a time
+- **Cameras** that follow, shake and zoom, over tile maps from [Tiled](https://www.mapeditor.org)
+  and parallax layers
+- **Light at a place**: lamps, fires and headlights that shade characters from the right side and
+  shine on the pavement, by working out new palettes in the time that a frame has left
+- **Backgrounds with hundreds of colors**, by giving each 16x16 tile the best of many palettes
+- **Raster effects**: gradients, waves, floors in perspective
+- **Physics, pools, combat, menus, gauges, dialog boxes, large text**
+- **Sound**: sequenced FM songs of a few KB, streamed music, sound effects with priorities
+- **Arcade and home**: coins, soft DIPs, attract mode, memory cards
+- **A frame in advance**: with one setting the engine works ahead, so that a frame that takes
+  too long is not seen
+
+[ProGear](progear/) shows each of them in a few lines of code.
+
 ## Building
 
 ```bash
@@ -90,6 +108,9 @@ include $(SDK_ROOT)/mk/game.mk
 ```bash
 cd demos/tidebreaker   # Or showcase, with a scene for every feature
 make mame              # Build and run in MAME emulator
+
+cd demos/rottenapple
+make mame PERF=1       # The engine works one frame ahead, and hardly a frame is late
 ```
 
 `make mame` needs a NeoGeo BIOS (`neogeo.zip`) in `bios/` at the top of this
@@ -136,7 +157,18 @@ ProGearSDK/
 ### macOS
 
 ```bash
-brew install m68k-elf-gcc m68k-elf-binutils sdcc
+brew install m68k-elf-gcc m68k-elf-binutils sdcc mame
+pip install -r requirements.txt
+```
+
+### Linux
+
+On Ubuntu, the way the [CI](.github/workflows/ci.yml) does it. The compiler comes from
+[Homebrew](https://brew.sh), which works on Linux too:
+
+```bash
+sudo apt-get install sdcc mame
+brew install m68k-elf-gcc
 pip install -r requirements.txt
 ```
 

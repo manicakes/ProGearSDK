@@ -102,6 +102,20 @@ NGArenaUsed(&ng_arena_state)
 NGArenaRemaining(&ng_arena_state)
 ```
 
+### ng_rand.h - Random Numbers
+
+```c
+NGRandSeed(NGGetFrameCount())    // Optional. For example when somebody presses start
+NGRand8()                        // 0-255. Also NGRand16() and NGRand32()
+NGRandRange(-10, 10)             // Both ends are included
+NGRandRangeFix(FIX(0.5), FIX(2))
+```
+
+### ng_string.h - Memory and Strings
+
+`memcpy()`, `memset()` and `memmove()`, which GCC needs even in programs without a C library,
+and `ng_str_equal()`.
+
 ### ng_log.h - Messages and Assertions
 
 For debug builds. They compile to nothing without `NG_DEBUG=1`.

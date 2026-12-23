@@ -8,8 +8,8 @@
  * @file lit.h
  * @brief Keeps palettes in the light of dynamic lights, in the time that a frame has left.
  *
- * dynlight.h works out what lights do to one palette, and that takes 15 to 50 of a frame's
- * 264 lines. A scene has more things than there is time for, so something has to decide
+ * dynlight.h works out what lights do to one palette, and that takes 10 to 40 of a frame's
+ * 264 lines, or twice as much with specular light. A scene has more things than there is time for, so something has to decide
  * which of them get new colors now and which ones can wait. This module does: tell it what
  * is lit, and move your lights and actors. NGEngineFrameEnd() does the rest.
  *

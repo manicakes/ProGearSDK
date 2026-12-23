@@ -187,6 +187,17 @@ NGFixPut(x, y, tile, palette)
 NGFixDrawImage(x, y, &NGFixImage_portrait)
 ```
 
+### ng_interrupt.h - VBlank and Timer
+
+```c
+NGInterruptSetVBlankHandler(handler)    // Called in every VBlank
+NGInterruptSetTimerHandler(handler)     // For the timer, which ng_copper.h uses
+
+u16 sr = NGInterruptDisable();          // VRAM has one address register for everybody, so
+write_to_vram();                        // no interrupt that uses it may come in between
+NGInterruptRestore(sr);
+```
+
 ### ng_bank.h - Programs Over 1 MB
 
 ```c
@@ -303,10 +314,14 @@ lead to a crash screen. See [Core](../core/).
 
 | Address | Size | Description |
 |---------|------|-------------|
-| 0x000000 | 1MB | P-ROM (program code) |
-| 0x100000 | 64KB | Work RAM |
-| 0x400000 | 64KB | Palette RAM |
-| 0x3C0000 | 64KB | VRAM (via ports) |
+| 0x000000 | 1 MB | P-ROM (program code) |
+| 0x100000 | 64 KB | Work RAM |
+| 0x200000 | 1 MB | The P-ROM bank that is switched in, see `ng_bank.h` |
+| 0x3C0000 | 16 bytes | Ports of the video chip, which lead to 68 KB of VRAM |
+| 0x400000 | 8 KB | Palette RAM |
+| 0x800000 | | Memory card |
+| 0xC00000 | 128 KB | System ROM |
+| 0xD00000 | 64 KB | Backup RAM (MVS) |
 
 ## See Also
 

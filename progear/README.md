@@ -13,10 +13,10 @@ make              # Build libprogearsdk.a (requires HAL)
 make clean        # Remove build artifacts
 make format       # Auto-format source files
 make lint         # Run static analysis
-make docs         # Generate API documentation
 ```
 
-Output: `build/libprogearsdk.a`
+Output: `build/libprogearsdk.a`. The API documentation is made at the top of the repository,
+with `make docs`.
 
 ## Usage
 
@@ -139,13 +139,15 @@ not change cost next to nothing.
 when one takes too long, because somebody appears or the camera zooms. One setting avoids that:
 
 ```c
-static const NGEngineLimits limits = {.frames_ahead = 1};
-NGEngineInitWith(&limits);
+static const NGEngineLimits limits = {.actors = 96, .graphics = 112, .frames_ahead = 1};
+NGEngineInitWith(&limits);              // What is left out keeps its default
 ```
 
 A finished frame then waits for its VBlank, whose interrupt uploads it, and the game already
-works on the next one. Only the average has to fit. It takes 6.6 KB of RAM, and what a
-controller does is seen one frame (17 ms) later. The code of the game stays the same.
+works on the next one. A frame has almost twice as long, and only the average has to fit. It
+takes 6.6 KB of RAM, and what a controller does is seen one frame (17 ms) later. The code of
+the game stays the same. In [Rotten Apple](../demos/rottenapple/) it is the difference between
+one late frame in nineteen and one in 1700.
 
 ### actor.h - Game Objects
 
@@ -183,10 +185,10 @@ NGActorPlaySfx(actor, sfx_index);       // Panned by the place on screen
 ```
 
 In a game with a street to walk up and down on, y says where somebody stands, and a
-height says how far above that place they are:
+height says how far above that place they are. `NGSceneSetGround()` is in `scene.h`:
 
 ```c
-NGSceneSetGround(228, 10, 3);           // From y 228, z 10 at the back, one more every 3 pixels
+NGSceneSetGround(228, 10, 3);           // z is 10 at y 228, and 3 more for each pixel closer
 NGActorSetDepthFromY(actor, 1);         // z comes from the place on that ground
 NGActorSetDepthBias(actor, 1);          // In front of others who stand at the same place
 NGActorAttachShadow(shadow, actor, 0, 1, 2);  // Follows, but stays on the ground
@@ -201,7 +203,9 @@ if (NGActorFall(actor, &speed, FIX(0.4)))     // One frame of a jump or fall
 ```c
 NGCameraSetPos(x, y);
 NGCameraSetScale(192);                  // 0.75x: any value from 128 to 256
-NGCameraSetTargetZoom(NG_CAM_ZOOM_50);  // Zoom smoothly, 640x448 visible
+NGCameraSetTargetScale(128);            // Zoom smoothly, until 640x448 are visible
+NGCameraSetZoomSpeed(FIX(0.25));        // 4 of the 256 steps per frame
+NGCameraPlanScale(128);                 // Have the sprites for that ready from the beginning
 
 NGCameraTrackActor(actor);
 NGCameraTrackActors(fighter_a, fighter_b, 48, 32);  // Zoom to keep both in view
@@ -213,6 +217,11 @@ NGCameraSetBounds(world_width, world_height);       // 0 is unlimited
 NGCameraShake(intensity, duration);
 NGCameraWorldToScreen(wx, wy, &sx, &sy);
 ```
+
+A zoom draws everything in the scene at another size, which is the most expensive thing that a
+camera can do. So it looks at the clock: when the time is short, it takes fewer and larger
+steps, and the whole zoom takes no longer for that. If many wide layers zoom,
+`NGCameraPlanScale()` keeps their additional sprites from being uploaded all at once.
 
 ### parallax.h - Background Layers
 
@@ -236,7 +245,7 @@ NGTilemapAddToScene(level, 0, 0, 0);
 
 // Move a box and stop it at walls. Corrects position and speed
 u8 hit = NGTilemapResolveAABB(level, &x, &y, half_w, half_h, &vx, &vy);
-if (hit & NG_COLL_BOTTOM) { /* landed */ }
+if (hit & NG_COLL_BOTTOM) { /* landed */ }      // The bits are in collision.h
 
 // Change the level while the game runs: doors, bricks
 NGTilemapEnableMutable(level, &ng_arena_state);
@@ -346,19 +355,24 @@ NGLitHandle light = NGLitCreate(&street, &hero_material, palette);  // Shaded fr
 NGLitFollow(light, hero, 0, -50);                                   // Lit at the middle of the body
 NGLitSetPriority(light, NG_LIT_HIGH);                               // Twice as often as the others
 
-NGLitCreateFloor(&street, pavement, pavement_colors, 236, 266);     // Each place of a tilemap
+u8 colors = NGPalAlloc(44);                                         // 22 columns fill the screen
+NGTilemapSetZonePalettes(pavement, colors, 22, 1);                  // One palette for each of them,
+NGTilemapSetZoneSplit(pavement, 2);                                 // others from the third row on
+NGLitCreateFloor(&street, pavement, pavement_colors, 236, 266);     // Lit at these two y
 
 NGLitFlash(light, white, 3);                                        // A blow lands
 ```
 
-Move the lights and the actors, the rest happens by itself. A palette in the light
-of four lamps takes 30 of a frame's 264 lines, so `lit.h` gives each frame as many
-as it has time for: those whose turn it is, which are in the picture, and which a
-light has changed for. Floors are flat, which makes a place about ten times
-cheaper.
+Move the lights and the actors, the rest happens by itself. A palette with 15 colors takes
+12 of a frame's 264 lines in the light of one lamp and 40 in that of four, so `lit.h` gives
+each frame as many as it has time for: those whose turn it is, which are in the picture, and
+which a light has changed for. `NGLitSetBudget()` sets how much time that may be at least and
+at most. Floors are flat, so a place on them takes only a quarter of that or less.
 
 `dynlight.h` below it has the lights and materials, and works out one palette at a
-time. A material says for each color of a palette in which direction it faces.
+time. A material says for each color of a palette in which direction it faces. The asset
+tool makes it from a normal map, see [tools](../tools/#normal-maps). Highlights
+(`specular`) double the time.
 
 ### raster.h - Effects From Line to Line
 
@@ -420,6 +434,18 @@ if (NGMenuConfirmed(menu)) {
 
 `NGMenuCreateFix()` makes a menu without sprites.
 
+### spring.h - Numbers That Swing Into Place
+
+```c
+NGSpring size;                          // For titles, menus, counters that jump when they change
+NGSpringInit(&size, FIX(0), NG_SPRING_BOUNCY_STIFFNESS, NG_SPRING_BOUNCY_DAMPING);
+NGSpringSetTarget(&size, FIX(256));
+NGSpringImpulse(&size, FIX(20));        // A push
+
+NGSpringUpdate(&size);                  // Every frame
+NGSpriteTextPlace(title, 160, 60, (u16)NGSpringGetInt(&size));
+```
+
 ### graphic.h, rig.h, scaler3d.h, flipbook.h - Below and Beyond Actors
 
 - `graphic.h`: a rectangle of hardware sprites, which everything above is made of.
@@ -474,8 +500,11 @@ Generated code:
 
 ```c
 extern const NGVisualAsset NGVisualAsset_player;
-#define NGPAL_PLAYER 3  // Auto-assigned palette
+#define NGPAL_PLAYER 16  // Assigned by the tool. Sprites have the palettes 16 to 255
 ```
+
+Backgrounds can have hundreds of colors, and pictures can have hit boxes, normal maps and
+animations that the video chip runs by itself. [tools](../tools/) has all settings.
 
 ## Animation Example
 

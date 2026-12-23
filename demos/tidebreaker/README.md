@@ -62,7 +62,7 @@ service menu set how much life you have and the difficulty.
 ## The budget
 
 The profiler in the menu shows where the time of a frame goes. The waves of drones run at
-60 frames per second most of the time, and about one frame in ten comes late, when a lot
+60 frames per second most of the time, and about one frame in fourteen comes late, when a lot
 blows up at once. The boss is meant to show where the limit is: a neck of large sprites in
 front of the whole scene, lit in real time, with fire, rain and a dozen shots. There, more
 than a quarter of the frames come late, which looks like the slowdown of a busy arcade

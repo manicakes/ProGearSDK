@@ -190,7 +190,6 @@ songs:
 music:
   - name: ball_scene_music
     source: assets/ball_scene_music.wav
-    loop: true
 
 # Tilemaps
 tilemaps:

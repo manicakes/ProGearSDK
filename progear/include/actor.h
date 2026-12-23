@@ -142,6 +142,7 @@ void NGActorSetDepthBias(NGActorHandle actor, s8 bias);
  *     in_air = 0;
  * @endcode
  *
+ * @param actor     Actor
  * @param elevation In pixels. Below 0 is under the ground
  */
 void NGActorSetElevation(NGActorHandle actor, fixed elevation);

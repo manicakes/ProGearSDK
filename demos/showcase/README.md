@@ -47,7 +47,7 @@ as well.
 | Raster Effects | A gradient sky, water, scanlines, heat haze, rain, with `raster.h` |
 | Brawler | Waves of enemies from pools, frame data with hit boxes, depth, special moves |
 | Copper 3D Road | A road, a water mirror and a tunnel, with register writes at chosen lines (`ng_copper.h`) |
-| Dynamic Lighting | Reliefs shaded by moving lights, a backdrop with some 360 colors |
+| Dynamic Lighting | Reliefs shaded by moving lights, a backdrop with some 330 colors |
 | Skeletal Boss | A machine of jointed parts, arms that reach for a point, a swinging tail |
 | Super-Scaler 3D | A flight through a canyon of sprites placed in 3D |
 | Beat Visualizer | A sequenced song, a scene that moves with it, and a filter for its sound |

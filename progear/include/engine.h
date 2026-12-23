@@ -49,9 +49,9 @@ void NGEngineInit(void);
  * ng_arena_state. Hidden actors count too, like those that wait in a pool.
  */
 typedef struct {
-    u8 actors;       /**< NG_ACTOR_MAX by default. About 110 bytes each */
+    u8 actors;       /**< NG_ACTOR_MAX by default. About 115 bytes each */
     u8 graphics;     /**< NG_GRAPHIC_MAX by default. One for each actor, parallax layer, tile map,
-                      sprite text and menu. About 155 bytes each */
+                      sprite text and menu. About 150 bytes each */
     u8 frames_ahead; /**< 1 = work out each frame while the one before still waits for its VBlank.
                           See below. Takes 6660 bytes */
 } NGEngineLimits;

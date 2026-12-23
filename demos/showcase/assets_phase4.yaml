@@ -2,7 +2,7 @@
 # NeoGeo-resolution pixel art quantized to hardware RGB5 15-color palettes
 
 visual_assets:
-  # 320x224 painterly twilight vista compiled across 24 NeoGeo palettes (~360 simultaneous colors)
+  # 320x224 painterly twilight vista compiled across 24 NeoGeo palettes (~330 simultaneous colors)
   - name: highcolor_vista
     source: assets/highcolor_vista.png
     mode: highcolor

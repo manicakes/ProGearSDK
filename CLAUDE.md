@@ -73,6 +73,8 @@ The codebase is split into three libraries:
 - `ng_types.h` - Base types (u8, u16, u32, s8, s16, s32)
 - `ng_math.h` - Fixed-point math, trig tables, vectors
 - `ng_arena.h` - Bump-pointer arena allocator
+- `ng_rand.h` - Pseudo-random numbers
+- `ng_string.h` - memcpy, memset, memmove, string comparison
 - `ng_log.h` - Messages and assertions for debug builds (`NG_DEBUG=1`)
 - `neogeo_core.h` - Master header (includes all Core modules)
 
@@ -84,25 +86,34 @@ The codebase is split into three libraries:
 - `ng_sprite.h` - Sprite Control Block operations
 - `ng_vramq.h` - VRAM command queue, uploaded in VBlank
 - `ng_fix.h` - Fix layer (text) rendering
-- `ng_input.h` - Controller input with edge detection
-- `ng_audio.h` - ADPCM-A/B audio playback
+- `ng_copper.h` - Register writes at chosen scanlines (raster.h is built on it)
+- `ng_interrupt.h` - VBlank and timer interrupt handlers
+- `ng_input.h` - Controller input with edge detection, buffered presses, motions
+- `ng_audio.h` - Sound effects (ADPCM-A), streamed music (ADPCM-B), sequenced songs (FM, SSG)
+- `ng_bank.h` - Switchable P-ROM banks
 - `ng_arcade.h` - Coins, start buttons, attract mode, soft DIPs
 - `ng_save.h` - Save data in backup RAM and on memory cards
+- `ng_bios.h`, `ng_system.h`, `ng_memcard.h`, `ng_sram.h` - What those two are built on
 - `neogeo_hal.h` - Master header (includes Core + all HAL modules)
 
 ### ProGear Modules (`progear/include/`)
 
-- `actor.h` - Scene actors (sprites with animation)
-- `scene.h` - World management and rendering
+- `actor.h` - Scene actors (sprites with animation), their height above the ground, shadows
+- `scene.h` - World management and rendering, depth on a street (`NGSceneSetGround`)
+- `screen.h` - Title, game, game over: modes with init, update and cleanup
 - `camera.h` - Viewport into the scene
 - `parallax.h` - Parallax background layers
 - `tilemap.h` - Tile-based levels with collision
+- `collision.h` - Collision bits of tiles
 - `physics.h` - Rigid body physics
+- `hitbox.h` - Boxes from assets.yaml, attacks that hit each target once, volumes
+- `pool.h` - Fixed pools of entities with actors
 - `lighting.h` - Palette effects (day/night, flash)
 - `dynlight.h` - Lights at a place in the scene, and what they do to a palette
 - `lit.h` - Decides which palettes and floor zones follow those lights in which frame
 - `raster.h` - Effects that change from line to line (gradients, waves, floors)
-- `graphic.h` - Low-level sprite rendering
+- `graphic.h` - Low-level sprite rendering, sprite batch for particles
+- `rig.h`, `scaler3d.h`, `flipbook.h` - Jointed figures and ropes, sprites in 3D, long animations
 - `visual.h` - Visual asset structures
 - `spring.h` - Animation easing
 - `ui.h` - Menu system
@@ -135,6 +146,15 @@ assets are stored column by column so that VBlank can copy them from ROM.
 `COIN_SOUND`. `tests/rom/bios/bios.s` is a stub of the system ROM that behaves like
 an arcade board; extend it when a test needs more of the real one.
 
+### Dynamic Light
+
+`dynlight.h` works out one palette in the light of up to four lamps, which takes 10 to 40 lines.
+`lit.c` decides at the end of a frame who gets one, by the lines that are left
+(`_NGEngineLinesToDeadline`), turns, priorities, and whether a light that reaches the thing has
+changed. Games register actors and tilemap floors once and only move them and the lights.
+Put new work that can wait behind the same clock instead of doing it in every frame;
+`_NGCameraZoom()` paces zooms that way.
+
 ### Fixed-Point Math
 
 The 68000 has no FPU. All positions and physics use fixed-point:
@@ -147,11 +167,12 @@ The 68000 has no FPU. All positions and physics use fixed-point:
 
 Assets are defined in `assets.yaml` and processed by `tools/progear_assets.py`:
 - Visual sprites generate C-ROM data and `progear_assets.h`
-- Audio samples generate V-ROM data
+- `mode: highcolor` gives each 16x16 tile the best of up to `max_palettes` palettes
+- Audio samples generate V-ROM data, songs (`tools/ngsong.py`) go into the Z80 ROM
 - Terrain (from `tilemaps:` section, Tiled TMX format) generates collision and tile data
 - Lighting presets pre-bake palette variants
 
-Generated header is included as `<progear_assets.h>` and contains `NGVisualAsset_*` structs.
+`tools/README.md` documents every setting. The generated header is included as `<progear_assets.h>` and contains `NGVisualAsset_*` structs.
 
 ### Directory Structure
 
@@ -188,6 +209,15 @@ demos/showcase/
 ├── src/main.c        # Entry point
 └── build/gen/        # Generated: progear_assets.h, ROM data
 ```
+
+## Documentation
+
+Each layer has a README that shows its modules in use, `tools/README.md` has the asset format,
+and `mainpage.md` is the front page of the API documentation (`make docs`, Doxygen).
+`tests/test_docs.py` runs with `make test`: names and argument counts in the READMEs have to
+match the headers, every header has to be listed in the README of its layer, in `mainpage.md`
+and here, `make` targets have to exist, and settings of `assets.yaml` have to be documented.
+It cannot check numbers. When a change makes something faster or slower, look for them.
 
 ## Hardware Constraints
 

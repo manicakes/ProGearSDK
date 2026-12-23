@@ -156,7 +156,7 @@ void NGCounterRedraw(NGCounter *counter);
 /** @{ */
 
 /** @name Control codes in the text of a text box
- * '\n' starts a new line and '\f' a new page. These change the palette:
+ * `\n` starts a new line and `\f` a new page. These change the palette:
  * `"Take the " NG_TEXT_PAL_1 "red key" NG_TEXT_PAL_0 "."`
  * @{ */
 #define NG_TEXT_PAL_0 "\020"

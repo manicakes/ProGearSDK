@@ -68,8 +68,9 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | Jumps, throws, and cans that hop | `NGActorSetElevation` lifts the picture, and a shadow from `NGActorAttachShadow` stays on the street |
 | Whoever stands closer to the viewer is in front | `NGSceneSetGround` and `NGActorSetDepthFromY`. `NGActorSetDepthBias` puts somebody who is held in front of the one who holds them, or behind |
 | A punch hits only people at the same depth and height | `NGActorVolumeOverlap` with the reach from the table of attacks |
-| The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetScale` every third frame |
+| The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetTargetScale`. The camera takes a step in the frames that have time for one |
 | Clouds, skyline, houses, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
+| Hundreds of colors in the background | `mode: highcolor`: the houses alone have 76 palettes with 680 different colors, and each 16x16 tile uses the one that suits it best |
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
 | Taxis, vans, people on the other side, steam, neon, a newspaper, a rat | Actors that go around for ever. There are never more than 84 |
 | Impacts | Some frames of standstill, a flash of light, and slow motion for the big ones |
@@ -84,8 +85,8 @@ take long when its neighbours do not. Nothing looks different, but what you do a
 (17 ms) later.
 
 A line of the picture can show 96 sprites, and when four people stand next to each other in
-front of a van, that is where it ends: in about one frame of ten a piece of a lamp post or of
-the text goes missing.
+front of a van, that is where it ends: in about one frame of sixteen a piece of a lamp post or
+of the text goes missing.
 
 These are the things that keep it that fast:
 

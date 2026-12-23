@@ -275,6 +275,7 @@ static inline u8 NGCopperSetSpriteY(NGCopperList *list, u16 sprite_idx, s16 scre
 /**
  * Set a sprite's hardware shrink register (SCB2) on the current scanline.
  *
+ * @param list          Command list
  * @param sprite_idx    Hardware sprite index
  * @param h_shrink_4bit Horizontal shrink (0..15, 15 = 16px full width)
  * @param v_shrink_8bit Vertical shrink (0..255, 255 = full height)
