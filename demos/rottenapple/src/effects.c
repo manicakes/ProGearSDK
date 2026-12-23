@@ -87,15 +87,18 @@ static Bit *add_bit(void) {
 void EffectBits(fixed x, fixed y, fixed h, u8 count, u8 tile) {
     s16 sx, sy;
     NGCameraWorldToScreen(x, y - h, &sx, &sy);
+    sx = (s16)(sx << 4);
+    sy = (s16)(sy << 4);
     while (count--) {
         Bit *b = add_bit();
-        angle_t angle = (angle_t)Random();
-        s16 speed = RandomBetween(16, 60);
-        b->x = (s16)(sx << 4);
-        b->y = (s16)(sy << 4);
+        u16 random = Random();
+        angle_t angle = (angle_t)random;
+        s16 speed = (s16)(16 + ((random >> 8) & 31) + ((random >> 13) << 1));
+        b->x = sx;
+        b->y = sy;
         b->vx = (s16)(NGMuls16((s16)(NGCos(angle) >> 8), speed) >> 8);
         b->vy = (s16)((NGMuls16((s16)(NGSin(angle) >> 8), speed) >> 8) - 24);
-        b->life = (u8)RandomBetween(12, 24);
+        b->life = (u8)(12 + (Random() & 15));
         b->tile = (tile == BIT_SCRAP) ? (u8)(BIT_SCRAP + (count & 1)) : tile;
     }
 }

@@ -78,9 +78,10 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 ## The budget
 
-In a fight about one frame in fourteen comes late. With `PERF=1` it is one in 180: the engine
-works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may take long when its
-neighbours do not. Nothing looks different, but what you do appears one frame (17 ms) later.
+In a fight about one frame in nineteen comes late. With `PERF=1` it is one in 1700, or one in
+half a minute: the engine works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may
+take long when its neighbours do not. Nothing looks different, but what you do appears one frame
+(17 ms) later.
 
 A line of the picture can show 96 sprites, and when four people stand next to each other in
 front of a van, that is where it ends: in about one frame of ten a piece of a lamp post or of

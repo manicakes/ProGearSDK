@@ -49,24 +49,6 @@ static fixed look_x, camera_x;
 static s16 left_limit, right_limit;
 static s16 view_left, view_right, view_top;
 
-/* Every graphic gets another size when the camera zooms, which takes longer than a frame.
- * Larger steps in every third frame look the same, and leave time for the others */
-#define ZOOM_EVERY 3
-static u16 zoom, zoom_target;
-static u8 zoom_step;
-
-static void update_zoom(void) {
-    static u8 wait;
-    if (zoom == zoom_target || ++wait < ZOOM_EVERY)
-        return;
-    wait = 0;
-    if (zoom < zoom_target)
-        zoom = (u16)NG_MIN(zoom + zoom_step, zoom_target);
-    else
-        zoom = (u16)NG_MAX(zoom - zoom_step, zoom_target);
-    NGCameraSetScale(zoom);
-}
-
 /* So that it glides on when a fight is over and the way is free */
 #define CAMERA_SPEED FIX(4)
 
@@ -103,8 +85,8 @@ void WorldSetLimits(s16 left, s16 right) {
 }
 
 void WorldSetZoom(u16 scale, u8 speed) {
-    zoom_target = scale;
-    zoom_step = (u8)(speed * ZOOM_EVERY);
+    NGCameraSetZoomSpeed((fixed)speed << 12);
+    NGCameraSetTargetScale(scale);
 }
 
 s16 WorldLeft(void) {
@@ -850,8 +832,7 @@ static NGActorHandle create_small(const NGVisualAsset *asset) {
 }
 
 void WorldInit(void) {
-    zoom = zoom_target = NG_CAM_SCALE_100;
-    NGCameraSetScale(zoom);
+    NGCameraSetScale(NG_CAM_SCALE_100);
     /* All layers have the sprites for the widest view from the beginning. To load all of them
      * again in the middle of a fight takes more than one VBlank */
     NGCameraPlanScale(ZOOM_FAR);
@@ -928,7 +909,6 @@ void WorldShake(u8 pixels, u8 frames) {
 
 void WorldUpdate(void) {
     s16 last = view_left;
-    update_zoom();
     update_camera();
     update_train();
     update_cars((s16)(view_left - last));

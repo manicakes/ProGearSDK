@@ -35,6 +35,7 @@ static NGSpriteText *banner, *shout, *combo;
 static NGSpring banner_scale, shout_scale, combo_scale;
 static u16 banner_frames;
 static u8 shout_frames, combo_frames, hits, max_hits;
+static u8 hits_written; /* The number that the text shows */
 
 static NGGraphic *title;
 static NGSpring title_y;
@@ -118,7 +119,7 @@ void HudReset(void) {
     NGGaugeJump(&life, bodies[KIND_LOU].life);
     game.score = 0;
     NGCounterJump(&score, 0);
-    hits = max_hits = 0;
+    hits = max_hits = hits_written = 0;
     combo_frames = shout_frames = 0;
     dangers = 0;
     NGSpriteTextSet(combo, "");
@@ -143,12 +144,8 @@ void HudAddHit(void) {
     if (hits > max_hits)
         max_hits = hits;
     combo_frames = 110;
-    if (hits < 2)
-        return;
-    char text[8];
-    NGTextFormat(text, sizeof(text), "%u HIT", hits);
-    NGSpriteTextSet(combo, text);
-    NGSpringImpulse(&combo_scale, FIX(20));
+    if (hits >= 2)
+        NGSpringImpulse(&combo_scale, FIX(20));
 }
 
 void HudBreakCombo(void) {
@@ -164,8 +161,16 @@ u8 HudGetMaxCombo(void) {
 static void update_combo(void) {
     if (!combo_frames)
         return;
+    if (hits != hits_written) { /* Once, even if a blow hits three of them */
+        hits_written = hits;
+        if (hits >= 2) {
+            char text[8];
+            NGTextFormat(text, sizeof(text), "%u HIT", hits);
+            NGSpriteTextSet(combo, text);
+        }
+    }
     if (--combo_frames == 0) {
-        hits = 0;
+        hits = hits_written = 0;
         NGSpriteTextSet(combo, "");
         NGSpringSnap(&combo_scale, FIX(24));
         return;
