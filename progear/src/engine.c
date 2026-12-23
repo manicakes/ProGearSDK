@@ -294,6 +294,7 @@ void NGEngineFrameStart(void) {
 
     NGArenaReset(&ng_arena_frame);
     NGInputUpdate();
+    _NGCameraZoom();
 }
 
 void NGEngineFrameEnd(void) {

@@ -64,6 +64,8 @@ typedef struct {
     u8 screen_space; /* If set, ignore camera (UI elements) */
 
     s16 anchor_x, anchor_y; /* Anchor offset from the frame's top-left, in pixels */
+    s16 zoomed_x, zoomed_y; /* The same at the camera's scale when it was placed last ... */
+    u16 zoomed;             /* ... which was this one, or 0 */
     u8 depth_from_y;        /* Derive z from the Y of the anchor */
     s8 depth_bias;          /* Added to that */
     s16 depth_y;            /* The Y on the ground that z is for, or NO_DEPTH */
@@ -321,10 +323,13 @@ sync_plain_zoomed(Actor *actor, const NGCameraView *view, u8 is_75) {
         x = (s16)(_NGScalePixels75((s16)(x - view->x)) - _NGScalePixels75(actor->anchor_x));
         y = (s16)(_NGScalePixels75((s16)(y - view->y)) - _NGScalePixels75(actor->anchor_y));
     } else {
-        x = (s16)(_NGScalePixels((s16)(x - view->x), scale) -
-                  _NGScalePixels(actor->anchor_x, scale));
-        y = (s16)(_NGScalePixels((s16)(y - view->y), scale) -
-                  _NGScalePixels(actor->anchor_y, scale));
+        if (actor->zoomed != scale) {
+            actor->zoomed = scale;
+            actor->zoomed_x = _NGScalePixels(actor->anchor_x, scale);
+            actor->zoomed_y = _NGScalePixels(actor->anchor_y, scale);
+        }
+        x = (s16)(_NGScalePixels((s16)(x - view->x), scale) - actor->zoomed_x);
+        y = (s16)(_NGScalePixels((s16)(y - view->y), scale) - actor->zoomed_y);
     }
     NGGraphic *g = actor->graphic;
     graphic_move(g, x, y);
@@ -539,6 +544,7 @@ static void follow_look(Actor *actor, const Actor *parent) {
         actor->anchor_x = (s16)((s16)actor_display_w(actor) - own->anchor_x);
     if (upside_down)
         actor->anchor_y = (s16)((s16)actor_display_h(actor) - own->anchor_y);
+    actor->zoomed = 0;
     actor->scale_x = combine_scale(parent->scale_x, own->scale_x);
     actor->scale_y = combine_scale(parent->scale_y, own->scale_y);
     update_plain(actor);
@@ -646,6 +652,7 @@ NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 heig
     actor->v_flip = 0;
     actor->anchor_x = 0;
     actor->anchor_y = 0;
+    actor->zoomed = 0;
     actor->depth_from_y = 0;
     actor->depth_bias = 0;
     actor->depth_y = NO_DEPTH;
@@ -820,6 +827,7 @@ void NGActorSetAnchorPixels(NGActorHandle handle, s16 x, s16 y) {
         return;
     actor->anchor_x = x;
     actor->anchor_y = y;
+    actor->zoomed = 0;
     actor->moved = 1;
 }
 

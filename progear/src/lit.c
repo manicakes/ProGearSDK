@@ -79,6 +79,7 @@ typedef struct {
     u16 lit_version;
     u32 lit_mark;
     s16 lit_x, lit_y;
+    NGColor colors[NG_PAL_SIZE]; /* To have them again after a flash */
 } Thing;
 
 typedef struct {
@@ -453,6 +454,15 @@ static u8 get_place(const Thing *t, s16 *x, s16 *y, u8 *flip) {
     return p.seen;
 }
 
+typedef u32 __attribute__((may_alias, aligned(2))) TwoColors;
+
+static void copy_palette(NGColor *to, const NGColor *from) {
+    TwoColors *out = (TwoColors *)to;
+    const TwoColors *in = (const TwoColors *)from;
+    for (u8 i = NG_PAL_SIZE / 2; i; i--)
+        *out++ = *in++;
+}
+
 static NGColor *take_palette(u8 palette) {
     NGColor *colors = g.room ? NGPalQueueAlloc(palette) : NULL;
     if (colors)
@@ -486,6 +496,7 @@ static u8 light(Thing *t, s16 x, s16 y, u8 flip) {
         colors[++i] = NG_RGB(c->r, c->g, c->b);
     while (i < NG_PAL_SIZE - 1)
         colors[++i] = NG_COLOR_BLACK;
+    copy_palette(t->colors, colors);
     t->is_lit = 1;
     t->lit_x = x;
     t->lit_y = y;
@@ -534,6 +545,16 @@ static u8 pay(u8 credit, u16 lines) {
 
 /* === What can not wait === */
 
+/* What it looked like before a flash is still right, or as good as anything that waits for its turn.
+ * Several often flash at once, and lighting them all again would take half of a frame. */
+static void end_flash(Thing *t) {
+    NGColor *colors = t->is_lit && !t->urgent ? take_palette(t->palette) : NULL;
+    if (colors)
+        copy_palette(colors, t->colors);
+    else
+        hurry(t);
+}
+
 static void end_flashes(void) {
     g.flashing = 0;
     for (u8 i = 0; i < g.used; i++) {
@@ -543,7 +564,7 @@ static void end_flashes(void) {
         if (--t->flash)
             g.flashing = 1;
         else
-            hurry(t);
+            end_flash(t);
     }
 }
 

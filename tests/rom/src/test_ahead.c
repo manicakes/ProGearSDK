@@ -197,6 +197,38 @@ static void test_crowd(void) {
     RT_CHECK_EQ(wrong, 0);
 }
 
+static void busy_frame(u16 lines) {
+    NGEngineFrameStart();
+    work(lines);
+    NGEngineFrameEnd();
+}
+
+/* Steps that find no time are made up for by the next one */
+static void test_zoom(void) {
+    rt_case("a zoom takes as long with much to do as with little");
+    rt_reset();
+    spawn(&NGVisualAsset_fighter, 100, 20, 1);
+    for (u8 busy = 0; busy < 2; busy++) {
+        NGCameraSetScale(NG_CAM_SCALE_100);
+        NGCameraSetZoomSpeed(FIX(1) / 8);
+        settle();
+        for (u8 i = 0; i < 6; i++)
+            busy_frame(busy ? 300 : 0);
+        NGCameraSetTargetScale(NG_CAM_SCALE_100 - 40); /* 20 steps of 2 */
+        u8 steps = 0;
+        u16 scale = NG_CAM_SCALE_100;
+        for (u8 i = 0; i < 24; i++) {
+            busy_frame(busy ? 300 : 0);
+            steps = (u8)(steps + (NGCameraGetScale() != scale));
+            scale = NGCameraGetScale();
+            RT_CHECK(i < 14 || scale <= NG_CAM_SCALE_100 - 20); /* Five frames behind at most */
+        }
+        RT_CHECK_EQ(scale, NG_CAM_SCALE_100 - 40);
+        RT_CHECK(busy ? steps < 20 : steps > 10);
+    }
+    NGCameraSetScale(NG_CAM_SCALE_100);
+}
+
 int main(void) {
     static const NGEngineLimits limits = {.frames_ahead = 1};
     NGEngineInitWith(&limits);
@@ -204,5 +236,6 @@ int main(void) {
     test_overflow();
     test_effects();
     test_crowd();
+    test_zoom();
     rt_done();
 }

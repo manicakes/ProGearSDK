@@ -76,6 +76,8 @@ typedef struct {
 } NGCameraView;
 
 void _NGCameraGetView(NGCameraView *view);
+/* Zooms on towards the target. Called before the game works on a frame */
+void _NGCameraZoom(void);
 
 static inline u8 _NGCameraViewEqual(const NGCameraView *a, const NGCameraView *b) {
     return a->x == b->x && a->y == b->y && a->shake_x == b->shake_x && a->shake_y == b->shake_y &&

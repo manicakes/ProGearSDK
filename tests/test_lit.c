@@ -398,6 +398,29 @@ static void test_flash(void) {
     }
     frame(263, 20);
     ASSERT_EQ(colors_of[20][1] != 77, 1, "then the light is back, even in a late frame");
+
+    /* Several at once, with nothing that changes meanwhile */
+    NGColor before[NG_PAL_SIZE];
+    begin();
+    a = thing(&world, &stone, 20);
+    frame(50, 20);
+    memcpy(before, colors_of[20], sizeof(before));
+    NGLitFlash(a, white, 1);
+    frame(50, 20);
+    ASSERT_EQ(colors_of[20][1], 77, "white again");
+    frame(50, 20);
+    ASSERT_EQ(memcmp(before, colors_of[20], sizeof(before)), 0, "all colors are as before");
+
+    NGLitFlash(a, white, 1);
+    frame(50, 20);
+    NGLitSetMaterial(a, &tin);
+    frame(50, 20);
+    NGColor tinned[NG_PAL_SIZE];
+    memcpy(tinned, colors_of[20], sizeof(tinned));
+    begin();
+    thing(&world, &tin, 21);
+    frame(50, 20);
+    ASSERT_EQ(memcmp(tinned, colors_of[21], sizeof(tinned)), 0, "made of something else meanwhile");
 }
 
 static void test_limits(void) {

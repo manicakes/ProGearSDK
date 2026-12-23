@@ -7,6 +7,7 @@
 #include <camera.h>
 #include <actor.h>
 #include <engine.h>
+#include <ng_interrupt.h>
 #include <ng_rand.h>
 
 #include "sdk_internal.h"
@@ -24,6 +25,10 @@ static struct {
         u16 target; /* 128..256 */
         u16 plan;   /* 128..256. Layers have enough sprites for this one as well */
         u8 step;    /* Scale units per frame */
+        u16 due;    /* Where scale would be if every step were shown */
+        u8 waited;  /* Frames since the last step that was shown */
+        u8 pace;    /* As many frames for each, if nothing else tells how much time there is */
+        u32 lag;    /* Frames that were late before the last step */
     } zoom;
     struct {
         u8 intensity;
@@ -56,6 +61,7 @@ static struct {
     .zoom.target = NG_CAM_SCALE_100,
     .zoom.plan = NG_CAM_SCALE_100,
     .zoom.step = 2,
+    .zoom.due = NG_CAM_SCALE_100,
     .track.actor = NG_ACTOR_INVALID,
     .track.actor_b = NG_ACTOR_INVALID,
     .track.min_auto_scale = NG_CAM_SCALE_50,
@@ -76,8 +82,7 @@ static inline u16 clamp_scale(u16 s) {
 void NGCameraInit(void) {
     camera.x = 0;
     camera.y = 0;
-    camera.zoom.scale = NG_CAM_SCALE_100;
-    camera.zoom.target = NG_CAM_SCALE_100;
+    NGCameraSetScale(NG_CAM_SCALE_100);
     camera.zoom.plan = NG_CAM_SCALE_100;
     camera.zoom.step = 2;
     camera.shake.timer = 0;
@@ -124,6 +129,8 @@ void NGCameraSetScale(u16 scale) {
     u16 s = clamp_scale(scale);
     camera.zoom.scale = s;
     camera.zoom.target = s;
+    camera.zoom.due = s;
+    camera.zoom.waited = 0;
 }
 
 void NGCameraSetTargetScale(u16 scale) {
@@ -182,29 +189,52 @@ static fixed approach(fixed current, fixed target) {
     return current + FIX_MUL(left, camera.track.look_speed);
 }
 
-void NGCameraUpdate(void) {
-    /* Freeze camera motion, zoom, and shake while paused */
-    if (NGEngineIsPaused())
+/* A step gives everything in the scene another size, which can take longer than all the rest of a
+ * frame. When the time is short, one step is shown for a few frames, and the next is as much
+ * larger. The zoom takes no longer for that, and nobody sees the difference. */
+#define STEP_LINES   470 /* There is time for one when this many are left */
+#define LONGEST_STEP 5   /* Frames */
+#define LATE_PACE    3   /* Frames for each step if a frame with one comes too late */
+
+static u8 has_time_for_step(void) {
+    u8 waited = ++camera.zoom.waited;
+    if (waited >= LONGEST_STEP)
+        return 1;
+    u16 left = _NGEngineLinesToDeadline(_NGEngineLine());
+    if (left != 0xFFFF)
+        return left >= STEP_LINES;
+    if (waited == 1)
+        camera.zoom.pace = (ng_lag_count != camera.zoom.lag) ? LATE_PACE : 1;
+    return waited >= camera.zoom.pace;
+}
+
+void _NGCameraZoom(void) {
+    u16 due = camera.zoom.due, target = camera.zoom.target;
+    if ((camera.zoom.scale == due && due == target) || NGEngineIsPaused())
+        return;
+    if (due < target)
+        due = (u16)NG_MIN(due + camera.zoom.step, target);
+    else if (due > target)
+        due = (u16)NG_MAX(due - camera.zoom.step, target);
+    camera.zoom.due = due;
+    if (camera.zoom.scale == due || !has_time_for_step())
         return;
 
-    if (camera.zoom.scale != camera.zoom.target) {
-        u16 old_w = NGCameraGetVisibleWidth();
-        u16 old_h = NGCameraGetVisibleHeight();
-        if (camera.zoom.scale < camera.zoom.target) {
-            u16 next = (u16)(camera.zoom.scale + camera.zoom.step);
-            camera.zoom.scale = (next > camera.zoom.target) ? camera.zoom.target : next;
-        } else {
-            u16 next = (camera.zoom.scale > camera.zoom.step)
-                           ? (u16)(camera.zoom.scale - camera.zoom.step)
-                           : NG_CAM_SCALE_50;
-            camera.zoom.scale = (next < camera.zoom.target) ? camera.zoom.target : next;
-        }
-        /* What is tracked stays in the middle */
-        if (NGActorIsValid(camera.track.actor)) {
-            camera.x += (fixed)((s16)old_w - (s16)NGCameraGetVisibleWidth()) << (FIX_SHIFT - 1);
-            camera.y += (fixed)((s16)old_h - (s16)NGCameraGetVisibleHeight()) << (FIX_SHIFT - 1);
-        }
+    s16 old_w = (s16)NGCameraGetVisibleWidth(), old_h = (s16)NGCameraGetVisibleHeight();
+    camera.zoom.scale = due;
+    camera.zoom.waited = 0;
+    camera.zoom.lag = ng_lag_count;
+    /* What is tracked stays in the middle */
+    if (NGActorIsValid(camera.track.actor)) {
+        camera.x += (fixed)(old_w - (s16)NGCameraGetVisibleWidth()) << (FIX_SHIFT - 1);
+        camera.y += (fixed)(old_h - (s16)NGCameraGetVisibleHeight()) << (FIX_SHIFT - 1);
     }
+}
+
+void NGCameraUpdate(void) {
+    /* Freeze camera motion and shake while paused */
+    if (NGEngineIsPaused())
+        return;
 
     camera.track.look_cur_x = approach(camera.track.look_cur_x, camera.track.look_target_x);
     camera.track.look_cur_y = approach(camera.track.look_cur_y, camera.track.look_target_y);

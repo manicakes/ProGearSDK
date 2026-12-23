@@ -36,6 +36,7 @@ static u16 *batch_limit = batch;
 
 static u8 loaded_count; /* Sprites that were in use since the band was set */
 static u8 drawn_count;  /* Sprites on screen */
+static u8 told;         /* The palette that lighting was told of last, in this frame */
 
 void _NGSpriteBatchReset(void) {
     batch_next = batch;
@@ -63,6 +64,7 @@ u8 NGSpriteBatchCount(void) {
 
 /* Lighting has to know the palettes on screen */
 static void __attribute__((noinline)) use_palette(u8 palette) {
+    told = palette;
     if (_NGPalIsShadowed(palette))
         return;
     _NGPaletteMaskSet(_ng_lighting_new_palettes, palette);
@@ -89,7 +91,8 @@ u8 NGSpriteBatchPushScaled(s16 screen_x, s16 screen_y, u32 scb1_entry, u8 palett
     bytes[0] = palette;
     bytes[1] = (u8)scb1_entry;
     next[TILE] = (u16)(scb1_entry >> 16);
-    if (next[TILE] != next[LOADED_TILE] || next[ATTRIBUTES] != next[LOADED_ATTRIBUTES])
+    if (palette != told &&
+        (next[TILE] != next[LOADED_TILE] || next[ATTRIBUTES] != next[LOADED_ATTRIBUTES]))
         use_palette(palette);
     return 1;
 }
@@ -134,6 +137,7 @@ void _NGSpriteBatchDraw(void) {
     if (count < drawn_count)
         NGVramQFill((u16)(NG_SCB3_BASE + batch_first + count), 1, 0, (u16)(drawn_count - count));
     drawn_count = count;
+    told = 0; /* Nothing in the batch uses this one */
 
     /* Games push the batch again every frame, but not while paused */
     if (!NGEngineIsPaused())

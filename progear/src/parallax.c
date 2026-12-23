@@ -38,6 +38,11 @@ typedef struct {
     u16 camera_scale, camera_plan; /* 0 = has to be computed */
     u16 scale, plan_scale;
 
+    /* Cameras seldom move up and down: where they were, and the distance that it makes */
+    fixed camera_y;
+    s16 camera_shake_y;
+    s16 off_y;
+
     NGGraphic *graphic;
 } Parallax;
 
@@ -111,14 +116,18 @@ static s16 layer_distance(fixed camera, fixed factor, fixed scroll, s16 shake, f
 static void sync_parallax_graphic(Parallax *p, const NGCameraView *view, fixed cam_x, fixed cam_y) {
     if (!p->graphic || !p->asset || !p->visible)
         return;
+    if (p->moved || p->camera_y != cam_y || p->camera_shake_y != view->shake_y) {
+        p->camera_y = cam_y;
+        p->camera_shake_y = view->shake_y;
+        p->off_y =
+            (s16)(layer_distance(cam_y, p->parallax_y, p->scroll_y, view->shake_y, p->shake_scale) -
+                  p->offset_y);
+    }
     p->moved = 0;
 
     s16 off_x =
         (s16)(layer_distance(cam_x, p->parallax_x, p->scroll_x, view->shake_x, p->shake_scale) -
               p->offset_x);
-    s16 off_y =
-        (s16)(layer_distance(cam_y, p->parallax_y, p->scroll_y, view->shake_y, p->shake_scale) -
-              p->offset_y);
 
     if (p->camera_scale != view->scale || p->camera_plan != view->plan_scale) {
         p->camera_scale = view->scale;
@@ -135,7 +144,7 @@ static void sync_parallax_graphic(Parallax *p, const NGCameraView *view, fixed c
     else
         screen_x = _NGScalePixels((s16)-off_x, scale);
 
-    graphic_move(p->graphic, screen_x, _NGScalePixels((s16)-off_y, scale));
+    graphic_move(p->graphic, screen_x, _NGScalePixels((s16)-p->off_y, scale));
 }
 
 NGParallaxHandle NGParallaxCreate(const NGVisualAsset *asset, u16 width, u16 height,
@@ -216,6 +225,7 @@ void NGParallaxAddToScene(NGParallaxHandle handle, s16 offset_x, s16 offset_y, u
     p->offset_y = offset_y;
     p->z = z;
     p->in_scene = 1;
+    p->moved = 1;
 
     if (p->graphic) {
         NGGraphicSetLayer(p->graphic, (p->plane == NG_PARALLAX_LAYER_FG)

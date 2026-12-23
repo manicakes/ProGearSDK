@@ -124,6 +124,7 @@ static void test_gauge(void) {
     RT_CHECK(measure(&m, &full, &lost));
     RT_CHECK_EQ(full, 28);
     RT_CHECK_EQ(lost, 50);
+    NGWaitVBlank(); /* The interrupt must not come while the time is taken */
     RT_TIME("gauge that did not change", 700, NGGaugeUpdate(&g));
     RT_TIME("gauge whose lost part shrinks", 2500, NGGaugeUpdate(&m));
     NGGaugeRedraw(&g);

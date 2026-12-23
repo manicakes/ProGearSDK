@@ -55,7 +55,14 @@ fixed NGCameraGetY(void);
 /** Set smooth scale directly (128..256; 256 = 100%). */
 void NGCameraSetScale(u16 scale);
 
-/** Set target smooth scale for animated zoom (128..256). */
+/**
+ * Zoom to this scale (128..256), at the speed of NGCameraSetZoomSpeed().
+ *
+ * The scale changes at the beginning of a frame, so what a game works out from
+ * NGCameraGetVisibleWidth() is right for the picture that it makes. Drawing everything at
+ * another size takes time. When there is little of it, the camera takes larger steps in fewer
+ * frames, and arrives as soon.
+ */
 void NGCameraSetTargetScale(u16 scale);
 
 /**
@@ -79,6 +86,7 @@ u16 NGCameraGetTargetScale(void);
 /** Convenience coarse zoom setters (NG_CAM_ZOOM_50..NG_CAM_ZOOM_100). */
 void NGCameraSetZoom(u8 zoom);
 void NGCameraSetTargetZoom(u8 zoom);
+/** Speed of a zoom to a target per frame, with FIX(1) for 16 of the 256 steps (up to FIX(2)). */
 void NGCameraSetZoomSpeed(fixed speed);
 u8 NGCameraGetZoom(void);
 u8 NGCameraIsZooming(void);
