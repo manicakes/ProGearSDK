@@ -29,32 +29,32 @@ Hero hero;
 
 /* clang-format off */
 static const Attack jab = {
-    LOU_JAB, 3, {3, 6, 5}, 1, 1, 14, 62, 60, 96, 12, 5, 7, HIT_STAGGER, 0, 0,
+    LOU_JAB, 3, {3, 6, 5}, 1, 1, {14, 62, 60, 96, 12}, 5, 7, HIT_STAGGER, 0, 0,
     NGSFX_WHOOSH, NGSFX_PUNCH};
 static const Attack cross = {
-    LOU_CROSS, 3, {4, 7, 6}, 1, 1, 14, 66, 60, 96, 12, 7, 10, HIT_STAGGER, 0, 6,
+    LOU_CROSS, 3, {4, 7, 6}, 1, 1, {14, 66, 60, 96, 12}, 7, 10, HIT_STAGGER, 0, 6,
     NGSFX_WHOOSH, NGSFX_PUNCH};
 static const Attack upper = {
-    LOU_UPPER, 4, {5, 4, 8, 9}, 2, 2, 8, 52, 40, 130, 12, 14, 18, HIT_FALL, ATK_HEAVY, 14,
+    LOU_UPPER, 4, {5, 4, 8, 9}, 2, 2, {8, 52, 40, 130, 12}, 14, 18, HIT_FALL, ATK_HEAVY, 14,
     NGSFX_HYA, NGSFX_SMACK};
 static const Attack kick = {
-    LOU_KICK, 3, {6, 8, 8}, 1, 1, 14, 72, 40, 90, 12, 12, 16, HIT_FAR, ATK_HEAVY, 8,
+    LOU_KICK, 3, {6, 8, 8}, 1, 1, {14, 72, 40, 90, 12}, 12, 16, HIT_FAR, ATK_HEAVY, 8,
     NGSFX_HYA, NGSFX_SMACK};
 static const Attack stomp = {
-    LOU_STOMP, 2, {8, 13}, 1, 1, 4, 44, 0, 20, 16, 11, 0, HIT_STAGGER, ATK_DOWN | ATK_HEAVY, 0,
+    LOU_STOMP, 2, {8, 13}, 1, 1, {4, 44, 0, 20, 16}, 11, 0, HIT_STAGGER, ATK_DOWN | ATK_HEAVY, 0,
     NGSFX_WHOOSH, NGSFX_SMACK};
 static const Attack riposte = {
-    LOU_RIPOSTE, 3, {11, 15, 13}, 1, 1, 0, 84, 40, 96, 20, 30, 0, HIT_FAR, ATK_HEAVY, 10,
+    LOU_RIPOSTE, 3, {11, 15, 13}, 1, 1, {0, 84, 40, 96, 20}, 30, 0, HIT_FAR, ATK_HEAVY, 10,
     NGSFX_HYA, NGSFX_SLAM};
 /* These go on for as long as he is in the air, or turns */
 static const Attack jump_kick = {
-    LOU_JUMPKICK, 2, {4, 60}, 1, 1, 4, 58, 0, 70, 14, 13, 16, HIT_FALL, ATK_HEAVY, 0,
+    LOU_JUMPKICK, 2, {4, 60}, 1, 1, {4, 58, 0, 70, 14}, 13, 16, HIT_FALL, ATK_HEAVY, 0,
     NGSFX_HYA, NGSFX_SMACK};
 static const Attack elbow = {
-    LOU_ELBOW, 2, {5, 60}, 1, 1, 0, 40, 0, 40, 18, 20, 20, HIT_FALL, ATK_HEAVY | ATK_DOWN, 0,
+    LOU_ELBOW, 2, {5, 60}, 1, 1, {0, 40, 0, 40, 18}, 20, 20, HIT_FALL, ATK_HEAVY | ATK_DOWN, 0,
     NGSFX_HYA, NGSFX_SLAM};
 static const Attack lariat = {
-    LOU_LARIAT, 1, {1}, 0, 0, 0, 62, 20, 100, 18, 12, 14, HIT_FAR, ATK_HEAVY | ATK_AROUND, 0,
+    LOU_LARIAT, 1, {1}, 0, 0, {0, 62, 20, 100, 18}, 12, 14, HIT_FAR, ATK_HEAVY | ATK_AROUND, 0,
     NGSFX_SWING, NGSFX_SMACK};
 /* clang-format on */
 
@@ -450,7 +450,7 @@ u8 HeroHit(Fighter *from, const Attack *a) {
     FighterFlash(f);
     hero.combo = 0;
     HudBreakCombo();
-    fixed height = FIX((s16)NGClamp((a->low + a->high) >> 1, 16, 84));
+    fixed height = FIX((s16)NGClamp((a->reach.low + a->reach.high) >> 1, 16, 84));
     u8 right = from->x < f->x;
     EffectHit(f->x, f->y, f->h + height, (a->flags & ATK_HEAVY) ? SPARK_HEAVY : SPARK_LIGHT);
     NGSfxPlayPan(a->hit_sound, WorldPan(f->x));

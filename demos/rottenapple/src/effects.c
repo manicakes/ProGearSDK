@@ -55,13 +55,13 @@ void EffectHit(fixed x, fixed y, fixed h, u8 kind) {
 void EffectWave(fixed x, fixed y) {
     Puff *p = spawn(&waves, x, y + FIX(9), 0);
     if (p)
-        NGActorSetZ(p->actor, (u8)(DepthOf(FIX_INT(y)) - 4));
+        NGActorSetZ(p->actor, (u8)(NGSceneGroundZ(FIX_INT(y)) - 4));
 }
 
 void EffectDust(fixed x, fixed y) {
     Puff *p = spawn(&dusts, x, y + FIX(3), 0);
     if (p)
-        NGActorSetZ(p->actor, (u8)(DepthOf(FIX_INT(y)) + 2));
+        NGActorSetZ(p->actor, (u8)(NGSceneGroundZ(FIX_INT(y)) + 2));
 }
 
 /* === Bits: 12.4 fixed point, on the screen === */

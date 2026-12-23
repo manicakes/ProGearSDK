@@ -81,10 +81,6 @@ const Body bodies[KINDS] = {
 void FighterCreate(Fighter *f, u8 palette) {
     f->palette = palette;
     f->actor = NG_ACTOR_INVALID;
-    f->shadow = NGActorCreate(&NGVisualAsset_shadow);
-    NGActorSetAnchorPixels(f->shadow, 48, 8);
-    NGActorAddToScene(f->shadow, 0, 0, Z_SHADOW);
-    NGActorSetVisible(f->shadow, 0);
     f->state = ST_GONE;
     f->visible = 0;
     NGLightingExcludePalette(palette);
@@ -101,7 +97,12 @@ void FighterDress(Fighter *f, Kind kind, u8 variant) {
     NGActorAddToScene(f->actor, FIX(-300), FIX(-300), 100);
     NGActorSetPalette(f->actor, f->palette);
     NGActorSetFrame(f->actor, 0);
-    NGActorSetFrame(f->shadow, b->shadow);
+    NGActorSetDepthFromY(f->actor, 1);
+    /* It goes away together with its owner */
+    NGActorHandle shadow = NGActorCreate(&NGVisualAsset_shadow);
+    NGActorSetAnchorPixels(shadow, 48, 8);
+    NGActorSetFrame(shadow, b->shadow);
+    NGActorAttachShadow(shadow, f->actor, 0, 1, Z_SHADOW);
     NGLitSetMaterial(f->light, b->materials[variant]);
     NGLitFollow(f->light, f->actor, 0, (s16) - (b->tall >> 1));
     f->h = f->vx = f->vy = f->vh = 0;
@@ -121,7 +122,6 @@ void FighterUndress(Fighter *f) {
     f->actor = NG_ACTOR_INVALID;
     f->state = ST_GONE;
     f->visible = 0;
-    NGActorSetVisible(f->shadow, 0);
 }
 
 void FighterSetState(Fighter *f, State state) {
@@ -185,22 +185,24 @@ u8 FighterUpdateAttack(Fighter *f) {
     return 0;
 }
 
+/* Show the actor where its fighter is */
+static void place(const Fighter *f) {
+    NGActorSetPos(f->actor, f->x, f->y);
+    NGActorSetElevation(f->actor, f->h);
+    NGActorSetHFlip(f->actor, f->left);
+}
+
 u8 AttackReaches(const Attack *a, const Fighter *from, const Fighter *to) {
-    s16 dy = (s16)(FighterY(to) - FighterY(from));
-    if (dy > a->depth || dy < -a->depth)
+    if (to->state == ST_LIE && !(a->flags & ATK_DOWN))
         return 0;
-    s16 dx = (s16)(FighterX(to) - FighterX(from));
-    if (from->left)
-        dx = (s16)-dx;
-    if ((a->flags & ATK_AROUND) && dx < 0)
-        dx = (s16)-dx;
-    u8 half = to->body->half_width;
-    if (dx < a->near - half || dx > a->far + half)
-        return 0;
-    if (to->state == ST_LIE)
-        return a->flags & ATK_DOWN;
-    s16 feet = (s16)(FIX_INT(to->h) - FIX_INT(from->h));
-    return feet <= a->high && feet + to->body->tall >= a->low;
+    const Body *b = to->body;
+    NGVolume reach = a->reach;
+    NGVolume body = {.back = (s16)-b->half_width, .front = b->half_width, .high = b->tall};
+    if (a->flags & ATK_AROUND)
+        reach.back = (s16)-reach.front;
+    place(from);
+    place(to);
+    return NGActorVolumeOverlap(from->actor, &reach, to->actor, &body, NULL);
 }
 
 /* === Falling === */
@@ -283,13 +285,8 @@ void FighterDraw(Fighter *f) {
     if (f->kind == KIND_LORD && f->left && lord_left[picture])
         picture = lord_left[picture];
     NGActorSetFrame(f->actor, picture);
-    NGActorSetHFlip(f->actor, f->left);
-    NGActorSetPos(f->actor, f->x, f->y - f->h);
-    u8 z = DepthOf(FighterY(f));
-    NGActorSetZ(f->actor, (u8)(z + f->in_front));
-
-    NGActorSetVisible(f->shadow, f->visible);
-    NGActorSetPos(f->shadow, f->x, f->y + FIX(1));
+    NGActorSetDepthBias(f->actor, f->in_front);
+    place(f);
 }
 
 void FighterFlash(const Fighter *f) {

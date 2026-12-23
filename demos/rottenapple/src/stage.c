@@ -210,9 +210,9 @@ enum { CAN_FRAME, CAN_FRAME_OPEN, CAN_FRAME_SIDE };
 
 static struct {
     NGActorHandle actor;
-    fixed h, vh;
-    fixed x, vx;
+    fixed vh, vx;
     u8 state;
+    u8 hops; /* It is in the air */
 } cans[CANS];
 
 /* === Food === */
@@ -222,8 +222,8 @@ static const u8 food_life[4] = {0, 35, 60, 120};
 
 static struct {
     NGActorHandle actor;
-    fixed x, h, vh;
-    s16 y;
+    fixed vh;
+    u8 falls;
     u8 what;
     u16 frames;
 } foods[FOODS];
@@ -233,13 +233,12 @@ static void drop_food(u8 what, s16 x, s16 y) {
         if (foods[i].what)
             continue;
         foods[i].what = what;
-        foods[i].x = FIX(x);
-        foods[i].y = y;
-        foods[i].h = FIX(40);
         foods[i].vh = FIX(3.4);
+        foods[i].falls = 1;
         foods[i].frames = 900;
         NGActorSetFrame(foods[i].actor, (u8)(what - 1));
-        NGActorSetZ(foods[i].actor, (u8)(DepthOf(y) + 1));
+        NGActorSetPos(foods[i].actor, FIX(x), FIX(y));
+        NGActorSetElevation(foods[i].actor, FIX(40));
         NGActorSetVisible(foods[i].actor, 1);
         return;
     }
@@ -250,19 +249,17 @@ static void update_food(void) {
         u8 what = foods[i].what;
         if (!what)
             continue;
-        if (foods[i].h > 0 || foods[i].vh > 0) {
-            foods[i].h += foods[i].vh;
-            foods[i].vh -= FIX(0.3);
-            if (foods[i].h < 0) {
-                foods[i].h = 0;
-                foods[i].vh = foods[i].vh < FIX(-2) ? -foods[i].vh >> 1 : 0;
+        NGActorHandle a = foods[i].actor;
+        if (foods[i].falls) {
+            NGActorMove(a, FIX(0.5), 0);
+            if (NGActorFall(a, &foods[i].vh, FIX(0.3))) {
+                foods[i].falls = foods[i].vh < FIX(-2);
+                foods[i].vh = -foods[i].vh >> 1;
             }
-            foods[i].x += FIX(0.5);
         }
-        NGActorSetPos(foods[i].actor, foods[i].x, FIX(foods[i].y) - foods[i].h);
-        u8 near_hero = Distance(FighterX(&hero.f), FIX_INT(foods[i].x)) < 26 &&
-                       Distance(FighterY(&hero.f), foods[i].y) < 14 && hero.f.h == 0;
-        u8 eaten = near_hero && foods[i].h == 0 && hero.f.life > 0 && hero.f.state <= ST_WALK;
+        u8 near_hero = Distance(FighterX(&hero.f), FIX_INT(NGActorGetX(a))) < 26 &&
+                       Distance(FighterY(&hero.f), FIX_INT(NGActorGetY(a))) < 14 && hero.f.h == 0;
+        u8 eaten = near_hero && !foods[i].falls && hero.f.life > 0 && hero.f.state <= ST_WALK;
         if (eaten) {
             HeroHeal(food_life[what]);
             HudAddScore(100);
@@ -271,11 +268,16 @@ static void update_food(void) {
         foods[i].frames--;
         if (eaten || !foods[i].frames) {
             foods[i].what = 0;
-            NGActorSetVisible(foods[i].actor, 0);
+            NGActorSetVisible(a, 0);
         } else {
-            NGActorSetVisible(foods[i].actor, foods[i].frames > 120 || (foods[i].frames & 4));
+            NGActorSetVisible(a, foods[i].frames > 120 || (foods[i].frames & 4));
         }
     }
+}
+
+static void hop(u8 can, fixed speed) {
+    cans[can].hops = 1;
+    cans[can].vh = speed;
 }
 
 void StageStrike(s16 x, s16 y, s16 reach) {
@@ -284,7 +286,7 @@ void StageStrike(s16 x, s16 y, s16 reach) {
         if (cans[i].state != CAN_WHOLE || Distance(c->x, x) > reach || Distance(c->y, y) > 18)
             continue;
         cans[i].state = CAN_FLIES;
-        cans[i].vh = FIX(4.2);
+        hop(i, FIX(4.2));
         cans[i].vx = x < c->x ? FIX(1.8) : FIX(-1.8);
         NGActorSetFrame(cans[i].actor, CAN_FRAME_OPEN);
         EffectBits(FIX(c->x), FIX(c->y), FIX(56), 6, BIT_SCRAP);
@@ -298,8 +300,8 @@ void StageStrike(s16 x, s16 y, s16 reach) {
 
 void StageShake(void) {
     for (u8 i = 0; i < CANS; i++) {
-        if (cans[i].state == CAN_WHOLE && !cans[i].h)
-            cans[i].vh = FIX(1.8);
+        if (cans[i].state == CAN_WHOLE && !cans[i].hops)
+            hop(i, FIX(1.8));
     }
 }
 
@@ -309,27 +311,23 @@ static void update_cans(void) {
         NGActorSetVisible(cans[next].actor, WorldIsNear(can_list[next].x));
     u8 rumbling = WorldIsRumbling() && (game.frame & 7) == 0;
     for (u8 i = 0; i < CANS; i++) {
-        const Can *c = &can_list[i];
-        if (!WorldIsNear(c->x))
+        NGActorHandle a = cans[i].actor;
+        if (!WorldIsNear(can_list[i].x))
             continue;
-        if (rumbling && !cans[i].h && !cans[i].vh)
-            cans[i].vh = FIX(0.7);
-        if (!cans[i].h && !cans[i].vh)
+        if (rumbling && !cans[i].hops)
+            hop(i, FIX(0.7));
+        if (!cans[i].hops)
             continue;
-        cans[i].h += cans[i].vh;
-        cans[i].vh -= FIX(0.32);
         if (cans[i].state == CAN_FLIES)
-            cans[i].x += cans[i].vx;
-        if (cans[i].h <= 0) {
-            cans[i].h = 0;
-            cans[i].vh = 0;
+            NGActorMove(a, cans[i].vx, 0);
+        if (NGActorFall(a, &cans[i].vh, FIX(0.32))) {
+            cans[i].hops = 0;
             if (cans[i].state == CAN_FLIES) {
                 cans[i].state = CAN_DOWN;
-                NGActorSetFrame(cans[i].actor, CAN_FRAME_SIDE);
-                NGSfxPlayPriority(NGSFX_CLANK, WorldPan(cans[i].x), NG_SFX_PRIORITY_LOW);
+                NGActorSetFrame(a, CAN_FRAME_SIDE);
+                NGSfxPlayPriority(NGSFX_CLANK, WorldPan(NGActorGetX(a)), NG_SFX_PRIORITY_LOW);
             }
         }
-        NGActorSetPos(cans[i].actor, cans[i].x, FIX(c->y) - cans[i].h);
     }
 }
 
@@ -371,12 +369,15 @@ void StageInit(void) {
         NGLitFollow(lit, a, 0, -34);
         NGLitSetGlow(lit, CAN_SHINES);
         NGLitSetPriority(lit, NG_LIT_LOW);
-        NGActorAddToScene(a, FIX(can_list[i].x), FIX(can_list[i].y), DepthOf(can_list[i].y));
+        NGActorAddToScene(a, FIX(can_list[i].x), FIX(can_list[i].y), 0);
+        NGActorSetDepthFromY(a, 1);
     }
     for (u8 i = 0; i < FOODS; i++) {
         NGActorHandle a = foods[i].actor = NGActorCreate(&NGVisualAsset_food);
         NGActorSetAnchorPixels(a, 16, 29);
-        NGActorAddToScene(a, FIX(-300), 0, 100);
+        NGActorAddToScene(a, FIX(-300), 0, 0);
+        NGActorSetDepthFromY(a, 1);
+        NGActorSetDepthBias(a, 1);
     }
     sign = NGActorCreate(&NGVisualAsset_sign);
     NGActorSetAnchorPixels(sign, 60, 34);
@@ -390,10 +391,10 @@ void StageReset(void) {
     HudShowGo(0);
     for (u8 i = 0; i < CANS; i++) {
         cans[i].state = CAN_WHOLE;
-        cans[i].h = cans[i].vh = 0;
-        cans[i].x = FIX(can_list[i].x);
+        cans[i].hops = 0;
         NGActorSetFrame(cans[i].actor, CAN_FRAME);
-        NGActorSetPos(cans[i].actor, cans[i].x, FIX(can_list[i].y));
+        NGActorSetPos(cans[i].actor, FIX(can_list[i].x), FIX(can_list[i].y));
+        NGActorSetElevation(cans[i].actor, 0);
     }
     for (u8 i = 0; i < FOODS; i++) {
         foods[i].what = 0;

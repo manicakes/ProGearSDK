@@ -63,9 +63,7 @@ typedef struct {
     u8 steps;
     u8 ticks[ATTACK_STEPS];
     u8 hit_from, hit_to; /* Steps in which it hits */
-    u8 near, far;        /* Pixels in front of the feet */
-    u8 low, high;        /* Height above the ground */
-    u8 depth;            /* Difference in y */
+    NGVolume reach;
     u8 damage;
     u8 posture;
     u8 effect;
@@ -90,7 +88,7 @@ typedef struct {
 } Body;
 
 typedef struct {
-    NGActorHandle actor, shadow;
+    NGActorHandle actor;
     const Body *body;
     fixed x, y, h;
     fixed vx, vy, vh;

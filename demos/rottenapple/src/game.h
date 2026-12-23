@@ -78,12 +78,12 @@ static inline s16 Distance(s16 a, s16 b) {
     return (s16)(a > b ? a - b : b - a);
 }
 
-/* What stands closer to the viewer is in front */
-#define Z_SHADOW 2
-#define Z_FLOOR  3
-#define Z_EFFECT 235
-static inline u8 DepthOf(s16 y) {
-    return (u8)(10 + (y - 228) * 3);
-}
+/* What stands closer to the viewer is in front: 3 for each line of the street, from
+ * GROUND_TOP on. See NGSceneSetGround() */
+#define GROUND_TOP 228
+#define Z_SHADOW   2
+#define Z_FLOOR    3
+#define Z_STREET   10
+#define Z_EFFECT   235
 
 #endif

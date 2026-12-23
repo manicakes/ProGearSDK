@@ -370,6 +370,7 @@ int main(void) {
         .ui = 32,
     };
     NGGraphicSetBands(&bands);
+    NGSceneSetGround(GROUND_TOP, Z_STREET, 3);
 
     game.difficulty = (u8)NGSoftDipGet(NG_SOFT_DIP_DIFFICULTY);
     HeroInit();

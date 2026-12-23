@@ -23,49 +23,49 @@ Foe *foe_shown;
 
 /* clang-format off */
 static const Attack razor_punch = {
-    FOE_ATTACK, 5, {17, 5, 5, 6, 8}, 1, 2, 10, 58, 50, 95, 10, 6, 10, HIT_STAGGER, 0, 0,
+    FOE_ATTACK, 5, {17, 5, 5, 6, 8}, 1, 2, {10, 58, 50, 95, 10}, 6, 10, HIT_STAGGER, 0, 0,
     NGSFX_WHOOSH, NGSFX_PUNCH};
 static const Attack razor_kick = {
-    FOE_HEAVY, 5, {14, 12, 7, 7, 10}, 2, 2, 16, 66, 40, 110, 10, 10, 16, HIT_FALL, ATK_HEAVY, 8,
+    FOE_HEAVY, 5, {14, 12, 7, 7, 10}, 2, 2, {16, 66, 40, 110, 10}, 10, 16, HIT_FALL, ATK_HEAVY, 8,
     NGSFX_WHOOSH, NGSFX_SMACK};
 static const Attack razor_knee = {
-    FOE_SPECIAL, 5, {22, 9, 9, 7, 10}, 1, 2, 8, 44, 30, 100, 10, 10, 16, HIT_FALL,
+    FOE_SPECIAL, 5, {22, 9, 9, 7, 10}, 1, 2, {8, 44, 30, 100, 10}, 10, 16, HIT_FALL,
     ATK_HEAVY | ATK_HOP, 68, NGSFX_HYA, NGSFX_SMACK};
 
 static const Attack slick_slash = {
-    FOE_ATTACK, 5, {18, 5, 6, 6, 8}, 1, 2, 10, 64, 30, 100, 10, 7, 10, HIT_STAGGER, 0, 0,
+    FOE_ATTACK, 5, {18, 5, 6, 6, 8}, 1, 2, {10, 64, 30, 100, 10}, 7, 10, HIT_STAGGER, 0, 0,
     NGSFX_WHOOSH, NGSFX_PUNCH};
 static const Attack slick_lunge = {
-    FOE_HEAVY, 5, {14, 16, 7, 9, 10}, 2, 3, 14, 72, 40, 90, 10, 12, 18, HIT_FALL, ATK_HEAVY, 60,
+    FOE_HEAVY, 5, {14, 16, 7, 9, 10}, 2, 3, {14, 72, 40, 90, 10}, 12, 18, HIT_FALL, ATK_HEAVY, 60,
     NGSFX_WHOOSH, NGSFX_SMACK};
 static const Attack slick_slide = {
-    FOE_SPECIAL, 5, {18, 11, 13, 7, 9}, 1, 2, 6, 52, 0, 16, 10, 8, 10, HIT_FALL,
+    FOE_SPECIAL, 5, {18, 11, 13, 7, 9}, 1, 2, {6, 52, 0, 16, 10}, 8, 10, HIT_FALL,
     ATK_DANGER, 76, NGSFX_ROLL, NGSFX_SMACK};
 
 static const Attack tank_fists = {
-    FOE_ATTACK, 5, {14, 15, 7, 12, 10}, 2, 3, 6, 52, 0, 90, 13, 14, 22, HIT_FALL, ATK_HEAVY, 6,
+    FOE_ATTACK, 5, {14, 15, 7, 12, 10}, 2, 3, {6, 52, 0, 90, 13}, 14, 22, HIT_FALL, ATK_HEAVY, 6,
     NGSFX_SWING, NGSFX_SMACK};
 static const Attack tank_charge = {
-    FOE_HEAVY, 5, {26, 11, 11, 11, 14}, 1, 3, 0, 40, 0, 80, 13, 14, 20, HIT_FAR,
+    FOE_HEAVY, 5, {26, 11, 11, 11, 14}, 1, 3, {0, 40, 0, 80, 13}, 14, 20, HIT_FAR,
     ATK_HEAVY | ATK_DANGER, 60, NGSFX_GROWL, NGSFX_SMACK};
 static const Attack tank_belly = {
-    FOE_SPECIAL, 5, {16, 7, 9, 9, 8}, 1, 2, 0, 42, 20, 90, 13, 8, 14, HIT_FALL, 0, 24,
+    FOE_SPECIAL, 5, {16, 7, 9, 9, 8}, 1, 2, {0, 42, 20, 90, 13}, 8, 14, HIT_FALL, 0, 24,
     NGSFX_SWING, NGSFX_SMACK};
 
 static const Attack lord_sign = {
-    FOE_ATTACK, 5, {16, 22, 6, 18, 14}, 2, 2, 20, 128, 0, 150, 16, 20, 34, HIT_FALL, ATK_HEAVY, 0,
+    FOE_ATTACK, 5, {16, 22, 6, 18, 14}, 2, 2, {20, 128, 0, 150, 16}, 20, 34, HIT_FALL, ATK_HEAVY, 0,
     NGSFX_SWING, NGSFX_SIGN};
 static const Attack lord_sweep = {
-    FOE_HEAVY, 5, {16, 18, 7, 7, 14}, 2, 3, 0, 124, 0, 46, 22, 16, 30, HIT_FALL, ATK_HEAVY, 10,
+    FOE_HEAVY, 5, {16, 18, 7, 7, 14}, 2, 3, {0, 124, 0, 46, 22}, 16, 30, HIT_FALL, ATK_HEAVY, 10,
     NGSFX_SWING, NGSFX_SIGN};
 static const Attack lord_stomp = {
-    FOE_SPECIAL, 5, {16, 24, 6, 14, 14}, 2, 2, 0, 130, 0, 5, 70, 14, 0, HIT_FALL,
+    FOE_SPECIAL, 5, {16, 24, 6, 14, 14}, 2, 2, {0, 130, 0, 5, 70}, 14, 0, HIT_FALL,
     ATK_HEAVY | ATK_DANGER | ATK_AROUND, 0, NGSFX_SLAM, NGSFX_SMACK};
 /* clang-format on */
 
 /* A blow by somebody who was thrown, or by a wave in the ground */
 static const Attack collision = {
-    0, 1, {1}, 0, 0, 0, 0, 0, 0, 0, 12, 20, HIT_FALL, ATK_HEAVY, 0, NGSFX_WHOOSH, NGSFX_SMACK};
+    0, 1, {1}, 0, 0, {0, 0, 0, 0, 0}, 12, 20, HIT_FALL, ATK_HEAVY, 0, NGSFX_WHOOSH, NGSFX_SMACK};
 
 typedef struct {
     const Attack *attack;
@@ -290,7 +290,7 @@ void FoeHit(Foe *foe, const Attack *a, u8 right) {
     FoeDamage(foe, damage, a->posture);
     foe->combo++;
 
-    s16 height = (s16)((a->low + a->high) >> 1);
+    s16 height = (s16)((a->reach.low + a->reach.high) >> 1);
     if (height > f->body->tall - 14)
         height = (s16)(f->body->tall - 14);
     if (lay)

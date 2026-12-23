@@ -19,8 +19,8 @@
  * the same code serve a fighting game's parry, a shmup's graze window and a
  * racer's kerb sensor.
  *
- * Boxes follow the actor: its anchor, flips and NGActorSetScale(). Camera zoom
- * changes only the picture, not the boxes.
+ * Boxes follow the actor: its anchor, flips, NGActorSetScale() and NGActorSetElevation().
+ * Camera zoom changes only the picture, not the boxes.
  *
  * Typical use, once per frame, from the attacker's side:
  * @code
@@ -70,6 +70,16 @@ typedef struct {
     s16 x, y;
     u16 w, h;
 } NGRect;
+
+/**
+ * A box in a scene with a ground, measured from the place where an actor stands. For games
+ * where a table says how far a move reaches, and not a box in each picture.
+ */
+typedef struct {
+    s16 back, front; /**< From here to there, in the direction in which the actor looks */
+    s16 low, high;   /**< The same above its feet */
+    s16 depth;       /**< Pixels to both sides of its lane, which is its Y on the ground */
+} NGVolume;
 
 /**
  * The outcome of one attacker-defender test.
@@ -174,6 +184,29 @@ u8 NGRectOverlap(const NGRect *a, const NGRect *b, NGRect *out);
  * @return 1 if any pair overlaps
  */
 u8 NGActorOverlap(NGActorHandle a, u8 kinds_a, NGActorHandle b, u8 kinds_b, NGRect *out);
+
+/**
+ * Test two volumes around actors that stand on the ground of a scene.
+ *
+ * They meet if their lanes are no further apart than both depths together, and if they
+ * overlap in X and in height. Each goes up with the elevation of its actor. An actor looks to
+ * the right, or to the left if it is flipped.
+ *
+ * @code
+ * static const NGVolume kick = {.back = 10, .front = 62, .low = 30, .high = 70, .depth = 12};
+ * static const NGVolume body = {.back = -15, .front = 15, .low = 0, .high = 98};
+ * if (NGActorVolumeOverlap(hero, &kick, foe, &body, &where)) ...
+ * @endcode
+ *
+ * @param a   First actor
+ * @param va  Volume around it
+ * @param b   Second actor
+ * @param vb  Volume around it
+ * @param out Receives the part that they share, on the picture and in the lane of @p b, or NULL
+ * @return 1 if they meet
+ */
+u8 NGActorVolumeOverlap(NGActorHandle a, const NGVolume *va, NGActorHandle b, const NGVolume *vb,
+                        NGRect *out);
 /** @} */
 
 /** @name Strikes */
@@ -214,6 +247,9 @@ NGStrikeResult NGCombatStrike(NGActorHandle attacker, NGActorHandle defender, NG
  * Resolve @p attacker's hitboxes against @p defender with a 2.5D depth-lane gate.
  * If @p z_tolerance > 0, rejects contact whenever |attacker.y - defender.y| > z_tolerance
  * pixels (ideal for beat-em-ups where characters must share a depth lane to connect).
+ * The boxes are then compared as if both stood in the defender's lane, so what counts is
+ * their height above the ground, see NGActorSetElevation(). A weapon that is attached to
+ * somebody is in their lane.
  *
  * @param attacker    Actor handle with active hitboxes
  * @param defender    Actor handle to test against

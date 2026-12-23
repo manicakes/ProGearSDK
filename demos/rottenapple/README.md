@@ -64,6 +64,9 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | A night street that lights everybody: lamp, burning barrel, headlights, the windows of the train, and the colors of the shops one walks past | `dynlight.h` works out a palette for each person from the directions of their surfaces |
 | Cars, trash cans, the mailbox and the booth catch the same light | `NGLitCreate` and `NGLitFollow` for each of them, and `lit.h` gives light to as many as a frame has time for |
 | The pavement is lit too | `NGLitCreateFloor`: a palette for every 16 pixels, and two rows of them |
+| Jumps, throws, and cans that hop | `NGActorSetElevation` lifts the picture, and a shadow from `NGActorAttachShadow` stays on the street |
+| Whoever stands closer to the viewer is in front | `NGSceneSetGround` and `NGActorSetDepthFromY`. `NGActorSetDepthBias` puts somebody who is held in front of the one who holds them, or behind |
+| A punch hits only people at the same depth and height | `NGActorVolumeOverlap` with the reach from the table of attacks |
 | The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetScale` every third frame |
 | Clouds, skyline, houses, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
@@ -74,7 +77,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 ## The budget
 
-In a fight about one frame in eight comes late, against the boss one in ten. A line of the
+In a fight about one frame in twelve comes late, against the boss one in eleven. A line of the
 picture can show 96 sprites, and when four people stand next to each other in front of a van,
 that is where it ends: in about one frame of ten a piece of a lamp post or of the text goes
 missing.

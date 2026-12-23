@@ -22,8 +22,10 @@
  */
 #define NG_ACTOR_DEPTH_BAND 8
 
-/* How an actor can be placed: at full scale, and its depth does not follow Y */
-enum { PLAIN_NOT, PLAIN, PLAIN_CHILD };
+/* An actor at full scale and on the ground can be placed quickly */
+enum { PLAIN_NOT, PLAIN, PLAIN_CHILD, PLAIN_DEPTH };
+
+#define NO_DEPTH (-0x7FFF)
 
 enum { FOLLOWS_NOTHING, FOLLOWS_BODY, FOLLOWS_ACTOR };
 
@@ -38,6 +40,7 @@ typedef struct {
 typedef struct {
     const NGVisualAsset *asset;
     fixed x, y;        /* Scene position */
+    fixed elevation;   /* The picture is this far above it */
     u8 z;              /* Z-index (render order) */
     u16 width, height; /* Display dimensions (0 = asset size) */
     u16 scale_x;       /* Per-actor horizontal scale (256 = 1.0x) */
@@ -57,7 +60,9 @@ typedef struct {
     u8 screen_space; /* If set, ignore camera (UI elements) */
 
     s16 anchor_x, anchor_y; /* Anchor offset from the frame's top-left, in pixels */
-    u8 depth_from_y;        /* Derive z from anchor screen Y each frame */
+    u8 depth_from_y;        /* Derive z from the Y of the anchor */
+    s8 depth_bias;          /* Added to that */
+    s16 depth_y;            /* The Y on the ground that z is for, or NO_DEPTH */
 
     u8 anim_index;
     u8 anim_playing; /* 1 while automatic playback runs, 0 when paused/manual frame */
@@ -70,10 +75,11 @@ typedef struct {
     u8 manual_frame; /* 1 if NGActorSetFrame set an absolute frame directly */
     u8 follows;      /* FOLLOWS_... */
     u8 parent;       /* Index of the actor that this one follows */
+    u8 is_shadow;    /* Follows on the ground, with a z of its own */
     u8 body_serial;  /* See NGBody */
     s8 link_z;       /* Offsets from what this actor follows */
     s16 link_x, link_y;
-    u8 look;            /* Changes with the flips, scale and anchor */
+    u8 look;            /* Changes with everything that children take over, except place and z */
     u8 parent_look;     /* The parent's for which the following are right */
     fixed off_x, off_y; /* From the parent's position */
     const NGBody *body;
@@ -253,17 +259,28 @@ void _NGActorSystemUpdate(void) {
     busy_count = (u8)(kept - busy);
 }
 
-/* Call when the scale, depth_from_y or follows has changed */
+/* Call when the scale, elevation, depth_from_y or follows has changed */
 static void update_plain(Actor *actor) {
     actor->plain = PLAIN_NOT;
     if (actor->scale_x == NG_GRAPHIC_SCALE_ONE && actor->scale_y == NG_GRAPHIC_SCALE_ONE &&
-        !actor->depth_from_y)
-        actor->plain = (actor->follows == FOLLOWS_ACTOR) ? PLAIN_CHILD : PLAIN;
+        !actor->elevation)
+        actor->plain = (actor->follows == FOLLOWS_ACTOR) ? PLAIN_CHILD
+                       : actor->depth_from_y             ? PLAIN_DEPTH
+                                                         : PLAIN;
     actor->moved = 1;
+}
+
+static void set_elevation(Actor *actor, fixed elevation) {
+    u8 was_up = actor->elevation != 0;
+    actor->elevation = elevation;
+    actor->moved = 1;
+    if (was_up != (elevation != 0))
+        update_plain(actor);
 }
 
 /* Call when what they depend on has changed */
 static void update_state(Actor *actor) {
+    actor->look++;
     actor->shown = (actor->in_scene && actor->visible) ? 1 : 0;
     if (actor->shown)
         make_busy(actor);
@@ -320,11 +337,47 @@ static u16 combine_scale(u16 camera, u16 actor) {
     return scale ? scale : 1;
 }
 
+static inline s16 to_u8_range(s16 z) {
+    return z < 0 ? 0 : z > 255 ? 255 : z;
+}
+
+/* Depth goes by the anchor, so that tall and short actors that stand on the same line sort
+ * as equals */
+static void update_depth(Actor *actor, const NGCameraView *view) {
+    s16 y = FIX_INT(actor->y);
+    s16 depth;
+    if (_ng_ground.per_pixel) {
+        /* It does not depend on the camera, and people walk to the side most of the time */
+        if (y == actor->depth_y)
+            return;
+        actor->depth_y = y;
+        depth = _NGGroundZ(y);
+    } else {
+        if (!actor->screen_space)
+            y = _NGScalePixels((s16)(y - view->y), view->scale);
+        depth = (s16)(to_u8_range(y) & ~(NG_ACTOR_DEPTH_BAND - 1));
+    }
+    u8 z = (u8)to_u8_range((s16)(depth + actor->depth_bias));
+    if (z != actor->z) {
+        actor->z = z;
+        NGGraphicSetZOrder(actor->graphic, z);
+    }
+}
+
+static void sync_plain_zoomed_any(Actor *actor, const NGCameraView *view) {
+    if (view->scale == NG_CAM_SCALE_75)
+        sync_plain_zoomed(actor, view, 1);
+    else
+        sync_plain_zoomed(actor, view, 0);
+}
+
 static void sync_actor_graphic(Actor *actor, const NGCameraView *view) {
     actor->moved = 0;
+    if (actor->depth_from_y)
+        update_depth(actor, view);
 
     s16 screen_x = FIX_INT(actor->x);
-    s16 screen_y = FIX_INT(actor->y);
+    s16 screen_y = FIX_INT(actor->y - actor->elevation);
     u16 scale_x = actor->scale_x;
     u16 scale_y = actor->scale_y;
     if (!actor->screen_space) {
@@ -336,17 +389,6 @@ static void sync_actor_graphic(Actor *actor, const NGCameraView *view) {
             scale_x = combine_scale(view->scale, scale_x);
             scale_y = combine_scale(view->scale, scale_y);
         }
-    }
-
-    /* Depth goes by the anchor, so that tall and short actors that stand on the
-     * same line sort as equals */
-    if (actor->depth_from_y) {
-        s16 depth = screen_y;
-        if (depth < 0)
-            depth = 0;
-        else if (depth > 255)
-            depth = 255;
-        NGGraphicSetZOrder(actor->graphic, (u8)(depth & (u8) ~(NG_ACTOR_DEPTH_BAND - 1)));
     }
 
     screen_x = (s16)(screen_x - _NGScalePixels(actor->anchor_x, scale_x));
@@ -423,6 +465,7 @@ static void stop_following(Actor *actor) {
             actor->visible = actor->shown;
     }
     actor->follows = FOLLOWS_NOTHING;
+    actor->is_shadow = 0;
     update_state(actor);
 }
 
@@ -451,14 +494,38 @@ static s16 link_offset(s16 link, s16 own_anchor, s16 anchor, u16 size, u8 flippe
     return _NGScalePixels((s16)(point - anchor), scale);
 }
 
-/* Work out the look of a child and its offset from the parent's position */
+/* Is a child in the scene, can one see it, and in which layer? */
+static void follow_state(Actor *actor, const Actor *parent) {
+    if (actor->in_scene != parent->in_scene) {
+        actor->in_scene = parent->in_scene;
+        update_animating(actor);
+    }
+    u8 shown = parent->shown & actor->visible;
+    if (shown != actor->shown) {
+        actor->shown = shown;
+        if (shown)
+            make_busy(actor);
+        NGGraphicSetVisible(actor->graphic, shown);
+    }
+    actor->screen_space = parent->screen_space;
+    const NGGraphic *pg = parent->graphic;
+    if (actor->graphic->layer != pg->layer) {
+        actor->layer = parent->layer;
+        NGGraphicSetLayer(actor->graphic, (NGGraphicLayer)pg->layer);
+    }
+}
+
+/* Work out all of that and the look of a child, and its offset from the parent's position */
 static void follow_look(Actor *actor, const Actor *parent) {
     const ActorOwn *own = &actor->own;
     actor->parent_look = parent->look;
     actor->look++;
+    follow_state(actor, parent);
 
+    /* The ground is always below */
+    u8 upside_down = parent->v_flip && !actor->is_shadow;
     actor->h_flip = parent->h_flip ^ own->h_flip;
-    actor->v_flip = parent->v_flip ^ own->v_flip;
+    actor->v_flip = upside_down ^ own->v_flip;
     update_flip(actor);
 
     /* The anchor of a mirrored child is on its other side */
@@ -466,7 +533,7 @@ static void follow_look(Actor *actor, const Actor *parent) {
     actor->anchor_y = own->anchor_y;
     if (parent->h_flip)
         actor->anchor_x = (s16)((s16)actor_display_w(actor) - own->anchor_x);
-    if (parent->v_flip)
+    if (upside_down)
         actor->anchor_y = (s16)((s16)actor_display_h(actor) - own->anchor_y);
     actor->scale_x = combine_scale(parent->scale_x, own->scale_x);
     actor->scale_y = combine_scale(parent->scale_y, own->scale_y);
@@ -474,8 +541,9 @@ static void follow_look(Actor *actor, const Actor *parent) {
 
     actor->off_x = FIX(link_offset(actor->link_x, parent->own.anchor_x, parent->anchor_x,
                                    actor_display_w(parent), parent->h_flip, parent->scale_x));
-    actor->off_y = FIX(link_offset(actor->link_y, parent->own.anchor_y, parent->anchor_y,
-                                   actor_display_h(parent), parent->v_flip, parent->scale_y));
+    actor->off_y = FIX(link_offset(actor->link_y, parent->own.anchor_y,
+                                   actor->is_shadow ? parent->own.anchor_y : parent->anchor_y,
+                                   actor_display_h(parent), upside_down, parent->scale_y));
 }
 
 /* Make sure that the look is worked out again */
@@ -490,6 +558,8 @@ static inline void follow_parent(Actor *actor) {
     if (actor->parent_look != parent->look)
         follow_look(actor, parent);
     move_to(actor, parent->x + actor->off_x, parent->y + actor->off_y);
+    if (actor->elevation != parent->elevation && !actor->is_shadow)
+        set_elevation(actor, parent->elevation);
 }
 
 /* Bring an actor up to date with what it follows, before it is asked for its
@@ -510,36 +580,13 @@ static Actor *resolve_in_place(NGActorHandle handle) {
     return actor;
 }
 
-/* What the picture of a child depends on besides its place */
-static inline void follow_picture(Actor *actor) {
-    const Actor *parent = &actors[actor->parent];
-    const NGGraphic *pg = parent->graphic;
-    NGGraphic *g = actor->graphic;
-    if (actor->in_scene != parent->in_scene) {
-        actor->in_scene = parent->in_scene;
-        update_animating(actor);
-    }
-    u8 shown = parent->shown & actor->visible;
-    if (shown != actor->shown) {
-        actor->shown = shown;
-        if (shown)
-            make_busy(actor);
-        actor->moved = 1;
-        NGGraphicSetVisible(g, shown);
-    }
-    if (actor->screen_space != parent->screen_space) {
-        actor->screen_space = parent->screen_space;
-        actor->moved = 1;
-    }
-    if (g->layer != pg->layer) {
-        actor->layer = parent->layer;
-        NGGraphicSetLayer(g, (NGGraphicLayer)pg->layer);
-    }
-
-    s16 z = (s16)(pg->z_order + actor->link_z);
-    if (z != g->z_order) {
-        actor->z = (z < 0) ? 0 : (z > 255) ? 255 : (u8)z;
-        NGGraphicSetZOrder(g, actor->z);
+static inline void follow_depth(Actor *actor) {
+    if (actor->is_shadow)
+        return;
+    s16 z = (s16)(actors[actor->parent].graphic->z_order + actor->link_z);
+    if (z != actor->graphic->z_order) {
+        actor->z = (u8)to_u8_range(z);
+        NGGraphicSetZOrder(actor->graphic, actor->z);
     }
 }
 
@@ -581,6 +628,7 @@ NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 heig
     actor->asset = asset;
     actor->x = 0;
     actor->y = 0;
+    actor->elevation = 0;
     actor->z = 0;
     actor->width = width;
     actor->height = height;
@@ -595,6 +643,9 @@ NGActorHandle NGActorCreateSized(const NGVisualAsset *asset, u16 width, u16 heig
     actor->anchor_x = 0;
     actor->anchor_y = 0;
     actor->depth_from_y = 0;
+    actor->depth_bias = 0;
+    actor->depth_y = NO_DEPTH;
+    actor->is_shadow = 0;
     actor->in_scene = 0;
     actor->active = 1;
     if (actor->gen == 0) {
@@ -639,6 +690,7 @@ void NGActorAddToScene(NGActorHandle handle, fixed x, fixed y, u8 z) {
     actor->x = x;
     actor->y = y;
     actor->z = z;
+    actor->depth_y = NO_DEPTH;
     actor->in_scene = 1;
     update_animating(actor);
     update_state(actor);
@@ -661,6 +713,7 @@ void NGActorRemoveFromScene(NGActorHandle handle) {
     actor->in_scene = 0;
     actor->shown = 0;
     actor->animating = 0;
+    actor->look++;
 
     if (actor->graphic) {
         NGGraphicSetVisible(actor->graphic, 0);
@@ -722,7 +775,24 @@ void NGActorSetDepthFromY(NGActorHandle handle, u8 enabled) {
     if (!actor || actor->follows == FOLLOWS_ACTOR)
         return;
     actor->depth_from_y = enabled ? 1 : 0;
+    actor->depth_y = NO_DEPTH;
     update_state(actor);
+}
+
+void NGActorSetDepthBias(NGActorHandle handle, s8 bias) {
+    Actor *actor = resolve_actor(handle);
+    if (!actor || actor->depth_bias == bias)
+        return;
+    actor->depth_bias = bias;
+    actor->depth_y = NO_DEPTH;
+    actor->moved = 1;
+}
+
+void _NGActorGroundChanged(void) {
+    for (u8 i = 0; i < actor_high_water; i++) {
+        actors[i].depth_y = NO_DEPTH;
+        actors[i].moved = 1;
+    }
 }
 
 void NGActorSetAnchor(NGActorHandle handle, NGAnchor anchor) {
@@ -736,7 +806,7 @@ void NGActorSetAnchor(NGActorHandle handle, NGAnchor anchor) {
 
 void NGActorSetAnchorPixels(NGActorHandle handle, s16 x, s16 y) {
     Actor *actor = resolve_actor(handle);
-    if (!actor)
+    if (!actor || (actor->own.anchor_x == x && actor->own.anchor_y == y))
         return;
     actor->own.anchor_x = x;
     actor->own.anchor_y = y;
@@ -813,7 +883,8 @@ u8 _NGActorGetBoxSnap(NGActorHandle handle, u8 kinds, NGActorBoxSnap *out) {
     out->asset = asset;
     out->fb = fb;
     out->origin_x = (s16)(FIX_INT(actor->x) - _NGScalePixels(actor->anchor_x, actor->scale_x));
-    out->origin_y = (s16)(FIX_INT(actor->y) - _NGScalePixels(actor->anchor_y, actor->scale_y));
+    out->origin_y = (s16)(FIX_INT(actor->y - actor->elevation) -
+                          _NGScalePixels(actor->anchor_y, actor->scale_y));
     out->scale_x = actor->scale_x;
     out->scale_y = actor->scale_y;
     out->width_px = (s16)asset->width_pixels;
@@ -823,12 +894,25 @@ u8 _NGActorGetBoxSnap(NGActorHandle handle, u8 kinds, NGActorBoxSnap *out) {
     return 1;
 }
 
+u8 _NGActorGetStand(NGActorHandle handle, NGActorStand *out) {
+    const Actor *actor = resolve_in_place(handle);
+    if (!actor)
+        return 0;
+    out->x = FIX_INT(actor->x);
+    out->elevation = FIX_INT(actor->elevation);
+    out->h_flip = actor->h_flip;
+    while (actor->follows == FOLLOWS_ACTOR)
+        actor = &actors[actor->parent];
+    out->lane = FIX_INT(actor->y);
+    return 1;
+}
+
 u8 _NGActorGetPlace(NGActorHandle handle, s16 dx, s16 dy, const NGSceneArea *area,
                     NGActorPlace *out) {
     const Actor *actor = resolve_in_place(handle);
     if (!actor)
         return 0;
-    s16 x = FIX_INT(actor->x), y = FIX_INT(actor->y);
+    s16 x = FIX_INT(actor->x), y = FIX_INT(actor->y - actor->elevation);
     u8 flip_h = actor->h_flip, flip_v = actor->v_flip;
     out->x = flip_h ? (s16)(x - dx) : (s16)(x + dx);
     out->y = flip_v ? (s16)(y - dy) : (s16)(y + dy);
@@ -878,12 +962,38 @@ void NGActorMove(NGActorHandle handle, fixed dx, fixed dy) {
     actor->moved = 1;
 }
 
+void NGActorSetElevation(NGActorHandle handle, fixed elevation) {
+    Actor *actor = resolve_actor(handle);
+    if (actor && actor->elevation != elevation && actor->follows != FOLLOWS_ACTOR)
+        set_elevation(actor, elevation);
+}
+
+fixed NGActorGetElevation(NGActorHandle handle) {
+    const Actor *actor = resolve_in_place(handle);
+    return actor ? actor->elevation : 0;
+}
+
+u8 NGActorFall(NGActorHandle handle, fixed *speed, fixed gravity) {
+    Actor *actor = resolve_actor(handle);
+    if (!actor || !speed || actor->follows == FOLLOWS_ACTOR)
+        return 1;
+    fixed elevation = actor->elevation + *speed;
+    *speed -= gravity;
+    u8 landed = elevation <= 0 && *speed <= 0;
+    if (landed)
+        elevation = 0;
+    if (elevation != actor->elevation)
+        set_elevation(actor, elevation);
+    return landed;
+}
+
 void NGActorSetZ(NGActorHandle handle, u8 z) {
     Actor *actor = resolve_actor(handle);
     if (!actor)
         return;
     if (actor->z != z) {
         actor->z = z;
+        actor->depth_y = NO_DEPTH;
         if (actor->graphic) {
             NGGraphicSetZOrder(actor->graphic, z);
         }
@@ -898,8 +1008,12 @@ void NGActorSetScale(NGActorHandle handle, u16 scale_x, u16 scale_y) {
         scale_x = NG_GRAPHIC_SCALE_ONE;
     if (scale_y > NG_GRAPHIC_SCALE_ONE)
         scale_y = NG_GRAPHIC_SCALE_ONE;
-    actor->own.scale_x = scale_x ? scale_x : 1;
-    actor->own.scale_y = scale_y ? scale_y : 1;
+    scale_x = scale_x ? scale_x : 1;
+    scale_y = scale_y ? scale_y : 1;
+    if (actor->own.scale_x == scale_x && actor->own.scale_y == scale_y)
+        return;
+    actor->own.scale_x = scale_x;
+    actor->own.scale_y = scale_y;
     look_changed(actor);
     if (actor->follows == FOLLOWS_ACTOR)
         return;
@@ -914,6 +1028,7 @@ void NGActorSetLayer(NGActorHandle handle, NGGraphicLayer layer) {
         return;
     if (actor->layer != layer) {
         actor->layer = layer;
+        look_changed(actor);
         if (actor->graphic && !actor->screen_space) {
             NGGraphicSetLayer(actor->graphic, layer);
         }
@@ -970,7 +1085,20 @@ u8 NGActorAttach(NGActorHandle child, NGActorHandle parent, s16 dx, s16 dy, s8 d
     actor->link_x = dx;
     actor->link_y = dy;
     actor->link_z = dz;
+    actor->is_shadow = 0;
     look_changed(actor);
+    return 1;
+}
+
+u8 NGActorAttachShadow(NGActorHandle shadow, NGActorHandle actor, s16 dx, s16 dy, u8 z) {
+    if (!NGActorAttach(shadow, actor, dx, dy, 0))
+        return 0;
+    Actor *s = resolve_actor(shadow);
+    s->is_shadow = 1;
+    if (s->elevation)
+        set_elevation(s, 0);
+    s->z = z;
+    NGGraphicSetZOrder(s->graphic, z);
     return 1;
 }
 
@@ -1141,8 +1269,10 @@ void NGActorSetVisible(NGActorHandle handle, u8 visible) {
         return;
     actor->visible = visible;
     update_animating(actor);
-    if (actor->follows == FOLLOWS_ACTOR)
+    if (actor->follows == FOLLOWS_ACTOR) {
+        look_changed(actor);
         return;
+    }
     update_state(actor); /* and place it: that was not kept up to date */
 
     if (actor->in_scene && actor->graphic) {
@@ -1162,9 +1292,10 @@ void NGActorSetPalette(NGActorHandle handle, u8 palette) {
 
 void NGActorSetHFlip(NGActorHandle handle, u8 flip) {
     Actor *actor = resolve_actor(handle);
-    if (!actor)
+    flip = flip ? 1 : 0;
+    if (!actor || actor->own.h_flip == flip)
         return;
-    actor->own.h_flip = flip ? 1 : 0;
+    actor->own.h_flip = flip;
     look_changed(actor);
     if (actor->follows == FOLLOWS_ACTOR)
         return;
@@ -1174,9 +1305,10 @@ void NGActorSetHFlip(NGActorHandle handle, u8 flip) {
 
 void NGActorSetVFlip(NGActorHandle handle, u8 flip) {
     Actor *actor = resolve_actor(handle);
-    if (!actor)
+    flip = flip ? 1 : 0;
+    if (!actor || actor->own.v_flip == flip)
         return;
-    actor->own.v_flip = flip ? 1 : 0;
+    actor->own.v_flip = flip;
     look_changed(actor);
     if (actor->follows == FOLLOWS_ACTOR)
         return;
@@ -1192,6 +1324,7 @@ void NGActorSetScreenSpace(NGActorHandle handle, u8 enabled) {
     if (actor->screen_space != new_val) {
         actor->screen_space = new_val;
         actor->moved = 1;
+        look_changed(actor);
         if (actor->graphic) {
             NGGraphicSetLayer(actor->graphic, new_val ? NG_GRAPHIC_LAYER_UI : actor->layer);
         }
@@ -1223,28 +1356,34 @@ void _NGActorSyncGraphics(void) {
             continue;
         if (!actor->shown)
             continue;
-        if (actor->plain == PLAIN) { /* Most actors in most frames */
-            if (full_scale)
-                sync_plain(actor, &view);
-            else if (view.scale == NG_CAM_SCALE_75)
-                sync_plain_zoomed(actor, &view, 1);
-            else
-                sync_plain_zoomed(actor, &view, 0);
-        } else if (actor->follows != FOLLOWS_ACTOR) {
-            sync_actor_graphic(actor, &view);
+        if (actor->plain != PLAIN) { /* Few actors in most frames */
+            if (actor->plain != PLAIN_DEPTH) {
+                if (actor->follows != FOLLOWS_ACTOR)
+                    sync_actor_graphic(actor, &view);
+                continue;
+            }
+            update_depth(actor, &view);
         }
+        if (full_scale)
+            sync_plain(actor, &view);
+        else if (view.scale == NG_CAM_SCALE_75)
+            sync_plain_zoomed(actor, &view, 1);
+        else
+            sync_plain_zoomed(actor, &view, 0);
     }
 
     for (u8 i = 0; i < child_count; i++) {
         actor = &actors[children[i]];
         follow_parent(actor);
-        follow_picture(actor);
+        follow_depth(actor);
         if (!actor->shown || (!actor->moved && (!camera_moved || actor->screen_space)))
             continue;
-        if (full_scale && actor->plain)
+        if (!actor->plain)
+            sync_actor_graphic(actor, &view);
+        else if (full_scale)
             sync_plain(actor, &view);
         else
-            sync_actor_graphic(actor, &view);
+            sync_plain_zoomed_any(actor, &view);
     }
 }
 

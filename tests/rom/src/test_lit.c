@@ -242,7 +242,9 @@ static void test_speed(void) {
     create_things();
     rt_frames(4);
     NGEngineFrameStart();
-    RT_TIME("a frame with 8 things in the same light", 40000, NGEngineFrameEnd());
+    /* Each is looked at in every second round. A frame may begin in the middle of one, so it
+     * looks at four or five of the eight, and the limit is for five. */
+    RT_TIME("a frame with 8 things in the same light", 42000, NGEngineFrameEnd());
     for (u8 i = 0; i < THINGS; i++)
         NGLitDestroy(lit[i]);
     rt_frames(2);

@@ -105,11 +105,58 @@ void NGActorSetAnchorPixels(NGActorHandle actor, s16 x, s16 y);
 NGPoint NGActorGetAnchorPixels(NGActorHandle actor);
 
 /**
- * Derive the actor's z-order each frame from its anchor's screen Y coordinate
- * (quantized into bands for stable overlap). Pairs cleanly with NG_ANCHOR_BOTTOM
- * so actors of any height sort accurately by their feet.
+ * Derive the actor's z-order each frame from its Y, so that who stands lower on the screen
+ * is in front. Pairs cleanly with NG_ANCHOR_BOTTOM so actors of any height sort accurately
+ * by their feet, and with NGActorSetElevation() for those that jump.
+ *
+ * Z is the Y of the anchor on the screen, in steps of 8 for stable overlap. For a scene where
+ * people walk on only a part of the screen, NGSceneSetGround() gives them another range.
  */
 void NGActorSetDepthFromY(NGActorHandle actor, u8 enabled);
+
+/** Add this to the depth from Y: who of two on the same spot is in front? */
+void NGActorSetDepthBias(NGActorHandle actor, s8 bias);
+/** @} */
+
+/** @name Height Above the Ground */
+/** @{ */
+
+/**
+ * Lift an actor above the place where it stands.
+ *
+ * In a street that is seen from the front, Y on the screen means two things: how far back
+ * somebody stands, and how high they jump. So the position of an actor is its place on the
+ * ground, and this is its height above that. The picture, the hitboxes and everything that is
+ * attached go up. The depth from Y, the lane for NGCombatStrikeEx(), the camera that follows
+ * the actor and NGActorGetY() stay with the place on the ground, and so does its shadow, see
+ * NGActorAttachShadow().
+ *
+ * @code
+ * NGSceneSetGround(228, 10, 3);
+ * NGActorSetDepthFromY(hero, 1);
+ * NGActorAttachShadow(shadow, hero, 0, 1, 2);
+ *
+ * if (jump)
+ *     speed = FIX(6);
+ * if (in_air && NGActorFall(hero, &speed, FIX(0.36)))
+ *     in_air = 0;
+ * @endcode
+ *
+ * @param elevation In pixels. Below 0 is under the ground
+ */
+void NGActorSetElevation(NGActorHandle actor, fixed elevation);
+fixed NGActorGetElevation(NGActorHandle actor);
+
+/**
+ * One frame of a jump or a fall. Moves the actor up by its speed and makes that smaller.
+ *
+ * @param actor   Actor in the air
+ * @param speed   Pixels per frame, up is positive. After landing it is still the speed of the
+ *                impact, so for a bounce turn it around: `speed = -speed >> 1;`
+ * @param gravity Taken from the speed in each frame, for example FIX(0.36)
+ * @return 1 when it is on the ground
+ */
+u8 NGActorFall(NGActorHandle actor, fixed *speed, fixed gravity);
 /** @} */
 
 /** @name Position & Scale */
@@ -147,7 +194,7 @@ struct NGGraphic *NGActorGetGraphic(NGActorHandle actor);
  * parent, and a flip mirrors it around its anchor. Give the child the anchor by
  * which it is held, for example the handle of a sword.
  *
- * Until NGActorDetach() the functions that set position, z, layer or depth of the
+ * Until NGActorDetach() the functions that set position, elevation, z, layer or depth of the
  * child and those that add it to the scene or remove it have no effect. Destroying the parent also destroys the child. To move the
  * child with the frames of an animation, call this again with other offsets, for
  * example from the parent's frame callback.
@@ -161,6 +208,19 @@ struct NGGraphic *NGActorGetGraphic(NGActorHandle actor);
  * @return 1, or 0 if a handle is invalid or the parent follows the child
  */
 u8 NGActorAttach(NGActorHandle child, NGActorHandle parent, s16 dx, s16 dy, s8 dz);
+
+/**
+ * Attach the shadow of an actor. It follows like any attached actor, but it stays on the
+ * ground when the actor goes up, and it has a z of its own, usually behind everybody.
+ *
+ * @param shadow Actor with the picture of the shadow
+ * @param actor  Who it belongs to
+ * @param dx     Offset from the actor's position in pixels
+ * @param dy     Same for Y
+ * @param z      Of the shadow. NGActorSetZ() can change it later
+ * @return 1, or 0 if a handle is invalid or the actor follows the shadow
+ */
+u8 NGActorAttachShadow(NGActorHandle shadow, NGActorHandle actor, s16 dx, s16 dy, u8 z);
 
 struct NGBody;
 

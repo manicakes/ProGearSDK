@@ -232,7 +232,7 @@ static NGActorHandle create_prop(const NGVisualAsset *asset, s16 origin_x, s16 o
                                  s16 y) {
     NGActorHandle a = NGActorCreate(asset);
     NGActorSetAnchorPixels(a, origin_x, origin_y);
-    NGActorAddToScene(a, FIX(x), FIX(y), DepthOf(y));
+    NGActorAddToScene(a, FIX(x), FIX(y), NGSceneGroundZ(y));
     return a;
 }
 
@@ -242,7 +242,7 @@ static void create_spots(void) {
     barrel_actor = create_prop(&NGVisualAsset_barrel, 24, 77, barrels[0].x, barrels[0].y);
     fire_actor =
         create_prop(&NGVisualAsset_fire, 24, 61, barrels[0].x, (s16)(barrels[0].y - FIRE_Y));
-    NGActorSetZ(fire_actor, DepthOf(BARREL_Y) - 1);
+    NGActorSetZ(fire_actor, NGSceneGroundZ(BARREL_Y) - 1);
     steam_actor = create_prop(&NGVisualAsset_steam, 32, 95, steams[0].x, steams[0].y);
     lamp_now = barrel_now = steam_now = 0;
 }
@@ -264,7 +264,7 @@ static void update_spots(void) {
     if (i != steam_now) {
         steam_now = i;
         NGActorSetPos(steam_actor, FIX(steams[i].x), FIX(steams[i].y));
-        NGActorSetZ(steam_actor, DepthOf(steams[i].y));
+        NGActorSetZ(steam_actor, NGSceneGroundZ(steams[i].y));
     }
 }
 
@@ -587,7 +587,7 @@ static void land_flock(void) {
             bird->h = 0;
             NGActorSetHFlip(bird->actor, b == 1);
             NGActorSetPos(bird->actor, bird->x, bird->y);
-            NGActorSetZ(bird->actor, DepthOf(FIX_INT(bird->y)));
+            NGActorSetZ(bird->actor, NGSceneGroundZ(FIX_INT(bird->y)));
             NGActorSetVisible(bird->actor, 1);
         }
         flock_flies = 0;
@@ -685,7 +685,7 @@ static void update_litter(void) {
         if (--paper.wait == 0) {
             paper.x = FIX(view_right + 20);
             paper.y = RandomBetween(WALK_TOP + 4, WALK_BOTTOM - 8);
-            NGActorSetZ(paper.actor, DepthOf(paper.y));
+            NGActorSetZ(paper.actor, NGSceneGroundZ(paper.y));
             NGActorSetVisible(paper.actor, 1);
         }
     } else {
@@ -900,7 +900,7 @@ void WorldInit(void) {
     }
     paper.actor = create_small(&NGVisualAsset_litter);
     rat.actor = create_small(&NGVisualAsset_litter);
-    NGActorSetZ(rat.actor, DepthOf(WALK_TOP));
+    NGActorSetZ(rat.actor, NGSceneGroundZ(WALK_TOP));
     paper.wait = 90;
     rat.wait = 700;
     flock_flies = 0;

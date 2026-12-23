@@ -15,6 +15,7 @@
 #include "sdk_internal.h"
 
 static u8 scene_initialized;
+NGSceneGround _ng_ground;
 
 void NGSceneInit(void) {
     NGGraphicSystemInit();
@@ -45,7 +46,19 @@ void NGSceneDraw(void) {
     NGVramQFlush();
 }
 
+void NGSceneSetGround(s16 top, u8 z, u8 per_pixel) {
+    _ng_ground.top = top;
+    _ng_ground.z = z;
+    _ng_ground.per_pixel = per_pixel;
+    _NGActorGroundChanged();
+}
+
+u8 NGSceneGroundZ(s16 y) {
+    return _NGGroundZ(y);
+}
+
 void NGSceneReset(void) {
+    _ng_ground.per_pixel = 0;
     if (_ng_raster_clear)
         _ng_raster_clear();
     if (_ng_lit_clear)

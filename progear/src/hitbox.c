@@ -141,6 +141,29 @@ u8 NGActorOverlap(NGActorHandle a, u8 kinds_a, NGActorHandle b, u8 kinds_b, NGRe
     return 0;
 }
 
+/* Where a volume shows on the picture, if its actor stands in this lane */
+static void place_volume(const NGActorStand *at, const NGVolume *v, s16 lane, NGRect *out) {
+    out->x = (s16)(at->h_flip ? at->x - v->front : at->x + v->back);
+    out->w = (u16)(v->front - v->back);
+    out->y = (s16)(lane - at->elevation - v->high);
+    out->h = (u16)(v->high - v->low);
+}
+
+u8 NGActorVolumeOverlap(NGActorHandle a, const NGVolume *va, NGActorHandle b, const NGVolume *vb,
+                        NGRect *out) {
+    NGActorStand at_a, at_b;
+    if (!va || !vb || !_NGActorGetStand(a, &at_a) || !_NGActorGetStand(b, &at_b))
+        return 0;
+    s16 apart = (s16)(at_a.lane - at_b.lane);
+    s16 reach = (s16)(va->depth + vb->depth);
+    if (apart > reach || apart < -reach)
+        return 0;
+    NGRect ra, rb;
+    place_volume(&at_a, va, at_b.lane, &ra);
+    place_volume(&at_b, vb, at_b.lane, &rb);
+    return NGRectOverlap(&ra, &rb, out);
+}
+
 /* ============================================================
  * Strikes
  * ============================================================ */
@@ -204,11 +227,13 @@ NGStrikeResult NGCombatStrikeEx(NGActorHandle attacker, NGActorHandle defender, 
     if (!NGActorIsValid(attacker) || !NGActorIsValid(defender) || attacker == defender)
         return NG_STRIKE_NONE;
 
+    s16 apart = 0;
     if (z_tolerance > 0) {
-        s16 dy = (s16)(FIX_INT(NGActorGetY(attacker)) - FIX_INT(NGActorGetY(defender)));
-        if (dy < 0)
-            dy = (s16)-dy;
-        if (dy > z_tolerance)
+        NGActorStand from, to;
+        _NGActorGetStand(attacker, &from);
+        _NGActorGetStand(defender, &to);
+        apart = (s16)(to.lane - from.lane);
+        if (apart > z_tolerance || apart < -z_tolerance)
             return NG_STRIKE_NONE;
     }
 
@@ -223,6 +248,9 @@ NGStrikeResult NGCombatStrikeEx(NGActorHandle attacker, NGActorHandle defender, 
         return NG_STRIKE_NONE;
     if (!_NGActorGetBoxSnap(defender, NG_BOX_GUARD | NG_BOX_HURT, &def_ctx))
         return NG_STRIKE_NONE;
+
+    /* Whoever stands further back is higher on the picture, but not above the ground */
+    atk_ctx.origin_y = (s16)(atk_ctx.origin_y + apart);
 
     if ((def_ctx.fb->kinds & NG_BOX_GUARD) &&
         strike_against_ctx(&atk_ctx, &def_ctx, NG_BOX_GUARD, out)) {

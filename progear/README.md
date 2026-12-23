@@ -170,6 +170,20 @@ NGActorAttachBody(actor, body, 0, 0);   // Follow a physics body
 NGActorPlaySfx(actor, sfx_index);       // Panned by the place on screen
 ```
 
+In a game with a street to walk up and down on, y says where somebody stands, and a
+height says how far above that place they are:
+
+```c
+NGSceneSetGround(228, 10, 3);           // From y 228, z 10 at the back, one more every 3 pixels
+NGActorSetDepthFromY(actor, 1);         // z comes from the place on that ground
+NGActorSetDepthBias(actor, 1);          // In front of others who stand at the same place
+NGActorAttachShadow(shadow, actor, 0, 1, 2);  // Follows, but stays on the ground
+
+NGActorSetElevation(actor, FIX(40));    // Up on the picture, but as far away as before
+if (NGActorFall(actor, &speed, FIX(0.4)))     // One frame of a jump or fall
+    land(actor);
+```
+
 ### camera.h - Viewport
 
 ```c
@@ -243,6 +257,21 @@ NGHit hit;
 if (NGCombatStrike(attacker, defender, &hit) == NG_STRIKE_HIT) {
     spawn_spark(hit.contact_x, hit.contact_y);  // Once per attack and defender
 }
+```
+
+On a street, `NGCombatStrikeEx()` also asks whether both stand about equally far away. The
+boxes are compared as if both stood in the same place, so heights count and the way up the
+picture does not.
+
+An attack can also be a few numbers instead of drawn boxes. They are measured from where
+somebody stands, and turn around with them:
+
+```c
+static const NGVolume KICK = {.back = 10, .front = 62, .low = 30, .high = 70, .depth = 12};
+static const NGVolume BODY = {.back = -15, .front = 15, .low = 0, .high = 98};
+NGRect where;
+if (NGActorVolumeOverlap(attacker, &KICK, defender, &BODY, &where))
+    spawn_spark(where.x, where.y);
 ```
 
 ### pool.h - Bullets, Enemies, Coins

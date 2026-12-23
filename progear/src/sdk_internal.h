@@ -230,6 +230,36 @@ static inline void _NGResolveBox(const NGActorBoxSnap *snap, const NGBox *b, NGR
 /** Resolve actor handle once and populate box snapshot if any requested kind is present */
 u8 _NGActorGetBoxSnap(NGActorHandle actor, u8 kinds, NGActorBoxSnap *out);
 
+/** The place of an actor in a scene with a ground, in whole pixels */
+typedef struct {
+    s16 x;
+    s16 lane;      /**< Y on the ground, of the one that it is attached to */
+    s16 elevation; /**< Above its own Y */
+    u8 h_flip;
+} NGActorStand;
+
+/** Returns 0 if there is no such actor */
+u8 _NGActorGetStand(NGActorHandle actor, NGActorStand *out);
+
+/** See NGSceneSetGround() */
+typedef struct {
+    s16 top;
+    u8 z;
+    u8 per_pixel; /**< 0 if there is none */
+} NGSceneGround;
+extern NGSceneGround _ng_ground;
+
+static inline u8 _NGGroundZ(s16 y) {
+    s16 pixels = (s16)(y - _ng_ground.top);
+    if (pixels <= 0)
+        return _ng_ground.z;
+    s32 z = _ng_ground.z + NGMuls16(pixels, _ng_ground.per_pixel);
+    return (u8)(z > 255 ? 255 : z);
+}
+
+/** Work out the depth of all actors again */
+void _NGActorGroundChanged(void);
+
 /** A part of the scene, in whole pixels */
 typedef struct {
     s16 left, right, top, bottom;

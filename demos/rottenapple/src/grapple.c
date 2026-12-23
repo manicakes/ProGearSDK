@@ -394,10 +394,13 @@ static void update_driver(void) {
 }
 
 /* With somebody by the feet, around and around */
-static const Attack swing_hit = {
-    LOU_SWING, 1,           {1},        0,  0,  0,       104,
-    0,         90,          26,         16, 20, HIT_FAR, ATK_HEAVY | ATK_AROUND,
-    0,         NGSFX_SWING, NGSFX_SMACK};
+static const Attack swing_hit = {LOU_SWING,  1,
+                                 {1},        0,
+                                 0,          {0, 104, 0, 90, 26},
+                                 16,         20,
+                                 HIT_FAR,    ATK_HEAVY | ATK_AROUND,
+                                 0,          NGSFX_SWING,
+                                 NGSFX_SMACK};
 
 static void update_swing(void) {
     static const u8 ticks[2] = {10, 9};

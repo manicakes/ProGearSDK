@@ -57,6 +57,28 @@ void NGSceneDraw(void);
  */
 void NGSceneReset(void);
 
+/**
+ * Give actors with NGActorSetDepthFromY() a range of Z that fits the ground of the scene.
+ *
+ * Without this, their Z is their Y on the screen. That fits a view from above. In a street
+ * that is seen from the front, people walk only on a band of some lines, and other things need
+ * a place in front of everybody and behind them. With this
+ *
+ *     Z = z + (Y - top) * per_pixel
+ *
+ * where Y is that of the scene, so it does not depend on the camera. Above the top it is z.
+ * NGSceneReset() goes back to the Y on the screen.
+ *
+ * @param top       Y in the scene where the ground begins
+ * @param z         Z there
+ * @param per_pixel Z for each pixel closer to the viewer. More than 1 leaves room between two
+ *                  actors, for effects and NGActorSetDepthBias()
+ */
+void NGSceneSetGround(s16 top, u8 z, u8 per_pixel);
+
+/** The Z of an actor on the ground at this Y, for things that do not move. */
+u8 NGSceneGroundZ(s16 y);
+
 /** @} */ /* end of scene group */
 
 #endif /* NG_SCENE_H */
