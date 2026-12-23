@@ -133,31 +133,30 @@ enum { CLOUDS, SKYLINE, HOUSES, LOT, TRAIN, LAYERS };
 
 typedef struct {
     const NGVisualAsset *asset;
-    u16 width;
+    u16 width, height;
     s16 x, y;
     u8 z;
     fixed follow_x, follow_y; /* How much it moves with the camera */
     fixed zoom;               /* ... and with its zoom. What is far away does not */
 } Layer;
 
-#define LOT_X 928 /* Where the houses end, and the lot at the river begins */
+#define LOT_X 992 /* Where the houses end, and the lot at the river begins */
 
 static const Layer layers[LAYERS] = {
-    [CLOUDS] = {&NGVisualAsset_clouds, NG_PARALLAX_WIDTH_INFINITE, 0, -6, Z_CLOUDS, FIX(0.05),
+    [CLOUDS] = {&NGVisualAsset_clouds, NG_PARALLAX_WIDTH_INFINITE, 64, 0, -6, Z_CLOUDS, FIX(0.05),
                 FIX(0.23), 0},
-    [SKYLINE] = {&NGVisualAsset_skyline, NG_PARALLAX_WIDTH_INFINITE, 0, -6, Z_SKYLINE, FIX(0.1),
-                 FIX(0.62), 0},
-    [HOUSES] = {&NGVisualAsset_block, LOT_X, 0, 48, Z_HOUSES, FIX(0.5), FIX_ONE, FIX_ONE},
-    [LOT] = {&NGVisualAsset_lot, 384, LOT_X - 1, 112, Z_HOUSES + 1, FIX(0.5), FIX_ONE, FIX_ONE},
-    [TRAIN] = {&NGVisualAsset_train, 800, -2000, 80, Z_TRAIN, FIX(0.5), FIX_ONE, FIX_ONE},
+    [SKYLINE] = {&NGVisualAsset_skyline, NG_PARALLAX_WIDTH_INFINITE, 112, 0, -6, Z_SKYLINE,
+                 FIX(0.1), FIX(0.62), 0},
+    [HOUSES] = {&NGVisualAsset_block, LOT_X, 160, 0, 48, Z_HOUSES, FIX(0.5), FIX_ONE, FIX_ONE},
+    [LOT] = {&NGVisualAsset_lot, 320, 80, LOT_X - 1, 128, Z_HOUSES + 1, FIX(0.5), FIX_ONE, FIX_ONE},
+    [TRAIN] = {&NGVisualAsset_train, 800, 40, -2000, 87, Z_TRAIN, FIX(0.5), FIX_ONE, FIX_ONE},
 };
 static NGParallaxHandle layer[LAYERS];
 
 static void create_layers(void) {
     for (u8 i = 0; i < LAYERS; i++) {
         const Layer *l = &layers[i];
-        layer[i] =
-            NGParallaxCreate(l->asset, l->width, l->asset->height_pixels, l->follow_x, l->follow_y);
+        layer[i] = NGParallaxCreate(l->asset, l->width, l->height, l->follow_x, l->follow_y);
         NGParallaxAddToScene(layer[i], l->x, l->y, l->z);
         NGParallaxSetZoomScale(layer[i], l->zoom);
         NGParallaxSetShakeScale(layer[i], l->zoom ? FIX_ONE : 0);

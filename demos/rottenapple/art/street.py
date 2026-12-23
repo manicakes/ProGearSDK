@@ -12,7 +12,7 @@ from PIL import Image
 from drawings import DRAWN, find_colors, spread, to_colors
 from pixels import ASSETS, Palette, save
 
-HOUSES = 928                            # The rest of the street is the lot at the river
+HOUSES = 992                            # The rest of the street is the lot at the river
 LENGTH = 1312
 HEIGHT = 160
 RAILS = 79                              # Here the train runs
@@ -156,7 +156,9 @@ def houses():
     low = a[RAILS + 2:]
     low[low[..., 3] < 128] = (17, 14, 36, 255)
     picture(a[:, :HOUSES], 'block')
-    picture(a[64:, HOUSES:], 'lot')
+    # From the rails on. Nothing is above them, and a row of empty tiles costs as many sprites
+    # as any other, on the lines where the train passes
+    picture(a[RAILS + 1:, HOUSES:], 'lot')
 
 
 # === The sky ===
@@ -234,7 +236,7 @@ def train():
         glow = np.maximum(glow, np.roll(lit, r, 0) * (1 - r / 9))
     warm = 1 + 0.55 * glow[..., None] * ~lit[..., None]
     rgb[:] = np.clip(rgb * warm, 0, 255)
-    picture(out, 'train')
+    picture(np.roll(out, -7, 0), 'train')  # 40 lines high, from its roof to its wheels
 
 
 # === The pavement. The game lights it, so there is no light in it, and the colors are bright ===

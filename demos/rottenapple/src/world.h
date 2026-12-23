@@ -19,10 +19,11 @@ void WorldLookAt(s16 x, u8 at_once);
 /** The camera, and so everybody, stays between these. */
 void WorldSetLimits(s16 left, s16 right);
 /* The camera steps back to one of two places. The hardware counts sprites in steps of 16 lines, and
- * here the houses, or the lot, are a whole number of these high when shrunk. Anywhere else their last
- * row takes up to 30 sprites from the lines where people stand */
-#define ZOOM_FIGHT 230 /* Houses: 160 * 230 / 256 is not quite 144 */
-#define ZOOM_FAR   213 /* Lot: 96 * 213 / 256 is not quite 80 */
+ * here the houses, or the lot and the train, are a whole number of these high when shrunk, and end
+ * where the pavement begins. Anywhere else their last row takes up to 30 sprites from the lines
+ * where people stand */
+#define ZOOM_FIGHT 229 /* Houses: 160 * 229 / 256 is not quite 144 */
+#define ZOOM_FAR   204 /* Lot: 80 * 204 / 256 is not quite 64, and the train's 40 not quite 32 */
 
 /** 256 is full size. `speed` is in steps per frame. */
 void WorldSetZoom(u16 scale, u8 speed);

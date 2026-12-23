@@ -26,7 +26,5 @@ void StageShake(void);
 void StageFoeFell(const Foe *foe);
 /** The boss wants company. */
 void StageCallHelp(void);
-/** The boss loses his sign, until he has his hands free again. */
-void StageDropSign(void);
 
 #endif

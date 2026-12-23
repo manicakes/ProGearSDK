@@ -334,25 +334,31 @@ static void update_cans(void) {
 /* === The sign === */
 
 static NGActorHandle sign;
+static fixed sign_h;
 static u8 sign_lies;
 
-void StageDropSign(void) {
-    if (sign_lies || !boss)
-        return;
-    sign_lies = 1;
-    NGActorSetPos(sign, boss->f.x + Ahead(&boss->f, FIX(-24)), FIX(WALK_TOP + 8));
-    NGActorSetVisible(sign, 1);
-    NGSfxPlayPriority(NGSFX_CLANK, WorldPan(boss->f.x), NG_SFX_PRIORITY_HIGH);
-}
-
+/* While he can fight he has it in his hands. Whenever he can not, it falls down next to him */
 static void update_sign(void) {
-    if (!sign_lies)
-        return;
-    /* He has it again as soon as he can fight */
     u8 s = boss ? boss->f.state : ST_STAND;
-    if (s <= ST_ATTACK || s == ST_TAUNT) {
-        sign_lies = 0;
-        NGActorSetVisible(sign, 0);
+    u8 lost = s > ST_ATTACK && s < ST_TAUNT;
+    if (lost != sign_lies) {
+        sign_lies = lost;
+        NGActorSetVisible(sign, lost);
+        if (lost) {
+            /* In front of him, or he would lie on top of it, or behind him if there is no room */
+            fixed x = NGClamp(boss->f.x, FIX(WorldLeft() + 70), FIX(WorldRight() - 70));
+            fixed y = boss->f.y + FIX(26);
+            if (y > FIX(WALK_BOTTOM + 3))
+                y = NG_MAX(boss->f.y - FIX(34), FIX(WALK_TOP));
+            NGActorSetPos(sign, x, y);
+            sign_h = FIX(60);
+        }
+    }
+    if (sign_h > 0) {
+        sign_h -= FIX(5);
+        NGActorSetElevation(sign, sign_h);
+        if (!sign_h && lost)
+            NGSfxPlayPriority(NGSFX_CLANK, WorldPan(boss->f.x), NG_SFX_PRIORITY_HIGH);
     }
 }
 
@@ -401,6 +407,7 @@ void StageReset(void) {
         NGActorSetVisible(foods[i].actor, 0);
     }
     sign_lies = 0;
+    sign_h = 0;
     NGActorSetVisible(sign, 0);
     WorldSetLimits(0, fights[0].right);
 }

@@ -28,7 +28,7 @@
 #include <progear_assets.h>
 
 #define STREET_LENGTH 2080
-#define VIEW_BOTTOM   296 /* The lower edge of the picture never moves from here */
+#define VIEW_BOTTOM   297 /* The lower edge of the picture never moves from here */
 #define WALK_TOP      236 /* People can go from here ... */
 #define WALK_BOTTOM   289 /* ... to here */
 

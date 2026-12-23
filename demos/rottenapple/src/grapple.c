@@ -139,8 +139,6 @@ void GrappleBegin(Foe *foe) {
     Fighter *f = &hero.f;
     f->left = foe->f.x < f->x;
     take(foe);
-    if (foe == boss)
-        StageDropSign();
     /* Nobody is pulled, he steps up to them */
     f->x = foe->f.x - Ahead(f, FIX(arm_length(&foe->f)));
     f->y = foe->f.y;
