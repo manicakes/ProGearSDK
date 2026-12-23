@@ -258,7 +258,7 @@ def density(mask, r):
 
 
 # From how light it was to the new colors
-SUIT = (70, 120, 165, 215), ((14, 34, 66), (32, 92, 118), (78, 170, 180), (158, 234, 226))
+SUIT = (70, 120, 165, 215), ((10, 30, 60), (22, 80, 108), (44, 138, 152), (92, 192, 190))
 
 
 def new_suit(a, head=None, stands=False):
