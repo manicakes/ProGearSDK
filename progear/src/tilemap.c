@@ -656,6 +656,18 @@ void NGTilemapSetZoneSplit(NGTilemapHandle handle, u8 split_row) {
     }
 }
 
+u8 _NGTilemapGetZones(NGTilemapHandle handle, NGTilemapZones *out) {
+    const Tilemap *tm = resolve_tilemap(handle);
+    if (!tm || !tm->in_scene || !tm->visible || !tm->zone_count)
+        return 0;
+    out->world_x = FIX_INT(tm->world_x);
+    out->base_pal = tm->zone_base_pal;
+    out->count = tm->zone_count;
+    out->width_tiles = tm->zone_width_tiles;
+    out->split_row = tm->zone_split_row;
+    return 1;
+}
+
 typedef struct {
     s16 x;
     u16 max_dx; /* 0xFFFF = infinite directional light */

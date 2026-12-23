@@ -30,6 +30,7 @@ C_SOURCES = src/lighting.c \
             src/hud.c \
             src/sprite_text.c \
             src/dynlight.c \
+            src/lit.c \
             src/rig.c \
             src/scaler3d.c \
             src/flipbook.c

@@ -173,13 +173,25 @@ typedef struct {
     const u8 *sb_row;
 } PreparedLight;
 
+/* No two states of any lights have the same number, except after a very long time */
+static u16 last_version;
+
+static inline u16 changed(NGDynLightWorld *world) {
+    world->version = ++last_version;
+    return last_version;
+}
+
+static inline u8 at_most_31(u8 value) {
+    return (value > 31) ? 31 : value;
+}
+
 void NGDynLightWorldInit(NGDynLightWorld *world, u8 amb_r, u8 amb_g, u8 amb_b) {
     if (!world) {
         return;
     }
-    world->amb_r = (amb_r > 31) ? 31 : amb_r;
-    world->amb_g = (amb_g > 31) ? 31 : amb_g;
-    world->amb_b = (amb_b > 31) ? 31 : amb_b;
+    world->amb_r = at_most_31(amb_r);
+    world->amb_g = at_most_31(amb_g);
+    world->amb_b = at_most_31(amb_b);
     world->_pad = 0;
     for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
         world->lights[i].x = 0;
@@ -191,15 +203,34 @@ void NGDynLightWorldInit(NGDynLightWorld *world, u8 amb_r, u8 amb_g, u8 amb_b) {
         world->lights[i].radius = 0;
         world->lights[i].active = 0;
     }
+    NGDynLightWorldChanged(world);
+}
+
+void NGDynLightWorldChanged(NGDynLightWorld *world) {
+    if (!world) {
+        return;
+    }
+    u16 version = changed(world);
+    world->amb_version = version;
+    for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
+        world->lights[i].version = version;
+    }
 }
 
 void NGDynLightSetAmbient(NGDynLightWorld *world, u8 r, u8 g, u8 b) {
     if (!world) {
         return;
     }
-    world->amb_r = (r > 31) ? 31 : r;
-    world->amb_g = (g > 31) ? 31 : g;
-    world->amb_b = (b > 31) ? 31 : b;
+    r = at_most_31(r);
+    g = at_most_31(g);
+    b = at_most_31(b);
+    if (world->amb_r == r && world->amb_g == g && world->amb_b == b) {
+        return;
+    }
+    world->amb_r = r;
+    world->amb_g = g;
+    world->amb_b = b;
+    world->amb_version = changed(world);
 }
 
 void NGDynLightSetPoint(NGDynLightWorld *world, u8 index, s16 x, s16 y, s16 z, u8 r, u8 g, u8 b,
@@ -208,21 +239,33 @@ void NGDynLightSetPoint(NGDynLightWorld *world, u8 index, s16 x, s16 y, s16 z, u
         return;
     }
     NGDynLight *l = &world->lights[index];
+    r = at_most_31(r);
+    g = at_most_31(g);
+    b = at_most_31(b);
+    if (l->active && l->x == x && l->y == y && l->z == z && l->r == r && l->g == g && l->b == b &&
+        l->radius == radius) {
+        return;
+    }
     l->x = x;
     l->y = y;
     l->z = z;
-    l->r = (r > 31) ? 31 : r;
-    l->g = (g > 31) ? 31 : g;
-    l->b = (b > 31) ? 31 : b;
+    l->r = r;
+    l->g = g;
+    l->b = b;
     l->radius = radius;
     l->active = 1;
+    l->version = changed(world);
 }
 
 void NGDynLightSetEnabled(NGDynLightWorld *world, u8 index, u8 enabled) {
     if (!world || index >= NG_DYNLIGHT_MAX) {
         return;
     }
-    world->lights[index].active = enabled ? 1 : 0;
+    enabled = enabled ? 1 : 0;
+    if (world->lights[index].active != enabled) {
+        world->lights[index].active = enabled;
+        world->lights[index].version = changed(world);
+    }
 }
 
 typedef struct {
@@ -1418,11 +1461,221 @@ static void compute_prepped_ambient(const NGDynLightPrepped *prep, u16 amb_r, u1
     const u16 *pr = &DL_PACK_RGB[amb_r << 5];
     const u16 *pg = &DL_PACK_RGB[2048u + (amb_g << 5)];
     const u16 *pb_lut = &DL_PACK_RGB[4096u + (amb_b << 5)];
-    const NGDynLightPrepBucket *pb = prep->buckets;
     NGColor *dst = &out_pal[1];
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    const u8 *pb = &prep->buckets[0].r2;
+    u16 cnt = (u16)(n - 1u);
+    u16 idx = 0;
+    u16 col;
+    __asm__ volatile(
+        "1:\n\t"
+        "move.b (%[pb])+, %[idx]\n\t"
+        "move.w (%[pr], %[idx].w), %[col]\n\t"
+        "move.b (%[pb])+, %[idx]\n\t"
+        "or.w (%[pg], %[idx].w), %[col]\n\t"
+        "move.b (%[pb])+, %[idx]\n\t"
+        "or.w (%[pbl], %[idx].w), %[col]\n\t"
+        "move.w %[col], (%[dst])+\n\t"
+        "addq.l #7, %[pb]\n\t"
+        "dbra %[cnt], 1b\n\t"
+        : [pb] "+a"(pb), [dst] "+a"(dst), [cnt] "+d"(cnt), [idx] "+d"(idx), [col] "=&d"(col)
+        : [pr] "a"(pr), [pg] "a"(pg), [pbl] "a"(pb_lut)
+        : "memory", "cc");
+#else
+    const NGDynLightPrepBucket *pb = prep->buckets;
     for (u8 i = n; i > 0; i--, pb++) {
         *dst++ = (NGColor)(pr[pb->r2 >> 1] | pg[pb->g2 >> 1] | pb_lut[pb->b2 >> 1]);
     }
+#endif
+}
+
+/* === Flat surfaces === */
+
+#define FLAT_REACH_MAX 720
+#define FLAT_REACH_MIN 33
+
+/* A light as it is needed for one row after the other */
+typedef struct {
+    s16 x, y;
+    s16 reach;
+    u16 part; /* 2^22 / reach^2: d^2 times this is 64 << 16 at the edge */
+    u16 r, g, b;
+} FlatLight;
+
+static struct {
+    const NGDynLightWorld *world;
+    u16 version;
+    u8 count;
+    u16 r, g, b; /* From everywhere, times 64 */
+    FlatLight lights[NG_DYNLIGHT_MAX];
+} flat;
+
+/* (1 - d^2 / reach^2)^2 in 0..64, for d^2 / reach^2 in 64 steps */
+static const u8 FLAT_FALLOFF[64] = {
+    64, 62, 60, 58, 56, 54, 53, 51, 49, 47, 46, 44, 42, 41, 39, 38, 36, 35, 33, 32, 30, 29,
+    28, 26, 25, 24, 23, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 11, 10, 9,  8,  8,  7,
+    6,  6,  5,  5,  4,  4,  3,  3,  2,  2,  2,  1,  1,  1,  1,  0,  0,  0,  0,  0,
+};
+
+static void prepare_flat(const NGDynLightWorld *world) {
+    flat.world = world;
+    flat.version = world->version;
+    flat.count = 0;
+    flat.r = (u16)(at_most_31(world->amb_r) << 6);
+    flat.g = (u16)(at_most_31(world->amb_g) << 6);
+    flat.b = (u16)(at_most_31(world->amb_b) << 6);
+    FlatLight *f = flat.lights;
+    const NGDynLight *l = world->lights;
+    for (u8 i = NG_DYNLIGHT_MAX; i; i--, l++) {
+        if (!l->active || !(l->r | l->g | l->b))
+            continue;
+        if (l->radius == 0) {
+            flat.r = (u16)(flat.r + (l->r << 6));
+            flat.g = (u16)(flat.g + (l->g << 6));
+            flat.b = (u16)(flat.b + (l->b << 6));
+            continue;
+        }
+        u16 reach = (u16)NG_MAX(l->radius, FLAT_REACH_MIN);
+        if (reach > FLAT_REACH_MAX)
+            reach = FLAT_REACH_MAX;
+        if (reach != (u16)f->reach) {
+            u16 part, rest;
+            /* Rounded up, so that the edge is never bright */
+            NG_DIVU16(1ul << 18, (u16)(NGMulu16(reach, reach) >> 4), part, rest);
+            f->reach = (s16)reach;
+            f->part = (u16)(part + (rest ? 1 : 0));
+        }
+        f->x = l->x;
+        f->y = l->y;
+        f->r = l->r;
+        f->g = l->g;
+        f->b = l->b;
+        f++;
+        flat.count++;
+    }
+}
+
+/* A light on a row of points. The square of the distance is
+ *   (dx + step)^2 = dx^2 + (2 * dx * step + step^2),
+ * and what is in the parentheses grows by 2 * step^2 from one point to the next. So after
+ * the first one, two additions are enough. */
+static void add_flat(const FlatLight *f, s16 x, s16 y, s16 step, u8 count, u16 *sum) {
+    s16 dy = (s16)(f->y - y);
+    if (dy < 0)
+        dy = (s16)-dy;
+    if (dy >= f->reach)
+        return;
+    s16 dx = (s16)(x - f->x);
+    while (dx <= -f->reach) {
+        if (!--count)
+            return;
+        dx = (s16)(dx + step);
+        sum += 3;
+    }
+    if (dx >= f->reach)
+        return;
+    u16 part = f->part;
+    /* Both squares are below 2^20, and the part is so small that each product fits */
+    u32 square =
+        NGMulu16((u16)(dx < 0 ? -dx : dx), (u16)(dx < 0 ? -dx : dx)) + NGMulu16((u16)dy, (u16)dy);
+    u32 distance = NGMulu16((u16)square, part) + (NGMulu16((u16)(square >> 16), part) << 16);
+    /* 2 * dx * step + step^2 = step * (2 * dx + step) */
+    s32 grows = NGMuls16((s16)(2 * dx + step), step);
+    u32 size = (u32)(grows < 0 ? -grows : grows);
+    size = NGMulu16((u16)size, part) + (NGMulu16((u16)(size >> 16), part) << 16);
+    s32 change = grows < 0 ? -(s32)size : (s32)size;
+    u32 square_step = NGMulu16((u16)step, (u16)step) * 2;
+    s32 faster =
+        (s32)(NGMulu16((u16)square_step, part) + (NGMulu16((u16)(square_step >> 16), part) << 16));
+    u16 r = f->r, g = f->g, b = f->b;
+    do {
+        u16 at = (u16)(distance >> 16);
+        if (at < 64) {
+            u16 left = FLAT_FALLOFF[at];
+            sum[0] = (u16)(sum[0] + NGMulu16(left, r));
+            sum[1] = (u16)(sum[1] + NGMulu16(left, g));
+            sum[2] = (u16)(sum[2] + NGMulu16(left, b));
+        } else if (change > 0) {
+            return; /* It only gets further away */
+        }
+        sum += 3;
+        distance += (u32)change;
+        change += faster;
+    } while (--count);
+}
+
+void NGDynLightLevelRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
+                        u16 *levels) {
+    if (!world || !levels || !count)
+        return;
+    if (count > NG_DYNLIGHT_ROW_MAX)
+        count = NG_DYNLIGHT_ROW_MAX;
+    if (flat.version != world->version || flat.world != world)
+        prepare_flat(world);
+
+    u16 sums[NG_DYNLIGHT_ROW_MAX * 3];
+    u16 *sum = sums;
+    u16 r = flat.r, g = flat.g, b = flat.b;
+    for (u8 i = count; i; i--) {
+        *sum++ = r;
+        *sum++ = g;
+        *sum++ = b;
+    }
+    const FlatLight *f = flat.lights;
+    for (u8 i = flat.count; i; i--, f++)
+        add_flat(f, x, y, step, count, sums);
+
+    /* The numbers from 0 to 31 are in the bits from 6 on */
+    sum = sums;
+    for (; count; count--) {
+        r = *sum++;
+        g = *sum++;
+        b = *sum++;
+        if (r > 0x7FF)
+            r = 0x7FF;
+        if (g > 0x7FF)
+            g = 0x7FF;
+        if (b > 0x7FF)
+            b = 0x7FF;
+        *levels++ = (u16)((u16)((r & 0x7C0) << 4) | (u16)((g & 0x7C0) >> 1) | (b >> 6));
+    }
+}
+
+u16 NGDynLightLevelAt(const NGDynLightWorld *world, s16 x, s16 y) {
+    u16 level = 0;
+    NGDynLightLevelRow(world, x, y, 1, 1, &level);
+    return level;
+}
+
+void NGDynLightPrepPalette(const NGColor colors[NG_PAL_SIZE], NGDynLightPrepped *out) {
+    if (!colors || !out)
+        return;
+    out->bucket_count = NG_DYNLIGHT_BUCKETS;
+    out->specular = 0;
+    out->_pad = 0;
+    for (u8 i = 0; i < NG_DYNLIGHT_BUCKETS; i++) {
+        NGDynLightPrepBucket *b = &out->buckets[i];
+        NGColor c = colors[i + 1];
+        b->nx_i = b->ny_i = 16;
+        b->nz_i = 32;
+        b->r2 = (u8)(NGColorGetRed(c) << 1);
+        b->g2 = (u8)(NGColorGetGreen(c) << 1);
+        b->b2 = (u8)(NGColorGetBlue(c) << 1);
+        b->_pad = 0;
+    }
+}
+
+void NGDynLightComputeLevel(const NGDynLightPrepped *prep, u16 level,
+                            NGColor out_pal[NG_PAL_SIZE]) {
+    if (!prep || !out_pal)
+        return;
+    u8 n = (u8)NG_MIN(prep->bucket_count, NG_DYNLIGHT_BUCKETS);
+    out_pal[0] = NG_COLOR_REFERENCE;
+    if (n)
+        compute_prepped_ambient(prep, (level >> 10) & 31, (level >> 5) & 31, level & 31, n,
+                                out_pal);
+    for (u8 i = (u8)(n + 1); i < NG_PAL_SIZE; i++)
+        out_pal[i] = NG_COLOR_BLACK;
 }
 
 void NGDynLightComputePreppedFlipped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,

@@ -823,6 +823,29 @@ u8 _NGActorGetBoxSnap(NGActorHandle handle, u8 kinds, NGActorBoxSnap *out) {
     return 1;
 }
 
+u8 _NGActorGetPlace(NGActorHandle handle, s16 dx, s16 dy, const NGSceneArea *area,
+                    NGActorPlace *out) {
+    const Actor *actor = resolve_in_place(handle);
+    if (!actor)
+        return 0;
+    s16 x = FIX_INT(actor->x), y = FIX_INT(actor->y);
+    u8 flip_h = actor->h_flip, flip_v = actor->v_flip;
+    out->x = flip_h ? (s16)(x - dx) : (s16)(x + dx);
+    out->y = flip_v ? (s16)(y - dy) : (s16)(y + dy);
+    out->flip_h = flip_h;
+    out->flip_v = flip_v;
+    u8 seen = actor->shown;
+    if (seen && !actor->screen_space &&
+        (x < area->left || x > area->right || y < area->top || y > area->bottom)) {
+        /* The picture is somewhere around this point */
+        s16 w = (s16)actor_display_w(actor), h = (s16)actor_display_h(actor);
+        seen = (s16)(x + w) > area->left && (s16)(x - w) < area->right &&
+               (s16)(y + h) > area->top && (s16)(y - h) < area->bottom;
+    }
+    out->seen = seen;
+    return 1;
+}
+
 void NGActorSetPos(NGActorHandle handle, fixed x, fixed y) {
     Actor *actor = resolve_actor(handle);
     if (!actor)

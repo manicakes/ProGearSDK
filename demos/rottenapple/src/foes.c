@@ -240,7 +240,7 @@ void FoeDamage(Foe *foe, u8 damage, u8 posture) {
     f->posture = (s16)(f->posture + posture);
     if (f->posture > (s16)f->body->posture)
         f->posture = (s16)f->body->posture;
-    f->flash = 4;
+    FighterFlash(f);
     foe_shown = foe;
     HudAddScore((u16)(damage * 10));
 }

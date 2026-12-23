@@ -34,7 +34,10 @@ $(BUILD_DIR)/test_phase4: test_phase4.c ../core/src/ng_math.c ../hal/src/ng_copp
 $(BUILD_DIR)/test_slots: test_slots.c ../progear/src/graphic_slots.c | $(BUILD_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I../progear/src test_slots.c ../progear/src/graphic_slots.c -o $@
 
-test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3 $(BUILD_DIR)/test_phase4 $(BUILD_DIR)/test_slots
+$(BUILD_DIR)/test_lit: test_lit.c ../progear/src/lit.c ../progear/src/dynlight.c | $(BUILD_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -Wno-pointer-to-int-cast -D__CPPCHECK__ test_lit.c ../progear/src/lit.c ../progear/src/dynlight.c -o $@
+
+test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(BUILD_DIR)/test_phase3 $(BUILD_DIR)/test_phase4 $(BUILD_DIR)/test_slots $(BUILD_DIR)/test_lit
 	@echo "=== Running Host Unit Tests ==="
 	@./$(BUILD_DIR)/test_hal
 	@./$(BUILD_DIR)/test_math
@@ -42,6 +45,7 @@ test: $(BUILD_DIR)/test_hal $(BUILD_DIR)/test_math $(BUILD_DIR)/test_terrain $(B
 	@./$(BUILD_DIR)/test_phase3
 	@./$(BUILD_DIR)/test_phase4
 	@./$(BUILD_DIR)/test_slots
+	@./$(BUILD_DIR)/test_lit
 	@python3 -m unittest discover -s . -p "test_*.py" -v
 
 clean:

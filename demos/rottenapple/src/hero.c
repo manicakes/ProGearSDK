@@ -447,7 +447,7 @@ u8 HeroHit(Fighter *from, const Attack *a) {
     if (game.difficulty == 0)
         damage = (u8)((damage * 3) >> 2);
     f->life = (s16)(f->life - damage);
-    f->flash = 4;
+    FighterFlash(f);
     hero.combo = 0;
     HudBreakCombo();
     fixed height = FIX((s16)NGClamp((a->low + a->high) >> 1, 16, 84));

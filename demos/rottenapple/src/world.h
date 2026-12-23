@@ -41,9 +41,6 @@ extern NGDynLightWorld world_light;
 /** A flash of light at a place on the street, for a heavy blow. */
 void WorldFlash(fixed x, fixed y, u8 r, u8 g, u8 b);
 
-/** Light for cars and furniture, some of it in each frame. */
-void WorldLightThings(void);
-
 /* === The elevated train === */
 
 /** Send a train, which may stop over the street and wait. */
@@ -52,7 +49,5 @@ u8 WorldTrainHasStopped(void);
 void WorldTrainLeave(void);
 /** The street shakes. */
 u8 WorldIsRumbling(void);
-/** There is so much to do that light has to wait for every other frame. */
-u8 WorldIsBusy(void);
 
 #endif

@@ -48,6 +48,8 @@ void NGSceneDraw(void) {
 void NGSceneReset(void) {
     if (_ng_raster_clear)
         _ng_raster_clear();
+    if (_ng_lit_clear)
+        _ng_lit_clear();
     _NGActorDestroyAll();
     _NGParallaxDestroyAll();
     _NGTilemapDestroyAll();

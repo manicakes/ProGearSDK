@@ -62,8 +62,8 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 |---|---|
 | Fighters of 105 to 125 pixels, and a boss of nearly 190 with his stop sign. Lou has 216 frames, the others about 110 each | Actors with trimmed frames. A table says how long each one shows, and which one hits |
 | A night street that lights everybody: lamp, burning barrel, headlights, the windows of the train, and the colors of the shops one walks past | `dynlight.h` works out a palette for each person from the directions of their surfaces |
-| Cars, trash cans, the mailbox and the booth catch the same light | `shade.c`: the same for things, one of them in each frame |
-| The pavement is lit too | `NGTilemapSetZonePalettes`: a palette for every 16 pixels and two rows of them, mixed from tables |
+| Cars, trash cans, the mailbox and the booth catch the same light | `NGLitCreate` and `NGLitFollow` for each of them, and `lit.h` gives light to as many as a frame has time for |
+| The pavement is lit too | `NGLitCreateFloor`: a palette for every 16 pixels, and two rows of them |
 | The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetScale` every third frame |
 | Clouds, skyline, houses, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
@@ -81,8 +81,9 @@ missing.
 
 These are the things that keep it that fast:
 
-- Who is lit changes from frame to frame: one person at a time, and only a few zones of the
-  pavement. The one who was hit comes first.
+- Light takes only the time that a frame has left, and only what a light has changed for gets
+  new colors: one or two people at a time, and a few zones of the pavement. `lit.h` decides
+  that. Fighters have a high priority, furniture and trash cans a low one.
 - The camera stands still for most of a fight. When it moves, every sprite has to.
 - The camera steps back to one of two places, see `ZOOM_FIGHT` in `world.h`. The hardware counts
   sprites in steps of 16 lines, also when they are shrunk. At these two sizes the houses are a
@@ -105,7 +106,6 @@ rottenapple/
 │   ├── main.c       # The course of the game, from the title to the ending; camera
 │   ├── stage.c      # Who waits where on the street, trash cans and what is in them
 │   ├── world.c      # Ninth Avenue: light, trains, cars, birds, steam, neon
-│   ├── shade.c      # Palettes of things that follow the light
 │   ├── fighter.c    # What everybody has in common: falling, lying, being lit
 │   ├── hero.c       # Lou: hits, parry, roll, jumps
 │   ├── grapple.c    # What he does to people that he has got hold of

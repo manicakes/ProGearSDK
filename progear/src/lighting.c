@@ -25,7 +25,6 @@
 #define CAPTURE_BATCH 16
 
 /* Time to read or write one in VBlank, in words of the VRAM queue */
-#define PALETTE_COST 26
 
 /* Values of NGPalShadow.changed */
 #define CHANGED_NOW   1
@@ -248,7 +247,7 @@ u16 _NGLightingVBlankCost(void) {
     u8 reads = g_lighting.wanted_count;
     if (reads > CAPTURE_BATCH)
         reads = CAPTURE_BATCH;
-    return (u16)((NGPalQueueCount() + reads) * PALETTE_COST);
+    return (u16)((NGPalQueueCount() + reads) * NG_PALETTE_VBLANK_COST);
 }
 
 void NGLightingExcludePalette(u8 palette) {

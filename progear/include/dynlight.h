@@ -67,6 +67,7 @@ typedef struct {
     u8 r, g, b;  /**< Light tint/intensity in RGB5 (0..31) */
     u8 active;   /**< 1 = enabled, 0 = disabled */
     u16 radius;  /**< Falloff radius in pixels (0 = infinite directional light) */
+    u16 version; /**< Of the world, when this last changed */
 } NGDynLight;
 
 /**
@@ -75,6 +76,9 @@ typedef struct {
 typedef struct {
     u8 amb_r, amb_g, amb_b;             /**< Ambient light color in RGB5 (0..31) */
     u8 _pad;                            /**< Alignment padding */
+    u16 version;                        /**< Another number after each change by a setter. For
+                                             changes without one see NGDynLightWorldChanged() */
+    u16 amb_version;                    /**< Version when the ambient light last changed */
     NGDynLight lights[NG_DYNLIGHT_MAX]; /**< Dynamic light slots */
 } NGDynLightWorld;
 
@@ -87,6 +91,12 @@ typedef struct {
  * @param amb_b Ambient blue (0..31)
  */
 void NGDynLightWorldInit(NGDynLightWorld *world, u8 amb_r, u8 amb_g, u8 amb_b);
+
+/**
+ * Call this after writing to a world directly. lit.h gives something new light only after a
+ * light that reaches it has changed, and the setters keep track of that by themselves.
+ */
+void NGDynLightWorldChanged(NGDynLightWorld *world);
 
 /**
  * Set ambient illumination color (0..31 per channel).
@@ -203,6 +213,55 @@ void NGDynLightComputePreppedFlipped(const NGDynLightWorld *world, const NGDynLi
  */
 void NGDynLightApplyPreppedFlipped(const NGDynLightWorld *world, const NGDynLightPrepped *prep,
                                    s16 obj_x, s16 obj_y, u8 palette, u8 flip_h, u8 flip_v);
+
+/** @name Flat Surfaces
+ * A floor or a wall without relief has the same normal everywhere, so all of its colors
+ * get the same light. That takes about a tenth of the time of a normal-mapped palette.
+ * NGLitCreateFloor() does it for a whole tilemap. */
+/** @{ */
+
+/** Red, green and blue of a light, each 0..31 */
+#define NG_DYNLIGHT_LEVEL(r, g, b) ((u16)(((r) << 10) | ((g) << 5) | (b)))
+
+/**
+ * The light on a flat surface at a point.
+ *
+ * What is left of a light is (1 - d^2 / radius^2)^2, with the distance d in the picture:
+ * neither the z of the light nor the direction that it comes from matters here. A light
+ * reaches at least 33 and at most 720 pixels.
+ *
+ * @return The light, see NG_DYNLIGHT_LEVEL()
+ */
+u16 NGDynLightLevelAt(const NGDynLightWorld *world, s16 x, s16 y);
+
+/** Most points in a row */
+#define NG_DYNLIGHT_ROW_MAX 32
+
+/**
+ * The same for points in a row, each of which takes a fraction of the time.
+ *
+ * @param world  The lights
+ * @param x      The first point
+ * @param y      All of them
+ * @param step   Pixels from one point to the next, 1..256
+ * @param count  Points, up to NG_DYNLIGHT_ROW_MAX
+ * @param levels Receives the light at each point
+ */
+void NGDynLightLevelRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
+                        u16 *levels);
+
+/** Make a material without relief from the colors of any palette. */
+void NGDynLightPrepPalette(const NGColor colors[NG_PAL_SIZE], NGDynLightPrepped *out);
+
+/**
+ * The colors of a material in an even light. Its normals do not matter.
+ *
+ * @param prep    From NGDynLightPrepPalette() or NGDynLightPrepMaterial()
+ * @param level   The light, see NG_DYNLIGHT_LEVEL()
+ * @param out_pal Output 16-color palette (entry 0 set to 0x8000 reference)
+ */
+void NGDynLightComputeLevel(const NGDynLightPrepped *prep, u16 level, NGColor out_pal[NG_PAL_SIZE]);
+/** @} */
 
 /**
  * Fast exact 5-bit NeoGeo RGB5 50/50 blend of two 16-color palettes.

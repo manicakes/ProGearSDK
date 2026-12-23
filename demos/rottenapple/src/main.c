@@ -337,38 +337,6 @@ static void update_action(void) {
     FoesUpdate();
 }
 
-/* One after the other: the shape of a body in four lights is the most expensive thing here.
- * Those who were hit are white for a moment, which is cheap and can not wait */
-static void light_fighters(void) {
-    static u8 turn;
-    u8 done = 0;
-    for (u8 i = 0; i <= FOES; i++) {
-        Fighter *f = i < FOES ? &foes[i].f : &hero.f;
-        if (f->flash)
-            FighterUpdateLight(f);
-    }
-    if (WorldIsBusy() && (game.frame & 1))
-        return;
-    for (u8 i = 0; i <= FOES && !done; i++) {
-        turn = (u8)(turn < FOES ? turn + 1 : 0);
-        Fighter *f = turn < FOES ? &foes[turn].f : &hero.f;
-        if (f->state != ST_GONE && !f->flash) {
-            FighterUpdateLight(f);
-            done = 1;
-        }
-    }
-}
-
-/* What stands around does not move, and so its light may be late */
-static void light_things(void) {
-    if (!(game.frame & 1))
-        return;
-    if (game.frame & 6)
-        WorldLightThings();
-    else
-        StageLightThings();
-}
-
 static void update_game(void) {
     game.frame++;
     update_act();
@@ -378,8 +346,6 @@ static void update_game(void) {
     NGProfileEnd(ZONE_WORLD);
     NGProfileBegin(ZONE_ACTION, "ACTION");
     update_action();
-    light_fighters();
-    light_things();
     StageUpdateThings();
     EffectsUpdate();
     NGProfileEnd(ZONE_ACTION);

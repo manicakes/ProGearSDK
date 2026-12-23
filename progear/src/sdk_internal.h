@@ -47,6 +47,9 @@ extern u8 _ng_lighting_new;
 /** Read palettes that came into use. Call in VBlank, after the palette flush. */
 void _NGLightingCapture(void);
 
+/** Upload of a palette, as the number of VRAM words that take the same time */
+#define NG_PALETTE_VBLANK_COST 26
+
 /** Time that palettes will take in the next VBlank, for NGVramQReserve() */
 u16 _NGLightingVBlankCost(void);
 
@@ -117,6 +120,11 @@ extern void (*_ng_raster_clear)(void);
 /** The command list that runs is that of the raster effects */
 extern u8 _ng_raster_active;
 
+/** The same for lit.c: before the graphics, and at the very end of a frame */
+extern void (*_ng_lit_first)(void);
+extern void (*_ng_lit_rest)(void);
+extern void (*_ng_lit_clear)(void);
+
 /** Expect the graphic to be scaled down this far, so it gets enough sprites at once */
 void _NGGraphicPlanScale(NGGraphic *g, u16 scale);
 
@@ -134,6 +142,21 @@ void _NGDebugEngineStart(void);
 
 /** VBlanks since the current engine frame began (0 while it is on time). */
 u16 _NGEngineElapsedVBlanks(void);
+
+/** Lines of the picture and VBlank in a frame. One is 768 cycles of the 68000 */
+#define NG_FRAME_LINES 264
+
+/** Lines since the last VBlank began, 0..263 */
+u16 _NGEngineLine(void);
+
+/** Lines from this one until the VBlank that the engine frame has to be ready for. If it is
+ * late, that is the next one. Ask for the line first */
+u16 _NGEngineLinesLeft(u16 line);
+
+/** Lines since _NGEngineLine() was `start`, if it is less than a frame ago */
+static inline u16 _NGLinesSince(u16 start, u16 now) {
+    return (u16)(now >= start ? now - start : now + NG_FRAME_LINES - start);
+}
 
 /** Hide (paused=1) or restore (paused=0) graphics marked NG_PAUSE_HIDE */
 void _NGGraphicApplyPause(u8 paused);
@@ -207,6 +230,22 @@ static inline void _NGResolveBox(const NGActorBoxSnap *snap, const NGBox *b, NGR
 /** Resolve actor handle once and populate box snapshot if any requested kind is present */
 u8 _NGActorGetBoxSnap(NGActorHandle actor, u8 kinds, NGActorBoxSnap *out);
 
+/** A part of the scene, in whole pixels */
+typedef struct {
+    s16 left, right, top, bottom;
+} NGSceneArea;
+
+typedef struct {
+    s16 x, y;
+    u8 flip_h, flip_v;
+    u8 seen; /**< It is shown, and at least partly in the area */
+} NGActorPlace;
+
+/** Where a point of an actor's picture is: dx and dy from its position, before it is mirrored.
+ * Returns 0 if there is no such actor. */
+u8 _NGActorGetPlace(NGActorHandle actor, s16 dx, s16 dy, const NGSceneArea *area,
+                    NGActorPlace *out);
+
 /** Destroy all active actors (called by NGSceneReset) */
 void _NGActorDestroyAll(void);
 
@@ -239,6 +278,18 @@ void _NGTilemapSystemInit(void);
 
 /** Sync tilemap state to graphics hardware */
 void _NGTilemapSyncGraphics(void);
+
+/** The zones that a tilemap was given with NGTilemapSetZonePalettes() */
+typedef struct {
+    s16 world_x;
+    u8 base_pal;
+    u8 count;
+    u8 width_tiles;
+    u8 split_row;
+} NGTilemapZones;
+
+/** Returns 0 if the tilemap is not in the scene or has no zones */
+u8 _NGTilemapGetZones(NGTilemapHandle tilemap, NGTilemapZones *out);
 
 /** Destroy all active tilemaps (called by NGSceneReset) */
 void _NGTilemapDestroyAll(void);

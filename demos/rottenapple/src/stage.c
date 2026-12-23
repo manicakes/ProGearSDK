@@ -8,10 +8,10 @@
  * and then the lot at the river. Also what lies around there. */
 
 #include "stage.h"
-#include "shade.h"
 #include "effects.h"
 #include "game_hud.h"
 #include "hero.h"
+#include "things_data.h"
 #include "world.h"
 
 /* === Who waits where === */
@@ -203,8 +203,7 @@ static const Can can_list[CANS] = {
 };
 
 /* Never more than this are in the picture, one after the other */
-#define CAN_SHADES 3
-static Shade can_shade[CAN_SHADES];
+#define CAN_PALETTES 3
 
 enum { CAN_WHOLE, CAN_FLIES, CAN_DOWN };
 enum { CAN_FRAME, CAN_FRAME_OPEN, CAN_FRAME_SIDE };
@@ -334,18 +333,6 @@ static void update_cans(void) {
     }
 }
 
-void StageLightThings(void) {
-    static u8 next;
-    for (u8 tries = 0; tries < CANS; tries++) {
-        next = (u8)(next < CANS - 1 ? next + 1 : 0);
-        const Can *c = &can_list[next];
-        if (!WorldIsNear(c->x))
-            continue;
-        ShadeUpdate(&can_shade[next % CAN_SHADES], FIX_INT(cans[next].x), (s16)(c->y - 34), 0);
-        return;
-    }
-}
-
 /* === The sign === */
 
 static NGActorHandle sign;
@@ -374,13 +361,16 @@ static void update_sign(void) {
 /* === All of it === */
 
 void StageInit(void) {
-    u8 palettes = NGPalAlloc(CAN_SHADES);
-    for (u8 i = 0; i < CAN_SHADES; i++)
-        ShadeInit(&can_shade[i], &can_material, (u8)(palettes + i), CAN_SHINES);
+    u8 palettes = NGPalAlloc(CAN_PALETTES);
     for (u8 i = 0; i < CANS; i++) {
         NGActorHandle a = cans[i].actor = NGActorCreate(&NGVisualAsset_can);
         NGActorSetAnchorPixels(a, 32, 77);
-        NGActorSetPalette(a, (u8)(palettes + i % CAN_SHADES));
+        u8 palette = (u8)(palettes + i % CAN_PALETTES);
+        NGActorSetPalette(a, palette);
+        NGLitHandle lit = NGLitCreate(&world_light, &can_material, palette);
+        NGLitFollow(lit, a, 0, -34);
+        NGLitSetGlow(lit, CAN_SHINES);
+        NGLitSetPriority(lit, NG_LIT_LOW);
         NGActorAddToScene(a, FIX(can_list[i].x), FIX(can_list[i].y), DepthOf(can_list[i].y));
     }
     for (u8 i = 0; i < FOODS; i++) {

@@ -13,9 +13,13 @@
 #include "world.h"
 #include "foes.h"
 #include "hero.h"
-#include "shade.h"
+#include "things_data.h"
 
+/* The pavement has its own. It takes a few frames to get to all places of it, so nothing may
+ * change faster than that: when the lamp fails, or one window of the train comes after the
+ * other, one sees it on people */
 NGDynLightWorld world_light;
+static NGDynLightWorld ground_light;
 
 enum { LIGHT_LAMP, LIGHT_FIRE, LIGHT_HOUSES, LIGHT_CAR };
 
@@ -170,7 +174,6 @@ static void create_layers(void) {
 #define LAMP_G 25
 #define LAMP_B 14
 
-static u8 train_shines; /* Its windows are above the pavement */
 static u8 flash_frames, flash_r, flash_g, flash_b;
 static s16 flash_x, flash_y;
 
@@ -296,7 +299,6 @@ static const Furniture furniture[FURNITURE] = {
     {HYDRANT, 132}, {MAILBOX, 372}, {BOOTH, 590},    {SACKS, 760},  {HYDRANT, 1090},
     {BOOTH, 1230},  {SACKS, 1310},  {MAILBOX, 1500}, {SACKS, 1860},
 };
-static Shade furniture_shade[FURNITURE_KINDS], barrel_shade;
 static NGActorHandle furniture_actor[FURNITURE];
 
 /* What is out of the picture for long does not have to follow the camera */
@@ -353,10 +355,6 @@ void WorldTrainLeave(void) {
     train.state = TRAIN_PASSES;
     train.speed = 0;
     NGSfxPlayPriority(NGSFX_TRAIN, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
-}
-
-u8 WorldIsBusy(void) {
-    return WorldIsRumbling() || zoom != zoom_target || boss || FoesCount() > 2;
 }
 
 u8 WorldIsRumbling(void) {
@@ -431,7 +429,12 @@ enum { CAR_CAB, CAR_SEDAN, CAR_VAN, CAR_KINDS };
 
 static const NGVisualAsset *const car_assets[CAR_KINDS] = {&NGVisualAsset_cab, &NGVisualAsset_sedan,
                                                            &NGVisualAsset_van};
-static Shade car_shade[CAR_KINDS];
+static const NGDynLightMaterial *const car_materials[CAR_KINDS] = {&cab_material, &sedan_material,
+                                                                   &van_material};
+static const u8 car_palettes[CAR_KINDS] = {NGPAL_CAB, NGPAL_SEDAN, NGPAL_VAN};
+/* The headlights */
+static const u8 car_glows[CAR_KINDS] = {CAB_SHINES, SEDAN_SHINES, VAN_SHINES};
+static NGLitHandle car_lit[CAR_KINDS];
 
 #define CARS 2
 static Car cars[CARS];
@@ -463,7 +466,7 @@ static void send_car(Car *c) {
         c->speed = -speed;
     }
     NGActorAddToScene(c->actor, c->x, FIX(c->lane ? 213 : 203), (u8)(Z_CARS + c->lane));
-    ShadeUpdate(&car_shade[c->kind], FIX_INT(c->x), 180, !c->lane);
+    NGLitFollow(car_lit[c->kind], c->actor, 0, -28);
     if ((Random() & 7) == 0)
         NGSfxPlayPriority(NGSFX_HONK, NG_PAN_CENTER, NG_SFX_PRIORITY_LOW);
 }
@@ -490,10 +493,12 @@ static void update_cars(s16 moved) {
         }
         if (c->lane) {
             NGDynLightSetPoint(&world_light, LIGHT_CAR, (s16)(x + 95), 200, 40, 31, 29, 18, 150);
+            NGDynLightSetPoint(&ground_light, LIGHT_CAR, (s16)(x + 95), 200, 0, 31, 29, 18, 256);
             headlights = 1;
         }
     }
     NGDynLightSetEnabled(&world_light, LIGHT_CAR, headlights);
+    NGDynLightSetEnabled(&ground_light, LIGHT_CAR, headlights);
 }
 
 /* === People on the other side === */
@@ -714,166 +719,16 @@ static void update_litter(void) {
 
 /* === Light === */
 
-/* The pavement is flat, and so the light is the same for all colors of a place. Each column of
- * tiles has two palettes, one above the other. The engine could do this as well, for any shape
- * and four lights, but this way a place costs a tenth. Some of them are looked at in each frame,
- * and only those that have changed get new colors */
-#define ZONES       28
-#define ZONE_ROWS   2
-#define LEVELS      32
-#define BRIGHTEST   26 /* Brighter than this one does not see the cracks */
-#define UPPER_ROW_Y 236
-#define LOWER_ROW_Y 266
-
-static NGTilemapHandle ground;
-static u8 ground_palettes;
-/* Each color of the pavement in each brightness, ready to be put together */
-static NGColor reds[15][LEVELS], greens[15][LEVELS], blues[15][LEVELS];
-/* How much of a light is left, by the square of the distance */
-static u8 falloff[64];
-/* The levels that a palette was made for */
-static u16 zone_levels[ZONES * ZONE_ROWS];
+#define ZONES 28
 
 static void create_ground(void) {
-    ground = NGTilemapCreate(&NGTilemapAsset_ground);
-    ground_palettes = NGPalAlloc(ZONES * ZONE_ROWS);
-    NGTilemapSetZonePalettes(ground, ground_palettes, ZONES, 1);
+    NGTilemapHandle ground = NGTilemapCreate(&NGTilemapAsset_ground);
+    NGTilemapSetZonePalettes(ground, NGPalAlloc(ZONES * 2), ZONES, 1);
     NGTilemapSetZoneSplit(ground, 3);
     NGTilemapAddToScene(ground, 0, FIX(208), Z_GROUND);
-
-    for (u8 i = 0; i < 15; i++) {
-        NGColor c = NGPal_ground[i + 1];
-        u8 r = NGColorGetRed(c), g = NGColorGetGreen(c), b = NGColorGetBlue(c);
-        for (u8 level = 0; level < LEVELS; level++) {
-            reds[i][level] = NG_RGB((r * level) >> 5, 0, 0);
-            greens[i][level] = NG_RGB(0, (g * level) >> 5, 0);
-            blues[i][level] = NG_RGB(0, 0, (b * level) >> 5);
-        }
-    }
-    for (u8 i = 0; i < 64; i++) {
-        u16 rest = (u16)(63 - i);
-        falloff[i] = (u8)((rest * rest) >> 6);
-    }
-}
-
-/* The lights as the pavement has them. It takes a few frames to get to all places, so nothing may
- * change faster than that: when the lamp fails, or one window of the train comes after the other,
- * one sees it on people */
-typedef struct {
-    s16 x, y;
-    u8 r, g, b;
-} GroundLight;
-
-static GroundLight ground_lights[NG_DYNLIGHT_MAX];
-static u8 ground_light_count;
-
-static void collect_ground_lights(void) {
-    GroundLight *out = ground_lights;
-    for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
-        const NGDynLight *l = &world_light.lights[i];
-        if (!l->active)
-            continue;
-        out->x = l->x;
-        out->y = l->y;
-        out->r = l->r;
-        out->g = l->g;
-        out->b = l->b;
-        if (i == LIGHT_LAMP) {
-            out->r = LAMP_R - 6;
-            out->g = LAMP_G - 5;
-            out->b = LAMP_B - 2;
-        } else if (i == LIGHT_HOUSES) {
-            if (train_shines) {
-                out->x = (s16)((view_left + view_right) >> 1);
-                out->r = 13;
-                out->g = 12;
-                out->b = 8;
-            } else { /* Colors are stronger when they are not bright */
-                out->r >>= 1;
-                out->g >>= 1;
-                out->b >>= 1;
-            }
-        }
-        out++;
-    }
-    ground_light_count = (u8)(out - ground_lights);
-}
-
-/* Returns whether it has changed */
-static u8 light_zone(s16 x, s16 y, u8 zone) {
-    u16 r = GROUND_R << 6, g = GROUND_G << 6, b = GROUND_B << 6;
-    const GroundLight *l = ground_lights;
-    for (u8 i = ground_light_count; i; i--, l++) {
-        s16 dx = (s16)(l->x - x), dy = (s16)(l->y - y);
-        if (dx < -255 || dx > 255 || dy < -255 || dy > 255)
-            continue;
-        u16 d = (u16)((NGMuls16(dx, dx) + NGMuls16(dy, dy)) >> 10);
-        if (d > 63)
-            continue;
-        u8 rest = falloff[d];
-        r = (u16)(r + rest * l->r);
-        g = (u16)(g + rest * l->g);
-        b = (u16)(b + rest * l->b);
-    }
-    r = (u16)NG_MIN(r >> 6, BRIGHTEST);
-    g = (u16)NG_MIN(g >> 6, BRIGHTEST);
-    b = (u16)NG_MIN(b >> 6, BRIGHTEST);
-    u16 levels = (u16)((r << 10) | (g << 5) | b);
-    if (levels == zone_levels[zone])
-        return 0;
-    NGColor *colors = NGPalQueueAlloc((u8)(ground_palettes + zone));
-    if (!colors)
-        return 1;
-    zone_levels[zone] = levels;
-    const NGColor *red = &reds[0][r], *green = &greens[0][g], *blue = &blues[0][b];
-    *colors++ = NG_COLOR_REFERENCE;
-    for (u8 i = 0; i < 15; i++) {
-        *colors++ = (NGColor)(*red | *green | *blue);
-        red += LEVELS;
-        green += LEVELS;
-        blue += LEVELS;
-    }
-    return 1;
-}
-
-static u8 light_place(s16 column, u8 row) {
-    u8 zone = (u8)((u16)column % ZONES);
-    return light_zone((s16)((column << 4) + 8), row ? LOWER_ROW_Y : UPPER_ROW_Y,
-                      (u8)(row ? ZONES + zone : zone));
-}
-
-/* All places in the picture after each other, until the time for this frame is over */
-static void light_ground(void) {
-    static u8 next;
-    static s16 lit_first, lit_last;
-    s16 first = (s16)(view_left >> 4), last = (s16)(view_right >> 4);
-    u8 visible = (u8)(last - first + 1);
-
-    /* What comes into the picture has the colors of what left it at the other side */
-    if (first < lit_first) {
-        light_place(first, 0);
-        light_place(first, 1);
-    }
-    if (last > lit_last) {
-        light_place(last, 0);
-        light_place(last, 1);
-    }
-    lit_first = first;
-    lit_last = last;
-
-    u8 looks = 10, changes = 6;
-    if (WorldIsBusy()) {
-        looks = 5;
-        changes = 2;
-    }
-    while (looks--) {
-        if (next >= visible * ZONE_ROWS)
-            next = 0;
-        u8 changed = light_place((s16)(first + (next >> 1)), next & 1);
-        next++;
-        if (changed && !--changes)
-            break;
-    }
+    NGDynLightWorldInit(&ground_light, GROUND_R, GROUND_G, GROUND_B);
+    NGLitHandle lit = NGLitCreateFloor(&ground_light, ground, NGPal_ground, 236, 266);
+    NGLitSetBrightest(lit, 26); /* Brighter than this one does not see the cracks */
 }
 
 /* Behind everybody there is always a shop, and its signs have a color. On the way from one to the
@@ -901,72 +756,72 @@ static void light_from_shops(void) {
         next--;
     const Shop *a = &shops[next - 1], *b = &shops[next];
     s16 t = (s16)((s16)((x - a->x) << 5) / (s16)(b->x - a->x));
-    NGDynLightSetPoint(&world_light, LIGHT_HOUSES, middle, 170, 46,
-                       (u8)(a->r + ((NGMuls16((s16)(b->r - a->r), t)) >> 5)),
-                       (u8)(a->g + ((NGMuls16((s16)(b->g - a->g), t)) >> 5)),
-                       (u8)(a->b + ((NGMuls16((s16)(b->b - a->b), t)) >> 5)), 220);
+    u8 red = (u8)(a->r + (NGMuls16((s16)(b->r - a->r), t) >> 5));
+    u8 green = (u8)(a->g + (NGMuls16((s16)(b->g - a->g), t) >> 5));
+    u8 blue = (u8)(a->b + (NGMuls16((s16)(b->b - a->b), t) >> 5));
+    NGDynLightSetPoint(&world_light, LIGHT_HOUSES, middle, 170, 46, red, green, blue, 220);
+    /* Colors are stronger when they are not bright */
+    NGDynLightSetPoint(&ground_light, LIGHT_HOUSES, middle, 170, 0, red >> 1, green >> 1, blue >> 1,
+                       256);
+}
+
+/* The same for people and for the pavement */
+static void set_light(u8 light, s16 x, s16 y, s16 z, u8 r, u8 g, u8 b, u16 radius) {
+    NGDynLightSetPoint(&world_light, light, x, y, z, r, g, b, radius);
+    NGDynLightSetPoint(&ground_light, light, x, y, z, r, g, b, 256);
 }
 
 static void update_light(void) {
     /* The lamp has seen better days */
     const Spot *l = &lamps[lamp_now];
+    s16 bulb_x = (s16)(l->x + BULB_X);
     u8 weak = (game.frame & 0x1C0) == 0x40 && (Random() & 3) == 0;
-    NGDynLightSetPoint(&world_light, LIGHT_LAMP, (s16)(l->x + BULB_X), LAMP_Y - BULB_Y, 60,
-                       weak ? 8 : LAMP_R, weak ? 6 : LAMP_G, weak ? 4 : LAMP_B, 240);
+    NGDynLightSetPoint(&world_light, LIGHT_LAMP, bulb_x, LAMP_Y - BULB_Y, 60, weak ? 8 : LAMP_R,
+                       weak ? 6 : LAMP_G, weak ? 4 : LAMP_B, 240);
+    NGDynLightSetPoint(&ground_light, LIGHT_LAMP, bulb_x, LAMP_Y - BULB_Y, 60, LAMP_R - 6,
+                       LAMP_G - 5, LAMP_B - 2, 256);
 
     /* A heavy blow is brighter than the fire */
     if (flash_frames) {
         flash_frames--;
-        NGDynLightSetPoint(&world_light, LIGHT_FIRE, flash_x, flash_y, 50,
-                           (u8)(flash_r * flash_frames >> 3), (u8)(flash_g * flash_frames >> 3),
-                           (u8)(flash_b * flash_frames >> 3), 230);
+        set_light(LIGHT_FIRE, flash_x, flash_y, 50, (u8)(flash_r * flash_frames >> 3),
+                  (u8)(flash_g * flash_frames >> 3), (u8)(flash_b * flash_frames >> 3), 230);
     } else {
         s16 flicker =
             (s16)((NGSin((angle_t)(game.frame * 11)) + NGSin((angle_t)(game.frame * 29))) >> 14);
-        NGDynLightSetPoint(&world_light, LIGHT_FIRE, barrels[barrel_now].x, BARREL_Y - 70, 44,
-                           (u8)(28 + (flicker >> 1)), (u8)(15 + (flicker >> 1)), 4, 200);
+        set_light(LIGHT_FIRE, barrels[barrel_now].x, BARREL_Y - 70, 44, (u8)(28 + (flicker >> 1)),
+                  (u8)(15 + (flicker >> 1)), 4, 200);
     }
 
     /* The windows of the train throw one patch of light after the other */
-    u8 passing =
-        train.state == TRAIN_PASSES || train.state == TRAIN_BRAKES || train.state == TRAIN_WAITS;
-    if (passing) {
-        s16 head = (s16)(FIX_INT(train.x) + (view_left - (view_left >> 1)));
-        s16 middle = (s16)((view_left + view_right) >> 1);
-        if (head > middle + 60 || head + TRAIN_LENGTH < middle - 60) {
-            passing = 0;
-        } else {
-            u8 bright = ((FIX_INT(train.x) & 63) < 40) ? 30 : 8;
-            s16 x = (s16)(middle - 60 + (FIX_INT(train.x) & 127));
-            NGDynLightSetPoint(&world_light, LIGHT_HOUSES, x, 130, 50, bright, (u8)(bright - 3),
-                               (u8)(bright >> 1), 260);
-        }
-    }
-    train_shines = passing;
-    if (!passing)
+    s16 head = (s16)(FIX_INT(train.x) + (view_left - (view_left >> 1)));
+    s16 middle = (s16)((view_left + view_right) >> 1);
+    if (train.state < TRAIN_PASSES || head > middle + 60 || head + TRAIN_LENGTH < middle - 60) {
         light_from_shops();
-    collect_ground_lights();
-
-    light_ground();
+        return;
+    }
+    u8 bright = ((FIX_INT(train.x) & 63) < 40) ? 30 : 8;
+    s16 x = (s16)(middle - 60 + (FIX_INT(train.x) & 127));
+    NGDynLightSetPoint(&world_light, LIGHT_HOUSES, x, 130, 50, bright, (u8)(bright - 3),
+                       (u8)(bright >> 1), 260);
+    NGDynLightSetPoint(&ground_light, LIGHT_HOUSES, middle, 130, 50, 13, 12, 8, 256);
 }
 
-/* One after the other. Cars are fast, so they have every other turn */
-void WorldLightThings(void) {
-    static u8 turn, car;
-    turn++;
-    if (turn & 1) {
-        car = !car;
-        const Car *c = &cars[car];
-        if (c->actor != NG_ACTOR_INVALID) {
-            ShadeUpdate(&car_shade[c->kind], FIX_INT(c->x), 180, !c->lane);
-            return;
-        }
+/* What stands around does not move, and so its light may be late */
+static void light_things(void) {
+    NGLitHandle lit;
+    for (u8 i = 0; i < FURNITURE; i++) {
+        const FurnitureKind *k = &kinds[furniture[i].kind];
+        lit = NGLitCreate(&world_light, k->material, k->palette);
+        NGLitFollow(lit, furniture_actor[i], 0, -40);
+        NGLitSetPriority(lit, NG_LIT_LOW);
     }
-    u8 i = (u8)((turn >> 1) % (FURNITURE + 1));
-    if (i == FURNITURE) {
-        ShadeUpdate(&barrel_shade, barrels[barrel_now].x, BARREL_Y - 30, 0);
-    } else if (WorldIsNear(furniture[i].x)) {
-        ShadeUpdate(&furniture_shade[furniture[i].kind], furniture[i].x, FURNITURE_Y - 40, 0);
+    lit = NGLitCreate(&world_light, &barrel_material, NGPAL_BARREL);
+    NGLitFollow(lit, barrel_actor, 0, -30);
+    NGLitSetGlow(lit, BARREL_SHINES);
+    for (u8 i = 0; i < CAR_KINDS; i++) {
+        car_lit[i] = NGLitCreate(&world_light, car_materials[i], car_palettes[i]);
+        NGLitSetGlow(car_lit[i], car_glows[i]);
     }
 }
 
@@ -1007,12 +862,7 @@ void WorldInit(void) {
         furniture_actor[i] =
             create_prop(k->asset, k->origin_x, k->origin_y, furniture[i].x, FURNITURE_Y);
     }
-    for (u8 i = 0; i < FURNITURE_KINDS; i++)
-        ShadeInit(&furniture_shade[i], kinds[i].material, kinds[i].palette, 0);
-    ShadeInit(&barrel_shade, &barrel_material, NGPAL_BARREL, BARREL_SHINES);
-    ShadeInit(&car_shade[CAR_CAB], &cab_material, NGPAL_CAB, CAB_SHINES);
-    ShadeInit(&car_shade[CAR_SEDAN], &sedan_material, NGPAL_SEDAN, SEDAN_SHINES);
-    ShadeInit(&car_shade[CAR_VAN], &van_material, NGPAL_VAN, VAN_SHINES);
+    light_things();
     for (u8 i = 0; i < CARS; i++) {
         cars[i].actor = NG_ACTOR_INVALID;
         cars[i].lane = i;
@@ -1061,10 +911,6 @@ void WorldInit(void) {
     flash_frames = 0;
 
     update_light();
-    for (u8 zone = 0; zone < ZONES; zone++) {
-        light_place(zone, 0);
-        light_place(zone, 1);
-    }
 }
 
 void WorldShake(u8 pixels, u8 frames) {

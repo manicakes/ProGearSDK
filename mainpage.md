@@ -79,6 +79,8 @@ High-level game development abstractions.
 | @ref tilemap.h | Tile-based levels with collision detection |
 | @ref physics.h | 2D rigid body simulation |
 | @ref lighting.h | Palette-based visual effects (day/night, flashes) |
+| @ref lit.h | Things and floors in dynamic light, in the time that a frame has left |
+| @ref dynlight.h | Lights at a place, and what they do to a palette |
 | @ref ui.h | Menu system with spring animations |
 | @ref visual.h | Visual asset structures |
 

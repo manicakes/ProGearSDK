@@ -294,8 +294,30 @@ NGLightingLayerHandle night = NGLightingPushPreset(NG_LIGHTING_PREBAKED_NIGHT, 6
 NGLightingPopPreset(night, 60);
 ```
 
-`dynlight.h` has lights at a place in the scene, which shade each object by its
-distance and by the direction that its colors face.
+### lit.h - Lights at a Place
+
+```c
+static NGDynLightWorld street;
+NGDynLightWorldInit(&street, 6, 6, 10);                             // Dark, and a little blue
+NGDynLightSetPoint(&street, 0, 400, 80, 60, 31, 24, 12, 240);       // A lamp
+
+NGLitHandle light = NGLitCreate(&street, &hero_material, palette);  // Shaded from its side
+NGLitFollow(light, hero, 0, -50);                                   // Lit at the middle of the body
+NGLitSetPriority(light, NG_LIT_HIGH);                               // Twice as often as the others
+
+NGLitCreateFloor(&street, pavement, pavement_colors, 236, 266);     // Each place of a tilemap
+
+NGLitFlash(light, white, 3);                                        // A blow lands
+```
+
+Move the lights and the actors, the rest happens by itself. A palette in the light
+of four lamps takes 30 of a frame's 264 lines, so `lit.h` gives each frame as many
+as it has time for: those whose turn it is, which are in the picture, and which a
+light has changed for. Floors are flat, which makes a place about ten times
+cheaper.
+
+`dynlight.h` below it has the lights and materials, and works out one palette at a
+time. A material says for each color of a palette in which direction it faces.
 
 ### raster.h - Effects From Line to Line
 

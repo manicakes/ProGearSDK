@@ -29,6 +29,8 @@
  * - @ref graphic - NeoGeo sprite-group management
  * - @ref physics - 2D physics simulation
  * - @ref lighting - Palette-based lighting effects
+ * - @ref dynlight - Lights at a place in the scene
+ * - @ref lit - Decides which palettes follow those lights in which frame
  * - @ref raster - Effects that change from line to line
  * - @ref hud - Gauges, counters and text boxes
  * - @ref sprite_text - Large text made of sprites
@@ -81,6 +83,7 @@
 /* Lighting effects */
 #include <lighting.h>
 #include <dynlight.h>
+#include <lit.h>
 
 /* UI and animation */
 #include <flipbook.h>

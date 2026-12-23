@@ -106,14 +106,13 @@ typedef struct {
     const Attack *attack;
     u8 landed; /* The attack has hit somebody */
     u8 safe;   /* Frames in which nothing hits */
-    u8 flash;  /* Frames in white */
     u8 bounces;
     s8 in_front; /* Of others at the same y */
     u8 visible;
     s16 life;
     s16 posture; /* Rises with every blow. The guard breaks when it is full */
     u8 palette;
-    NGDynLightPrepped light;
+    NGLitHandle light;
 } Fighter;
 
 extern const Body bodies[KINDS];
@@ -144,7 +143,8 @@ u16 FighterPicture(const Fighter *f);
 /** Stay with the first picture of the frame. */
 void FighterHoldPicture(Fighter *f);
 void FighterDraw(Fighter *f);
-void FighterUpdateLight(Fighter *f);
+/** White for a moment, after a hit. */
+void FighterFlash(const Fighter *f);
 
 static inline s16 FighterX(const Fighter *f) {
     return FIX_INT(f->x);

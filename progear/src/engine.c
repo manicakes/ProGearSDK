@@ -34,6 +34,9 @@ static u32 g_reported_lag = 0;
 void (*_ng_raster_update)(void);
 void (*_ng_raster_clear)(void);
 u8 _ng_raster_active;
+void (*_ng_lit_first)(void);
+void (*_ng_lit_rest)(void);
+void (*_ng_lit_clear)(void);
 
 // Weak default - games using progear_assets.py provide a strong definition that loads palette data
 __attribute__((weak)) void NGPalInitAssets(void) {}
@@ -143,6 +146,22 @@ u16 _NGEngineElapsedVBlanks(void) {
     return (u16)(NGGetFrameCount() - g_last_frame_start);
 }
 
+/* VBlank starts at 0x1F0, and the count goes on at 0xF8 after 0x1FF */
+u16 _NGEngineLine(void) {
+    u16 line = (u16)(NGSystemGetRasterLine() & 0x1FF);
+    return (u16)((line >= 0x1F0) ? line - 0x1F0 : line - 0xF8 + 16);
+}
+
+u16 _NGEngineLinesLeft(u16 line) {
+    u16 left = (u16)(NG_FRAME_LINES - line);
+    if (g_frame_interval > 1) {
+        u16 vblanks = _NGEngineElapsedVBlanks();
+        if (vblanks + 1 < g_frame_interval)
+            left = (u16)(left + (u16)(g_frame_interval - 1 - vblanks) * NG_FRAME_LINES);
+    }
+    return left;
+}
+
 void NGEngineFrameStart(void) {
     wait_for_frame();
     _NGDebugFrameStart();
@@ -175,6 +194,8 @@ void NGEngineFrameEnd(void) {
 
     // Advance the simulation and queue what changed on screen
     NGSceneUpdate();
+    if (_ng_lit_first)
+        _ng_lit_first();
     NGLightingUpdate();
     NGVramQReserve(_NGLightingVBlankCost());
     NGGraphicSystemDraw();
@@ -183,6 +204,10 @@ void NGEngineFrameEnd(void) {
     NGAudioFrame();
 
     _NGDebugFrameEnd();
+
+    // In the time that is left
+    if (_ng_lit_rest)
+        _ng_lit_rest();
 }
 
 void NGEngineSetActiveMenu(NGMenuHandle menu) {

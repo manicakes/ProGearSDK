@@ -99,6 +99,8 @@ The codebase is split into three libraries:
 - `tilemap.h` - Tile-based levels with collision
 - `physics.h` - Rigid body physics
 - `lighting.h` - Palette effects (day/night, flash)
+- `dynlight.h` - Lights at a place in the scene, and what they do to a palette
+- `lit.h` - Decides which palettes and floor zones follow those lights in which frame
 - `raster.h` - Effects that change from line to line (gradients, waves, floors)
 - `graphic.h` - Low-level sprite rendering
 - `visual.h` - Visual asset structures

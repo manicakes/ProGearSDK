@@ -88,6 +88,8 @@ void FighterCreate(Fighter *f, u8 palette) {
     f->state = ST_GONE;
     f->visible = 0;
     NGLightingExcludePalette(palette);
+    f->light = NGLitCreate(&world_light, bodies[KIND_LOU].materials[0], palette);
+    NGLitSetPriority(f->light, NG_LIT_HIGH);
 }
 
 void FighterDress(Fighter *f, Kind kind, u8 variant) {
@@ -100,17 +102,17 @@ void FighterDress(Fighter *f, Kind kind, u8 variant) {
     NGActorSetPalette(f->actor, f->palette);
     NGActorSetFrame(f->actor, 0);
     NGActorSetFrame(f->shadow, b->shadow);
-    NGDynLightPrepMaterial(b->materials[variant], &f->light);
+    NGLitSetMaterial(f->light, b->materials[variant]);
+    NGLitFollow(f->light, f->actor, 0, (s16) - (b->tall >> 1));
     f->h = f->vx = f->vy = f->vh = 0;
     f->life = (s16)b->life;
     f->posture = 0;
-    f->flash = f->safe = 0;
+    f->safe = 0;
     f->left = 0;
     f->in_front = 0;
     f->frame = 0;
     f->visible = 1;
     FighterSetState(f, ST_STAND);
-    FighterUpdateLight(f);
 }
 
 void FighterUndress(Fighter *f) {
@@ -290,20 +292,23 @@ void FighterDraw(Fighter *f) {
     NGActorSetPos(f->shadow, f->x, f->y + FIX(1));
 }
 
-void FighterUpdateLight(Fighter *f) {
-    if (f->state == ST_GONE)
-        return;
-    NGColor *colors = NGPalQueueAlloc(f->palette);
-    if (!colors)
-        return;
-    if (f->flash && --f->flash) {
-        for (u8 i = 2; i < 16; i++)
-            colors[i] = NG_RGB(31, 30, 26);
-        colors[1] = NG_RGB(24, 10, 8);
-    } else {
-        s16 y = (s16)(FIX_INT(f->y - f->h) - (f->body->tall >> 1));
-        NGDynLightComputePreppedFlipped(&world_light, &f->light, FighterX(f), y, f->left, 0,
-                                        colors);
-    }
-    colors[0] = NG_COLOR_REFERENCE;
+void FighterFlash(const Fighter *f) {
+#define WHITE NG_RGB(31, 30, 26)
+    static const NGColor colors[NG_PAL_SIZE] = {NG_COLOR_REFERENCE,
+                                                NG_RGB(24, 10, 8),
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE,
+                                                WHITE};
+    NGLitFlash(f->light, colors, 3);
 }
