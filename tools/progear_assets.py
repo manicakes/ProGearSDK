@@ -1009,6 +1009,26 @@ BAYER_4X4 = (
 )
 
 
+def _brightness_levels():
+    """The level of 5 bits, with a fraction, that shows as each value of 8 bits.
+
+    A resistor for each bit makes the voltage, so the 32 levels are not quite evenly spaced.
+    """
+    conductance = [1 / ohm for ohm in (3900, 2200, 1000, 470, 220)]
+    shown = [255 * sum(c for bit, c in enumerate(conductance) if v >> bit & 1) / sum(conductance)
+             for v in range(32)]
+    levels = []
+    v = 0
+    for value in range(256):
+        while v < 30 and shown[v + 1] <= value:
+            v += 1
+        levels.append(v + (value - shown[v]) / (shown[v + 1] - shown[v]))
+    return levels
+
+
+LEVELS = _brightness_levels()
+
+
 def _rgb5_dist(c1, c2):
     """Perceptually weighted squared distance between two RGB5 tuples."""
     dr = c1[0] - c2[0]
@@ -1017,40 +1037,58 @@ def _rgb5_dist(c1, c2):
     return 2 * dr * dr + 4 * dg * dg + 3 * db * db
 
 
-def _fit_rgb5_palette(color_counts, max_colors=15):
-    """Fit up to max_colors NeoGeo RGB5 colors to a weighted {rgb5: count} histogram."""
+def _fit_rgb5_palette(color_counts, max_colors=15, start=None):
+    """Fit up to max_colors NeoGeo RGB5 colors to a weighted {rgb5: count} histogram.
+
+    Every color belongs to its nearest one in the palette, which moves to their middle, until
+    nothing changes. A color that is rare but far from the others gets a place too.
+
+    start: palette to begin with, if a similar histogram was fitted before.
+    """
     if not color_counts:
         return [(-1, -1, -1)] + [(0, 0, 0)] * 15
     if len(color_counts) <= max_colors:
-        cols = sorted(color_counts.keys(), key=lambda c: -color_counts[c])
+        cols = sorted(color_counts.keys(), key=lambda c: (-color_counts[c], c))
         return [(-1, -1, -1)] + cols + [(0, 0, 0)] * (15 - len(cols))
 
-    # Build a compact RGB8 strip weighted by pixel counts and run Pillow MEDIANCUT
-    samples = []
-    total = sum(color_counts.values())
-    scale = 1.0 if total <= 4096 else (4096.0 / total)
-    for (r5, g5, b5), cnt in color_counts.items():
-        n = max(1, int(cnt * scale + 0.5))
-        r8 = (r5 << 3) | (r5 >> 2)
-        g8 = (g5 << 3) | (g5 >> 2)
-        b8 = (b5 << 3) | (b5 >> 2)
-        samples.extend([(r8, g8, b8)] * n)
+    items = sorted(color_counts.items(), key=lambda e: (-e[1], e[0]))
+    centers = [tuple(map(float, c)) for c in dict.fromkeys(start[1:])] if start else []
+    if not centers:
+        centers = [items[0][0]]
+    far = [min(_rgb5_dist(c, m) for m in centers) for c, _ in items]
+    while len(centers) < max_colors:
+        best = max(range(len(items)), key=lambda i: far[i] * math.sqrt(items[i][1]))
+        centers.append(items[best][0])
+        far = [min(d, _rgb5_dist(c, centers[-1])) for d, (c, _) in zip(far, items)]
 
-    strip = Image.new('RGB', (len(samples), 1))
-    strip.putdata(samples)
-    q = strip.quantize(colors=max_colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    raw_pal = q.getpalette() or []
-    seen = set()
-    cols = []
-    for i in range(max_colors):
-        if i * 3 + 2 < len(raw_pal):
-            c5 = (raw_pal[i * 3] >> 3, raw_pal[i * 3 + 1] >> 3, raw_pal[i * 3 + 2] >> 3)
-            if c5 not in seen:
-                seen.add(c5)
-                cols.append(c5)
-    while len(cols) < 15:
-        cols.append((0, 0, 0))
-    return [(-1, -1, -1)] + cols[:15]
+    for _ in range(4 if start else 12):
+        sums = [[0, 0, 0, 0] for _ in centers]
+        for (r, g, b), count in items:
+            dists = [2 * (r - x) * (r - x) + 4 * (g - y) * (g - y) + 3 * (b - z) * (b - z)
+                     for x, y, z in centers]
+            part = sums[dists.index(min(dists))]
+            part[0] += r * count
+            part[1] += g * count
+            part[2] += b * count
+            part[3] += count
+        moved = [(r / n, g / n, b / n) if n else old
+                 for (r, g, b, n), old in zip(sums, centers)]
+        if moved == centers:
+            break
+        centers = moved
+
+    cols = list(dict.fromkeys((int(r + 0.5), int(g + 0.5), int(b + 0.5)) for r, g, b in centers))
+    return [(-1, -1, -1)] + cols + [(0, 0, 0)] * (15 - len(cols))
+
+
+def _palette_errors(palette, colors):
+    """How far each of these colors is from its nearest one in the palette."""
+    active = list(dict.fromkeys(palette[1:]))
+    return {
+        (r, g, b): min([2 * (r - x) * (r - x) + 4 * (g - y) * (g - y) + 3 * (b - z) * (b - z)
+                        for x, y, z in active])
+        for r, g, b in colors
+    }
 
 
 def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry):
@@ -1064,9 +1102,9 @@ def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_regis
     name = asset_def['name']
     source = asset_def['source']
     max_palettes = int(asset_def.get('max_palettes', 8))
-    if max_palettes < 1 or max_palettes > 64:
+    if max_palettes < 1 or max_palettes > 128:
         raise ProgearAssetsError(
-            f"High-color asset '{name}': max_palettes must be 1..64 (got {max_palettes})"
+            f"High-color asset '{name}': max_palettes must be 1..128 (got {max_palettes})"
         )
     use_dither = bool(asset_def.get('dither', True))
 
@@ -1110,7 +1148,7 @@ def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_regis
                         r, g, b, a = px_data[row_off + px]
                         row.append((r, g, b, a))
                         if a >= 128:
-                            c5 = (r >> 3, g >> 3, b >> 3)
+                            c5 = (int(LEVELS[r] + 0.5), int(LEVELS[g] + 0.5), int(LEVELS[b] + 0.5))
                             hist[c5] = hist.get(c5, 0) + 1
                             sr += c5[0]
                             sg += c5[1]
@@ -1147,50 +1185,41 @@ def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_regis
     else:
         palettes = [[(-1, -1, -1)] + [(0, 0, 0)] * 15]
 
-    assignments = [0] * len(tile_pixels)
-
-    def tile_error(hist, pal):
-        active = pal[1:]
-        err = 0
-        for c5, cnt in hist.items():
-            best = 1 << 30
-            for pc in active:
-                d = _rgb5_dist(c5, pc)
-                if d < best:
-                    best = d
-                    if d == 0:
-                        break
-            err += best * cnt
-        return err
-
-    # Iterative tile-palette k-means refinement
-    for _ in range(6):
-        changed = False
+    # Give each tile the palette that suits it best, and fit the palettes to their tiles
+    assignments = [-1] * len(tile_pixels)
+    colors = set().union(*(tile_hists[ti] for ti in nonempty_indices))
+    errors = [None] * len(palettes)
+    for _ in range(10):
+        errors = [e or _palette_errors(p, colors) for e, p in zip(errors, palettes)]
+        changed = set()
+        costs = []
         for ti in nonempty_indices:
-            hist = tile_hists[ti]
-            best_p = 0
-            best_e = 1 << 60
-            for pi, pal in enumerate(palettes):
-                e = tile_error(hist, pal)
-                if e < best_e:
-                    best_e = e
-                    best_p = pi
+            hist = tile_hists[ti].items()
+            each = [sum([e[c] * n for c, n in hist]) for e in errors]
+            best_p = each.index(min(each))
+            costs.append((each[best_p], ti))
             if assignments[ti] != best_p:
+                changed.update((assignments[ti], best_p))
                 assignments[ti] = best_p
-                changed = True
-
-        # Refit each cluster's 15-color palette from its assigned tiles
-        for pi in range(k):
+        # One that nobody uses helps the tile that needs it most
+        costs.sort()
+        for pi in sorted(set(range(k)) - set(assignments)):
+            ti = costs.pop()[1]
+            changed.update((assignments[ti], pi))
+            assignments[ti] = pi
+        changed.discard(-1)
+        if not changed:
+            break
+        for pi in changed:
             merged = {}
             for ti in nonempty_indices:
                 if assignments[ti] == pi:
                     for c5, cnt in tile_hists[ti].items():
                         merged[c5] = merged.get(c5, 0) + cnt
             if merged:
-                palettes[pi] = _fit_rgb5_palette(merged)
-
-        if not changed:
-            break
+                palettes[pi] = _fit_rgb5_palette(merged, start=palettes[pi])
+                errors[pi] = None
+    assignments = [max(pi, 0) for pi in assignments]
 
     # Register all K palettes in the sprite palette bank (16..255)
     pal_hw_indices = []
@@ -1226,11 +1255,11 @@ def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_regis
                     continue
                 if use_dither:
                     d_off = b_row[px & 3] * 1.15
-                    r5 = max(0, min(31, int(r / 8.2258 + d_off + 0.5)))
-                    g5 = max(0, min(31, int(g / 8.2258 + d_off + 0.5)))
-                    b5 = max(0, min(31, int(b / 8.2258 + d_off + 0.5)))
+                    r5 = max(0, min(31, int(LEVELS[r] + d_off + 0.5)))
+                    g5 = max(0, min(31, int(LEVELS[g] + d_off + 0.5)))
+                    b5 = max(0, min(31, int(LEVELS[b] + d_off + 0.5)))
                 else:
-                    r5, g5, b5 = r >> 3, g >> 3, b >> 3
+                    r5, g5, b5 = LEVELS[r], LEVELS[g], LEVELS[b]
                 key = (r5, g5, b5)
                 best_i = cache.get(key)
                 if best_i is None:
@@ -1345,7 +1374,7 @@ def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_regi
     palette_slots = int(asset_def.get('palette_slots', 1))
     if palette_slots < 1 or palette_slots > 64:
         raise ProgearAssetsError(
-            f"normal_lit asset '{name}': palette_slots must be 1..64 (got {palette_slots})"
+            f"normal_lit asset '{name}': palette_slots must be 1..128 (got {palette_slots})"
         )
 
     diff_img, source_path = load_and_validate_image(source, yaml_dir)

@@ -115,6 +115,27 @@ class TestProgearAssets(unittest.TestCase):
         self.assertEqual((e >> 8) & 0xFF, 42)
         self.assertEqual(e & 0xFF, (0xA << 4) | (2 << 2) | 0x02 | 0x01)
 
+    def test_brightness_levels(self):
+        levels = progear_assets.LEVELS
+        self.assertEqual((levels[0], levels[255]), (0, 31))
+        self.assertEqual(levels, sorted(levels))
+        # The resistor of the highest bit makes 16 brighter than half
+        self.assertGreater(138, levels.index(next(v for v in levels if v >= 15.5)))
+        self.assertLess(levels[132], 16)
+
+    def test_fit_palette(self):
+        # Few colors stay as they are
+        few = {(1, 2, 3): 5, (4, 5, 6): 9}
+        self.assertEqual(progear_assets._fit_rgb5_palette(few)[1:3], [(4, 5, 6), (1, 2, 3)])
+        # A small light on a wall in 24 shades has a color of its own
+        many = {(i, i, 24 - i): 40 for i in range(24)}
+        many[(31, 28, 4)] = 2
+        palette = progear_assets._fit_rgb5_palette(many)
+        self.assertEqual(len(palette), 16)
+        self.assertIn((31, 28, 4), palette)
+        errors = progear_assets._palette_errors(palette, many)
+        self.assertLess(max(errors.values()), 10)
+
     def test_highcolor_and_normal_lit_compilers(self):
         """High-color multi-palette clustering and 6D normal_lit compilation emit valid assets."""
         from PIL import Image
