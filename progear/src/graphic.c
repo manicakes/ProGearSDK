@@ -1579,6 +1579,7 @@ static void source_changed(NGGraphic *g) {
 void NGGraphicSetSource(NGGraphic *g, const NGVisualAsset *asset, u8 palette) {
     if (!g || !asset)
         return;
+    _NGLevelCheck(asset->name, asset->levels);
 
     set_source(g, asset->base_tile, asset->width_tiles, asset->height_tiles, palette);
     g->scb1_map = asset->tilemap;

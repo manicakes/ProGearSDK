@@ -344,16 +344,27 @@ void NGLightingInit(void) {
     NGLightingInitPresets();
 }
 
-static void end_preset(void) {
-    g_lighting.preset_handle = NG_LIGHTING_INVALID;
-    g_lighting.preset_gen = NGHandleNextGen(g_lighting.preset_gen);
-    g_lighting.preset_fading = 0;
+static void forget_baked(void) {
     for (u8 i = 0; i < g_lighting.count; i++) {
         if (g_lighting.baked[i]) {
             g_lighting.baked[i] = NULL;
             g_lighting.shadows[i].changed = CHANGED_NOW;
             ng_pal_shadow_changed = 1;
         }
+    }
+}
+
+static void end_preset(void) {
+    g_lighting.preset_handle = NG_LIGHTING_INVALID;
+    g_lighting.preset_gen = NGHandleNextGen(g_lighting.preset_gen);
+    g_lighting.preset_fading = 0;
+    forget_baked();
+}
+
+void _NGLightingLevelChanged(void) {
+    if (g_lighting.preset_handle != NG_LIGHTING_INVALID) {
+        forget_baked();
+        g_lighting.preset_again = 1;
     }
 }
 

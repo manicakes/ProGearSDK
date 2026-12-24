@@ -132,7 +132,7 @@ class Docs(unittest.TestCase):
         self.assertEqual(missing, [], 'not in tools/README.md')
 
         # What is below these are names that a game chooses for itself
-        named = {'palettes', 'fix_palettes', 'animations', 'lighting_presets', 'collision'}
+        named = {'palettes', 'fix_palettes', 'animations', 'lighting_presets', 'collision', 'levels'}
 
         def settings(value, below=None):
             if isinstance(value, dict):

@@ -101,6 +101,7 @@ The codebase is split into three libraries:
 - `actor.h` - Scene actors (sprites with animation), their height above the ground, shadows
 - `scene.h` - World management and rendering, depth on a street (`NGSceneSetGround`)
 - `screen.h` - Title, game, game over: modes with init, update and cleanup
+- `level.h` - Palettes that levels share: `levels` in assets.yaml, `NGLevelLoad()`
 - `camera.h` - Viewport into the scene
 - `parallax.h` - Parallax background layers
 - `tilemap.h` - Tile-based levels with collision
@@ -172,6 +173,7 @@ Assets are defined in `assets.yaml` and processed by `tools/progear_assets.py`:
 - Audio samples generate V-ROM data, songs (`tools/ngsong.py`) go into the Z80 ROM
 - Terrain (from `tilemaps:` section, Tiled TMX format) generates collision and tile data
 - Lighting presets pre-bake palette variants
+- `levels:` lists what belongs to a level. Palettes of different levels get the same numbers
 
 The art of Rotten Apple follows `demos/rottenapple/art/STYLE.md`. `tests/test_art.py` measures it, if numpy is
 installed.

@@ -332,6 +332,27 @@ for (;;) {
 }
 ```
 
+### level.h - Levels With Colors of Their Own
+
+All sprites share 240 palettes, and one rich background can take half of them. List what belongs
+to a level in `assets.yaml`, and each level can have them for itself:
+
+```yaml
+levels:
+  street: [houses, train, taxi]
+  docks: [harbor, crane, taxi]          # Something can be in several levels
+```
+
+```c
+static void docks_init(void) {
+    NGLevelLoad(NGLEVEL_DOCKS);         // First, then create what is in it
+    harbor = NGParallaxCreate(&NGVisualAsset_harbor, 320, 224, FIX(0.5), FIX(1));
+}
+```
+
+What is in no list, like the player, is there in the whole game.
+[The asset tool](../tools/README.md#levels) has the details.
+
 ### lighting.h - Colors of the Whole Scene
 
 ```c

@@ -128,6 +128,7 @@ static void sync_tilemap_graphic(Tilemap *tm, const NGCameraView *view) {
 NGTilemapHandle NGTilemapCreate(const NGTilemapAsset *asset) {
     if (!asset)
         return NG_TILEMAP_INVALID;
+    _NGLevelCheck(asset->name, asset->levels);
 
     u8 slot = NG_TILEMAP_MAX;
     for (u8 i = 0; i < NG_TILEMAP_MAX; i++) {

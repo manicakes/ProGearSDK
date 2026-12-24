@@ -83,6 +83,7 @@ High-level game development abstractions.
 |--------|-------------|
 | @ref engine.h | Game loop lifecycle, limits, working one frame ahead |
 | @ref screen.h | Title, game, game over: screens that clean up after themselves |
+| @ref level.h | Levels with colors of their own, in palettes that they share |
 | @ref scene.h | World management, and the ground that people walk on |
 | @ref actor.h | Game objects with position, height, animation, and appearance |
 | @ref camera.h | Viewport control, zoom, shake, actor tracking |

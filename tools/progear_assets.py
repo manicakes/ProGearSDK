@@ -57,6 +57,7 @@ YAML format:
 
 import argparse
 import math
+import difflib
 import os
 import sys
 import re
@@ -1091,6 +1092,144 @@ def _palette_errors(palette, colors):
     }
 
 
+# ============================================================================
+# Levels, and the Numbers of the Palettes
+# ============================================================================
+
+class PaletteNumbers:
+    """Gives palettes their numbers. Those of different levels can have the same ones"""
+    FIRST = 16      # The ones before are for the fix layer
+    END = 256
+
+    def __init__(self, level_names=()):
+        self.level_names = list(level_names)
+        # Who has which number, for each level. Without levels the whole game is one
+        self.owners = [{} for _ in self.level_names or [None]]
+
+    def _owners_in(self, levels):
+        return self.owners if levels is None else [self.owners[i] for i in sorted(levels)]
+
+    def put(self, number, owner, levels=None):
+        for owners in self._owners_in(levels):
+            owners.setdefault(number, owner)
+
+    def take(self, owner, levels=None, count=1):
+        """The first of `count` numbers in a row that nobody has in these levels. None: in all"""
+        where = self._owners_in(levels)
+        for first in range(self.FIRST, self.END + 1 - count):
+            numbers = range(first, first + count)
+            if not any(n in owners for owners in where for n in numbers):
+                for n in numbers:
+                    self.put(n, owner, levels)
+                return first
+        raise ProgearAssetsError(self._full(owner, levels, count))
+
+    def in_use(self):
+        """Every number that some level has"""
+        return sorted({n for owners in self.owners for n in owners if n >= self.FIRST})
+
+    def _full(self, owner, levels, count):
+        fullest = max(self._owners_in(levels), key=len)
+        level = (f"level '{self.level_names[self.owners.index(fullest)]}'" if self.level_names
+                 else 'the game')
+        shares = {}
+        for name in fullest.values():
+            shares[name] = shares.get(name, 0) + 1
+        most = sorted(shares.items(), key=lambda item: -item[1])[:6]
+        return (f"No palette is left for '{owner}'"
+                + (f", which needs {count} in a row" if count > 1 else '')
+                + f": {level} has {len(fullest)} of the {self.END - self.FIRST} for sprites.\n"
+                + "  Most of them: " + ', '.join(f'{name} {n}' for name, n in most) + '\n'
+                + "  Assets that are never on the screen together can share them: see \"Levels\" in "
+                  "tools/README.md.\n"
+                  "  Or lower 'max_palettes', or give several assets the same 'palette'.")
+
+
+def add_palette(palette_registry, name, colors, owner=None, levels=None):
+    """Register a palette with a number of its own and return that"""
+    index = palette_registry['_numbers'].take(owner or name, levels)
+    palette_registry[name] = {'index': index, 'colors': colors, 'levels': levels}
+    return index
+
+
+def levels_of(definition):
+    """Numbers of the levels that an asset belongs to, or None for the whole game"""
+    return definition.get('_levels')
+
+
+def level_members(level, members):
+    members = [members] if isinstance(members, str) else members or []
+    if not isinstance(members, list):
+        raise ProgearAssetsError(f"Level '{level}' has to be a list of names")
+    return members
+
+
+def process_levels(config):
+    """
+    Find out who belongs to which levels.
+
+    `levels` lists visual assets, tilemaps and palettes by name. What is in no list belongs to
+    the whole game. What a thing uses belongs to the same levels: the tileset of a tilemap,
+    and the named palettes of both.
+
+    Returns: the names of the levels, and {kind: {name: set of numbers, or None for all}}
+    for the kinds 'visual_assets', 'tilemaps' and 'palettes'
+    """
+    assets = {a.get('name'): a for a in config.get('visual_assets', [])}
+    tilemaps = {t.get('name'): t for t in config.get('tilemaps', [])}
+    palettes = config.get('palettes', {})
+    lists = config.get('levels') or {}
+    for definition in (*assets.values(), *tilemaps.values()):
+        if 'levels' in definition or 'level' in definition:
+            raise ProgearAssetsError(f"'{definition['name']}': put this name into the list of its "
+                                     "level, in the section 'levels'")
+    if not isinstance(lists, dict):
+        raise ProgearAssetsError("'levels' has to be names with a list each, like: "
+                                 "docks: [harbor, crane]")
+
+    listed = {}
+    for number, (level, members) in enumerate(lists.items()):
+        if not re.fullmatch(r'\w+', str(level)) or str(level).upper() == 'COUNT':
+            raise ProgearAssetsError(f"Level '{level}': a name is made of letters, digits and _, "
+                                     "and it can not be 'count'")
+        for member in level_members(level, members):
+            if member not in assets and member not in tilemaps and member not in palettes:
+                known = [str(n) for n in (*assets, *tilemaps, *palettes)]
+                close = difflib.get_close_matches(str(member), known, 1)
+                raise ProgearAssetsError(
+                    f"Level '{level}': there is no visual asset, tilemap or palette '{member}'."
+                    + (f" Is it '{close[0]}'?" if close else ''))
+            listed.setdefault(member, set()).add(number)
+    if len(lists) > 255:
+        raise ProgearAssetsError(f"{len(lists)} levels, and there can be 255")
+
+    def joined(name, users):
+        """The levels of something that has to be there for others too"""
+        if name not in listed and not users:
+            return None
+        everything = [listed.get(name, set()), *users]
+        return None if None in everything else set().union(*everything)
+
+    tilemap_levels = {name: listed.get(name, listed.get(t.get('tileset')))
+                      for name, t in tilemaps.items()}
+    asset_levels = {name: joined(name, [tilemap_levels[t] for t, tilemap in tilemaps.items()
+                                        if tilemap.get('tileset') == name])
+                    for name in assets}
+
+    users = {}
+    for name, asset in assets.items():
+        users.setdefault(asset.get('palette', name), []).append(asset_levels[name])
+    for name, tilemap in tilemaps.items():
+        refs = [tilemap.get('default_palette')]
+        refs += [pal_range.get('palette') for pal_range in tilemap.get('tileset_palettes', [])]
+        for ref in refs:
+            users.setdefault(ref, []).append(tilemap_levels[name])
+    palette_levels = {name: joined(name, users.get(name, [])) for name in palettes}
+
+    return ([str(level) for level in lists],
+            {'visual_assets': asset_levels, 'tilemaps': tilemap_levels, 'palettes': palette_levels})
+
+
 def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry):
     """Compile a 24-bit image into a multi-palette per-tile high-color visual asset.
 
@@ -1224,13 +1363,8 @@ def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_regis
     # Register all K palettes in the sprite palette bank (16..255)
     pal_hw_indices = []
     for pi, pal in enumerate(palettes):
-        pname = f"{name}_p{pi}"
-        idx = palette_registry['_next_index']
-        if idx >= 256:
-            raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes during high-color compile")
-        palette_registry[pname] = {'index': idx, 'colors': pal}
-        palette_registry['_next_index'] = idx + 1
-        pal_hw_indices.append(idx)
+        pal_hw_indices.append(add_palette(palette_registry, f"{name}_p{pi}", pal, owner=name,
+                                          levels=levels_of(asset_def)))
 
     # Quantize every tile against its assigned palette with optional 4x4 Bayer dithering
     start_next_tile = tile_pool.next_tile
@@ -1509,13 +1643,11 @@ def process_normal_lit_visual_asset(asset_def, yaml_dir, tile_pool, palette_regi
 
     # Register material's dedicated hardware sprite palette (and optional consecutive slot block)
     if name not in palette_registry:
-        pal_idx = palette_registry['_next_index']
-        if pal_idx + palette_slots > 256:
-            raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes")
-        palette_registry[name] = {'index': pal_idx, 'colors': palette}
-        for slot_i in range(1, palette_slots):
-            palette_registry[f"{name}_s{slot_i}"] = {'index': pal_idx + slot_i, 'colors': palette}
-        palette_registry['_next_index'] = pal_idx + palette_slots
+        levels = levels_of(asset_def)
+        pal_idx = palette_registry['_numbers'].take(name, levels, palette_slots)
+        for slot_i in range(palette_slots):
+            palette_registry[f"{name}_s{slot_i}" if slot_i else name] = {
+                'index': pal_idx + slot_i, 'colors': palette, 'levels': levels}
     else:
         pal_idx = palette_registry[name]['index']
 
@@ -1673,14 +1805,7 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
         palette = build_palette_from_frames(frames, max_colors=16, asset_name=name)
         palette_name = name
         if palette_name not in palette_registry:
-            idx = palette_registry['_next_index']
-            if idx >= 256:
-                raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes")
-            palette_registry[palette_name] = {
-                'index': idx,
-                'colors': palette,
-            }
-            palette_registry['_next_index'] = idx + 1
+            add_palette(palette_registry, name, palette, levels=levels_of(asset_def))
         palette_idx = palette_registry[palette_name]['index']
 
     elif isinstance(palette_ref, str):
@@ -1699,6 +1824,7 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
             palette_registry[palette_name] = {
                 'index': palette_ref,
                 'colors': palette,
+                'levels': levels_of(asset_def),
             }
         palette_idx = palette_ref
 
@@ -2588,7 +2714,7 @@ def generate_z80_sample_tables(sfx_info_list, music_info_list):
 
 def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, tilemap_info,
                           lighting_presets, header_path, source_path, songs=None, game=None,
-                          fix_tiles=()):
+                          fix_tiles=(), level_names=()):
     """Generate split C header (extern declarations) and C source (compiled-once data)."""
     asset_names = {asset['name'] for asset in assets_info}
     sfx_names = {sfx['name'] for sfx in sfx_info}
@@ -2617,6 +2743,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         "#include <ng_palette.h>",
         "#include <ng_audio.h>",
         "#include <tilemap.h>",
+        "#include <level.h>",
     ]
     if has_sdk_ui_wrappers:
         h_lines.append("#include <ui.h>")
@@ -2640,6 +2767,18 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
     map_sizes += [('tilemap ' + tm['name'], 2 * len(tm['tile_data']) + len(tm['collision_data'] or ()),
                    tm.get('bank')) for tm in tilemap_info]
     map_banks = assign_map_banks(map_sizes, (game or {}).get('map_banks', []))
+
+    def in_level(number):
+        """The palettes of a level, or with None those of the whole game"""
+        return [(name, info) for name, info in palette_items
+                if (info.get('levels') is None if number is None
+                    else number in (info.get('levels') or ()))]
+
+    def level_list(levels):
+        """What a debug build compares with the level that is loaded"""
+        if levels is None:
+            return "0"
+        return "(const u8[]){" + ", ".join(str(n) for n in sorted(levels)) + ", NG_LEVEL_END}"
 
     def in_bank(name):
         return f" NG_BANKED_DATA({map_banks[name]})" if name in map_banks else ""
@@ -2678,6 +2817,15 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
                                f"{info['palette']}}};")
         h_lines.append("")
         c_lines.append("")
+
+    # === Levels ===
+    if level_names:
+        h_lines.append("// === Levels, for NGLevelLoad() ===")
+        for number, level in enumerate(level_names):
+            h_lines.append(f"#define NGLEVEL_{level.upper()} {number} "
+                           f"// {len(in_level(number))} palettes")
+        h_lines.append(f"#define NGLEVEL_COUNT {len(level_names)}")
+        h_lines.append("")
 
     # === Palette Index Constants & Externs ===
     if palette_items:
@@ -2838,6 +2986,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append("    .boxes = 0,")
             c_lines.append("    .frame_boxes = 0,")
             c_lines.append("    .kinds = 0,")
+        c_lines.append(f"    .levels = {level_list(asset.get('levels'))},")
         c_lines.append("};")
         c_lines.append("")
 
@@ -2868,12 +3017,43 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         h_lines.append("void NGPalInitAssets(void);")
         h_lines.append("")
 
+        def palette_table(name, items):
+            c_lines.append(f"static const NGLevelPalette {name}[] = {{")
+            for pal_name, _ in items:
+                c_lines.append(f"    {{NGPAL_{pal_name.upper()}, NGPal_{pal_name}}},")
+            c_lines.append("};")
+            c_lines.append("")
+
+        def table_and_count(name, items):
+            return f"{name}, {len(items)}" if items else "0, 0"
+
         c_lines.append("// === Palette Initialization ===")
+        always = in_level(None)
+        if always:
+            palette_table("_palettes", always)
+        for number, level in enumerate(level_names):
+            if in_level(number):
+                palette_table(f"_level_{level}_palettes", in_level(number))
+        if level_names:
+            c_lines.append("static const NGLevel _levels[] = {")
+            for number, level in enumerate(level_names):
+                table = table_and_count(f"_level_{level}_palettes", in_level(number))
+                c_lines.append(f'    {{"{level}", {table}}},')
+            c_lines.append("};")
+            c_lines.append("")
+
+        # Those of all levels stay reserved: what NGPalAlloc() returns must not depend on the level
         c_lines.append("void NGPalInitAssets(void) {")
-        for pal_name, _ in palette_items:
-            const_name = f"NGPAL_{pal_name.upper()}"
-            c_lines.append(f"    NGPalReserve({const_name}, 1);")
-            c_lines.append(f"    NGPalSet({const_name}, NGPal_{pal_name});")
+        runs = []
+        for number in sorted({info['index'] for _, info in palette_items}):
+            if runs and number == runs[-1][0] + runs[-1][1]:
+                runs[-1][1] += 1
+            else:
+                runs.append([number, 1])
+        for first, count in runs:
+            c_lines.append(f"    NGPalReserve({first}, {count});")
+        c_lines.append(f"    _NGLevelInit({table_and_count('_palettes', always)}, "
+                       f"{table_and_count('_levels', level_names)});")
         c_lines.append("}")
         c_lines.append("")
 
@@ -2965,11 +3145,21 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append(f"    .tile_to_palette_count = {tm['tile_to_palette_count']},")
             c_lines.append(f"    .default_palette = {tm['default_palette']},")
             c_lines.append(f"    .bank = {map_banks.get('tilemap ' + name, 0)},")
+            c_lines.append(f"    .levels = {level_list(tm.get('levels'))},")
             c_lines.append("};")
             c_lines.append("")
         h_lines.append("")
 
     # === Lighting Presets ===
+    def preset_parts(preset_name):
+        """The palettes of the whole game and those of each level, with the names of the tables"""
+        for number in (None, *range(len(level_names))):
+            items = [item for item in in_level(number)
+                     if item[0] in lighting_presets[preset_name]['palettes']]
+            if items:
+                part = 'palettes' if number is None else level_names[number]
+                yield number, f"_lighting_preset_{preset_name}_{part}", items
+
     if lighting_presets:
         h_lines.append("// === Lighting Presets ===")
         for i, preset_name in enumerate(sorted(lighting_presets.keys())):
@@ -3009,17 +3199,13 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append(f"}} _NGLightingPreset_{preset_name}_Entry;")
             c_lines.append("")
 
-            entries = [
-                (pal_name, pal_info['index'])
-                for pal_name, pal_info in palette_items
-                if pal_name in preset_data['palettes']
-            ]
-            c_lines.append(f"static const _NGLightingPreset_{preset_name}_Entry "
-                           f"_lighting_preset_{preset_name}_palettes[] = {{")
-            for pal_name, pal_idx in entries:
-                c_lines.append(f"    {{ {pal_idx}, _lighting_{preset_name}_{pal_name} }},")
-            c_lines.append("};")
-            c_lines.append("")
+            for _, table, items in preset_parts(preset_name):
+                c_lines.append(f"static const _NGLightingPreset_{preset_name}_Entry {table}[] = {{")
+                for pal_name, pal_info in items:
+                    c_lines.append(f"    {{ {pal_info['index']}, "
+                                   f"_lighting_{preset_name}_{pal_name} }},")
+                c_lines.append("};")
+                c_lines.append("")
 
         c_lines.append("static const NGLightingPresetInfo _lighting_presets[] = {")
         for preset_name in sorted(lighting_presets.keys()):
@@ -3034,15 +3220,14 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         for preset_name in sorted(lighting_presets.keys()):
             preset_data = lighting_presets[preset_name]
             const_name = f"NG_LIGHTING_PREBAKED_{preset_name.upper()}"
-            entries_name = f"_lighting_preset_{preset_name}_palettes"
-            entry_count = len([p for p in palette_items if p[0] in preset_data['palettes']])
             fade_steps = preset_data['fade_steps']
             c_lines.append(f"    case {const_name}:")
             c_lines.append(f"        if (step > {fade_steps}) step = {fade_steps};")
-            c_lines.append(f"        for (u8 i = 0; i < {entry_count}; i++) {{")
-            c_lines.append(f"            NGLightingApplyPalette({entries_name}[i].palette_index,")
-            c_lines.append(f"                                   {entries_name}[i].steps[step]);")
-            c_lines.append("        }")
+            for number, table, items in preset_parts(preset_name):
+                only = "" if number is None else f"NGLevelGetCurrent() == {number} && "
+                c_lines.append(f"        for (u16 i = 0; {only}i < {len(items)}; i++)")
+                c_lines.append(f"            NGLightingApplyPalette({table}[i].palette_index, "
+                               f"{table}[i].steps[step]);")
             c_lines.append("        break;")
         c_lines.append("    }")
         c_lines.append("}")
@@ -3163,6 +3348,7 @@ def merge_configs(base_config, additional_config):
         'songs': [],
         'tilemaps': [],
         'lighting_presets': {},
+        'levels': {},
         'game': {**base_config.get('game', {}), **additional_config.get('game', {})},
     }
 
@@ -3177,6 +3363,15 @@ def merge_configs(base_config, additional_config):
     # Merge lighting presets (dict merge, additional overwrites base on conflict)
     merged['lighting_presets'].update(base_config.get('lighting_presets', {}))
     merged['lighting_presets'].update(additional_config.get('lighting_presets', {}))
+
+    # Merge levels: each file can add to a level
+    for levels in (base_config.get('levels') or {}, additional_config.get('levels') or {}):
+        if not isinstance(levels, dict):
+            merged['levels'] = levels       # process_levels() complains
+            break
+        for level, members in levels.items():
+            merged['levels'][level] = (merged['levels'].get(level, [])
+                                       + level_members(level, members))
 
     # Merge lists (base first, then additional)
     merged['visual_assets'] = (
@@ -3294,8 +3489,25 @@ def main():
     # and start sprite palette auto-assignment at 16 (NG_PAL_BANK_SPR).
     palette_registry = {
         '_next_fix_index': 1,  # Palette 0 is default system Fix text palette
-        '_next_index': 16,     # Sprite palettes begin at 16 (16-255)
+        '_numbers': PaletteNumbers(),
     }
+
+    # Who belongs to which level, and the numbers that are given in the file
+    try:
+        level_names, level_table = process_levels(config)
+        numbers = palette_registry['_numbers'] = PaletteNumbers(level_names)
+        for kind, definitions in (('visual_assets', visual_assets), ('tilemaps', tilemaps_config)):
+            for definition in definitions:
+                definition['_levels'] = level_table[kind].get(definition.get('name'))
+        for pal_name, pal_def in palettes_config.items():
+            if 'index' in pal_def:
+                numbers.put(int(pal_def['index']), pal_name, level_table['palettes'][pal_name])
+        for asset_def in visual_assets:
+            if isinstance(asset_def.get('palette'), int):
+                numbers.put(asset_def['palette'], asset_def.get('name'), levels_of(asset_def))
+    except ProgearAssetsError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
 
     # Process explicit Fix layer palette definitions (indices 0-15)
     for pal_name, pal_def in fix_palettes_config.items():
@@ -3337,8 +3549,14 @@ def main():
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)
 
+    # Whoever belongs to more levels chooses first: a number that is free in all of them is harder
+    # to find
+    def in_most_levels(levels):
+        return -len(level_names) if levels is None else -len(levels)
+
     # Process explicit sprite palette definitions (indices 16-255)
-    for pal_name, pal_def in palettes_config.items():
+    for pal_name, pal_def in sorted(palettes_config.items(), key=lambda item: in_most_levels(
+            level_table['palettes'][item[0]])):
         try:
             if pal_name in palette_registry:
                 raise ProgearAssetsError(f"Sprite palette '{pal_name}': there is a palette for "
@@ -3350,15 +3568,11 @@ def main():
                     raise ProgearAssetsError(
                         f"Sprite palette '{pal_name}' index {idx} out of sprite bank range (16-255)"
                     )
+                palette_registry[pal_name] = {'index': idx, 'colors': colors,
+                                              'levels': level_table['palettes'][pal_name]}
             else:
-                idx = palette_registry['_next_index']
-                if idx > 255:
-                    raise ProgearAssetsError("Exceeded 256 NeoGeo hardware palettes")
-                palette_registry['_next_index'] = idx + 1
-            palette_registry[pal_name] = {
-                'index': idx,
-                'colors': colors,
-            }
+                idx = add_palette(palette_registry, pal_name, colors,
+                                  levels=level_table['palettes'][pal_name])
             if args.verbose:
                 print(f"Processed palette '{pal_name}': index {idx}")
         except ProgearAssetsError as e:
@@ -3393,13 +3607,14 @@ def main():
     assets_info = []
 
     # Process visual assets into global deduplicating TilePool
-    for asset_def in visual_assets:
+    for asset_def in sorted(visual_assets, key=lambda a: in_most_levels(levels_of(a))):
         try:
             is_ts = asset_def.get('name') in tileset_names
             palette, info, unique_tiles = process_visual_asset(
                 asset_def, yaml_dir, tile_pool, palette_registry, is_tileset=is_ts
             )
             info['bank'] = asset_def.get('bank')
+            info['levels'] = levels_of(asset_def)
             assets_info.append(info)
 
             if args.verbose:
@@ -3488,6 +3703,7 @@ def main():
                 tilemap_def, yaml_dir, assets_info, palette_registry
             )
             tilemap_info['bank'] = tilemap_def.get('bank')
+            tilemap_info['levels'] = levels_of(tilemap_def)
             tilemap_info_list.append(tilemap_info)
 
             if args.verbose:
@@ -3543,7 +3759,7 @@ def main():
     generate_assets_files(assets_info, palette_registry, sfx_info_list, music_info_list,
                           tilemap_info_list, lighting_presets, header_path, source_path,
                           songs=config.get('songs', []), game=config.get('game'),
-                          fix_tiles=fix_tiles_info)
+                          fix_tiles=fix_tiles_info, level_names=level_names)
 
     palette_count = len([k for k in palette_registry.keys() if not k.startswith('_')])
     saved_tiles = tile_pool.dedup_hits + tile_pool.empty_hits
@@ -3566,6 +3782,13 @@ def main():
         print(f"       {len(tilemap_info_list)} tilemaps")
     if lighting_presets:
         print(f"       {len(lighting_presets)} lighting presets")
+    if level_names:
+        registered = [info for name, info in palette_registry.items() if not name.startswith('_')]
+        for number, level in enumerate(level_names):
+            count = sum(number in (info.get('levels') or ()) for info in registered)
+            print(f"       Level '{level}': {count} palette{'' if count == 1 else 's'}")
+    free = PaletteNumbers.END - PaletteNumbers.FIRST - len(numbers.in_use())
+    print(f"       {free} palettes left for NGPalAlloc()")
 
 
 if __name__ == '__main__':

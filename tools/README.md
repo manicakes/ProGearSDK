@@ -11,7 +11,7 @@ see [`mk/game.mk`](../mk/game.mk). So most of what follows is about the files th
 - [Songs](#songs)
 - [The fix layer](#fonts-pictures-and-gauges-for-the-fix-layer)
 - [Title and soft DIPs](#title-and-soft-dips), [more than 1 MB](#games-with-more-than-1-mb-of-program-rom)
-- [Levels](#terrain-workflow)
+- [Levels with colors of their own](#levels), [tilemaps](#terrain-workflow)
 
 ## Main Tools
 
@@ -387,6 +387,38 @@ visual_assets:
 
 The engine switches banks by itself. Code that reads `asset->tilemap` or a terrain
 asset's `tile_data` directly needs `NGBankOpen()` from `ng_bank.h`.
+
+### Levels
+
+Sprites have 240 palettes. A background with hundreds of colors can need 60 of them, so a game
+with a few of those would run out. What is never on the screen together can have the same
+palettes. Say which visual assets, tilemaps and palettes belong together:
+
+```yaml
+levels:
+  title: [logo]
+  street: [houses, train, taxi]
+  docks: [harbor, crane, taxi]     # Something can be in several levels
+```
+
+In the game, load a level before you create the first thing of it:
+
+```c
+NGLevelLoad(NGLEVEL_DOCKS);
+```
+
+- What is in no list belongs to the whole game, like the player and the score.
+- A tilemap brings its tileset along, and everything brings the palettes that it uses.
+- The first level is loaded from the start. The order of the list is also that of the numbers,
+  from 0 to `NGLEVEL_COUNT - 1`, so `NGLevelLoad(stage)` works too.
+- Palettes from `NGPalAlloc()` never belong to a level. They stay yours when the level changes.
+- The tool prints how many palettes each level has, and how many are left for `NGPalAlloc()`.
+  When a level has too many, it names those who take the most.
+- With `EXTRA_ASSETS` in the Makefile, each level can have a file of its own, which lists its
+  assets and puts them into its level.
+
+Tiles, maps and sounds need nothing like this. All of them fit into the cartridge, and nothing
+has to be loaded.
 
 ### Terrain Workflow
 

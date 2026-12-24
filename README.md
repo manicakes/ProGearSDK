@@ -65,7 +65,8 @@ int main(void) {
   and parallax layers
 - **Light at a place**: lamps, fires and headlights that shade characters from the right side and
   shine on the pavement, by working out new palettes in the time that a frame has left
-- **Backgrounds with hundreds of colors**, by giving each 16x16 tile the best of many palettes
+- **Backgrounds with hundreds of colors**, by giving each 16x16 tile the best of many palettes,
+  and as many again for the next level: one call loads its colors
 - **Raster effects**: gradients, waves, floors in perspective
 - **Physics, pools, combat, menus, gauges, dialog boxes, large text**
 - **Sound**: sequenced FM songs of a few KB, streamed music, sound effects with priorities

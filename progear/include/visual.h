@@ -150,6 +150,8 @@ typedef struct {
     const NGBox *boxes;              /**< Flat box array, or NULL if none */
     const NGFrameBoxes *frame_boxes; /**< One entry per frame, or NULL if none */
     u8 kinds;                        /**< Union of kinds across all frames */
+
+    const u8 *levels; /**< Levels it belongs to, up to NG_LEVEL_END, or NULL for the whole game */
 } NGVisualAsset;
 /** @} */
 

@@ -2,6 +2,7 @@
 """Unit tests for tools/progear_assets.py."""
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -162,7 +163,7 @@ class TestProgearAssets(unittest.TestCase):
             norm_img.save(norm_path)
 
             pool = progear_assets.TilePool(tile_start=512)
-            pal_reg = {"_next_fix_index": 1, "_next_index": 16}
+            pal_reg = {"_next_fix_index": 1, "_numbers": progear_assets.PaletteNumbers()}
 
             _, hc_info, _ = progear_assets.process_visual_asset(
                 {"name": "hc", "source": "hc.png", "mode": "highcolor", "max_palettes": 2},
@@ -204,7 +205,8 @@ class TestProgearAssets(unittest.TestCase):
             sheet_d.save(os.path.join(tmpdir, "hero_d.png"))
             sheet_n.save(os.path.join(tmpdir, "hero_n.png"))
 
-            pal_before = pal_reg["_next_index"]
+            used = pal_reg["_numbers"].in_use
+            pal_before = used()[-1] + 1
             _, anim_nl, _ = progear_assets.process_visual_asset(
                 {
                     "name": "hero_nl",
@@ -225,7 +227,7 @@ class TestProgearAssets(unittest.TestCase):
             self.assertEqual(anim_nl["animations"][0]["name"], "walk")
             self.assertGreater(len(anim_nl["boxes"]), 0)
             self.assertEqual(anim_nl["palette_idx"], pal_before)
-            self.assertEqual(pal_reg["_next_index"], pal_before + 3)
+            self.assertEqual(used()[-1], pal_before + 2)
             self.assertEqual(anim_nl["normal_lit"]["palette_slots"], 3)
 
             # Sequential normal_lit tileset (is_tileset=True disables tile dedup)
@@ -336,6 +338,95 @@ class TestProgearAssets(unittest.TestCase):
                 self.assertEqual(done.returncode == 0, ok, done.stderr)
                 self.assertEqual("'face': there is a palette for the fix layer" in done.stderr,
                                  not ok)
+
+    def test_levels(self):
+        """What is never on the screen together can have the same palettes."""
+        from PIL import Image
+        colors = '{ colors: [0x8000, 0x4F00] }'
+        config = {
+            'game': {},
+            'palettes': {name: colors for name in ('sea', 'dusk', 'spare', 'fixed')},
+            'visual_assets': [
+                {'name': 'hero'}, {'name': 'tiles'}, {'name': 'boat', 'palette': 'sea'},
+                {'name': 'taxi'}, {'name': 'house'}],
+            'tilemaps': [
+                {'name': 'harbor', 'tileset': 'tiles', 'tileset_palettes': [{'palette': 'dusk'}]}],
+            'levels': {'docks': ['harbor', 'boat', 'taxi'], 'town': ['house', 'taxi'], 'title': None},
+        }
+        names, of = progear_assets.process_levels(config)
+        self.assertEqual(names, ['docks', 'town', 'title'])
+        self.assertEqual(of['tilemaps'], {'harbor': {0}})
+        self.assertEqual(of['visual_assets'],
+                         {'hero': None, 'tiles': {0}, 'boat': {0}, 'taxi': {0, 1}, 'house': {1}})
+        self.assertEqual(of['palettes'], {'sea': {0}, 'dusk': {0}, 'spare': None, 'fixed': None})
+
+        # Someone who is always there needs the palette, and another map the tiles
+        config['visual_assets'][0]['palette'] = 'sea'
+        config['tilemaps'].append({'name': 'canal', 'tileset': 'tiles'})
+        config['levels']['town'].append('canal')
+        _, of = progear_assets.process_levels(config)
+        self.assertIsNone(of['palettes']['sea'])
+        self.assertEqual(of['visual_assets']['tiles'], {0, 1})
+        config['levels']['town'].remove('canal')
+        self.assertIsNone(progear_assets.process_levels(config)[1]['visual_assets']['tiles'])
+
+        for levels, message in (({'docks': ['taxy']}, "Is it 'taxi'?"),
+                                ({'docks': 5}, 'a list of names'), (['taxi'], 'a list each'),
+                                ({'count': ['taxi']}, "'count'"), ({'the docks': []}, 'letters')):
+            with self.assertRaisesRegex(progear_assets.ProgearAssetsError, re.escape(message)):
+                progear_assets.process_levels({**config, 'levels': levels})
+        with self.assertRaisesRegex(progear_assets.ProgearAssetsError, 'section'):
+            progear_assets.process_levels({'visual_assets': [{'name': 'x', 'level': 'docks'}]})
+
+        # Files add to each other's levels
+        merged = progear_assets.merge_configs({'levels': {'docks': ['boat']}},
+                                              {'levels': {'docks': 'taxi', 'town': ['house']}})
+        self.assertEqual(merged['levels'], {'docks': ['boat', 'taxi'], 'town': ['house']})
+
+        numbers = progear_assets.PaletteNumbers(['docks', 'town'])
+        numbers.put(17, 'fixed')
+        self.assertEqual(numbers.take('hero'), 16)
+        self.assertEqual(numbers.take('taxi', {0, 1}), 18)
+        self.assertEqual([numbers.take('boat', {0}), numbers.take('house', {1})], [19, 19])
+        self.assertEqual(numbers.take('lamps', {1}, 100), 20)
+        self.assertEqual(numbers.take('hero 2'), 120)
+        self.assertEqual(numbers.take('crane', {0}, 100), 20)
+        for _ in range(135):
+            numbers.take('house', {1})
+        with self.assertRaises(progear_assets.ProgearAssetsError) as full:
+            numbers.take('house', {1})
+        self.assertIn("level 'town' has 240 of the 240 for sprites", str(full.exception))
+        self.assertIn('house 136, lamps 100', str(full.exception))
+        self.assertEqual(numbers.take('boat', {0}), 121)
+
+        # The generated files
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('hero', 'boat', 'house'):
+                Image.new('RGBA', (16, 16), (len(name) * 40, 0, 0, 255)).save(
+                    os.path.join(tmp, name + '.png'))
+            path = os.path.join(tmp, 'assets.yaml')
+            with open(path, 'w') as f:
+                f.write('visual_assets:\n'
+                        '  - { name: boat, source: boat.png }\n'
+                        '  - { name: hero, source: hero.png }\n'
+                        '  - { name: house, source: house.png, mode: highcolor }\n'
+                        'lighting_presets:\n  night: { brightness: 0.5 }\n'
+                        'levels:\n  docks: [boat]\n  town: [house]\n')
+            done = subprocess.run([sys.executable, progear_assets.__file__, path, '-o', tmp],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("Level 'town': 1 palette\n", done.stdout)
+            self.assertIn('238 palettes left', done.stdout)
+            with open(os.path.join(tmp, 'progear_assets.h')) as f:
+                header = f.read()
+            for line in ('#define NGLEVEL_DOCKS 0 ', '#define NGLEVEL_TOWN 1 ', '#define NGLEVEL_COUNT 2',
+                         '#define NGPAL_HERO 16', '#define NGPAL_BOAT 17', '#define NGPAL_HOUSE_P0 17'):
+                self.assertIn(line, header)
+            with open(os.path.join(tmp, 'progear_assets.c')) as f:
+                code = f.read()
+            for line in ('NGPalReserve(16, 2);', '_NGLevelInit(_palettes, 1, _levels, 2);',
+                         '.levels = (const u8[]){1, NG_LEVEL_END},', 'NGLevelGetCurrent() == 1 && i < 1'):
+                self.assertIn(line, code)
 
     def test_map_banks(self):
         """Maps fill the banks they may use, and those with a bank stay there."""

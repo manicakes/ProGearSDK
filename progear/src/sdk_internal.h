@@ -53,8 +53,22 @@ void _NGLightingCapture(void);
 /** Time that palettes will take in the next VBlank, for NGVramQReserve() */
 u16 _NGLightingVBlankCost(void);
 
+/** Palettes have the colors of another level: the active preset needs those made for it */
+void _NGLightingLevelChanged(void);
+
 /** Set the bits of all palettes that graphics of the scene use */
 void _NGGraphicCollectPalettes(u8 *palette_mask);
+
+/* ------------------------------------------------------------------------ */
+/* Level internals                                                          */
+/* ------------------------------------------------------------------------ */
+
+/** Say so if something appears whose colors are not loaded */
+#if NG_DEBUG
+void _NGLevelCheck(const char *name, const u8 *levels);
+#else
+#define _NGLevelCheck(name, levels) ((void)0)
+#endif
 
 /* ------------------------------------------------------------------------ */
 /* Camera internals                                                         */

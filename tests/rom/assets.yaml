@@ -78,6 +78,12 @@ visual_assets:
     bank: 2
     max_palettes: 8
 
+  # Has the numbers of vista's palettes, in another level
+  - name: city
+    source: ../../demos/tidebreaker/assets/city.png
+    mode: highcolor
+    max_palettes: 6
+
   - name: tiles_simple
     source: ../../demos/showcase/assets/tiles_simple.png
 
@@ -95,6 +101,12 @@ tilemaps:
     source: ../../demos/showcase/assets/tilemap_cyber_level.tmx
     bank: 2
     tileset: tiles_cyber
+
+levels:
+  coast: [vista, level_b]
+  town: [city, walker]
+  road: [walker]
+  empty:
 
 sound_effects:
   - name: kick

@@ -23,6 +23,7 @@ C_SOURCES = src/lighting.c \
             src/engine.c \
             src/tilemap.c \
             src/screen.c \
+            src/level.c \
             src/hitbox.c \
             src/debug.c \
             src/pool.c \

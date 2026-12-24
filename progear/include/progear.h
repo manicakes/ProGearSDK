@@ -98,4 +98,7 @@
 /* Game screen / mode switching */
 #include <screen.h>
 
+/* Levels with colors of their own */
+#include <level.h>
+
 #endif /* NG_PROGEARSDK_H */
