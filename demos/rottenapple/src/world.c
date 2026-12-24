@@ -5,7 +5,7 @@
  */
 
 /* Ninth Avenue. The houses are far away and move at half the speed of the pavement, and
- * so does everything that belongs to them: trains, neon signs, people on the other side.
+ * so does everything that belongs to them: the road, trains, neon signs, people on the other side.
  * It is dark, and lights change the colors of everybody, of what stands and drives there, and of
  * the pavement: the street lamps, a burning barrel, headlights, and the shops behind them or the
  * windows of a train. */
@@ -16,8 +16,8 @@
 #include "things_data.h"
 
 /* The pavement has its own. It takes a few frames to get to all places of it, so nothing may
- * change faster than that: headlights, heavy blows and one window of the train after the other
- * are only seen on people */
+ * change much faster than that: heavy blows and one window of the train after the other are only
+ * seen on people */
 NGDynLightWorld world_light;
 static NGDynLightWorld ground_light;
 
@@ -131,9 +131,9 @@ static const Layer layers[LAYERS] = {
                 FIX(0.23), 0},
     [SKYLINE] = {&NGVisualAsset_skyline, NG_PARALLAX_WIDTH_INFINITE, 112, 0, -6, Z_SKYLINE,
                  FIX(0.1), FIX(0.62), 0},
-    [HOUSES] = {&NGVisualAsset_block, LOT_X, 160, 0, 48, Z_HOUSES, FIX(0.5), FIX_ONE, FIX_ONE},
-    [LOT] = {&NGVisualAsset_lot, 320, 80, LOT_X - 1, 128, Z_HOUSES + 1, FIX(0.5), FIX_ONE, FIX_ONE},
-    [TRAIN] = {&NGVisualAsset_train, 800, 40, -2000, 87, Z_TRAIN, FIX(0.5), FIX_ONE, FIX_ONE},
+    [HOUSES] = {&NGVisualAsset_block, LOT_X, 176, 0, 48, Z_HOUSES, FIX(0.5), FIX_ONE, FIX_ONE},
+    [LOT] = {&NGVisualAsset_lot, 320, 96, LOT_X - 1, 128, Z_HOUSES + 1, FIX(0.5), FIX_ONE, FIX_ONE},
+    [TRAIN] = {&NGVisualAsset_train, 800, 39, -2000, 88, Z_TRAIN, FIX(0.5), FIX_ONE, FIX_ONE},
 };
 static NGParallaxHandle layer[LAYERS];
 
@@ -472,8 +472,7 @@ static void update_cars(s16 moved) {
                 send_car(c);
             continue;
         }
-        /* The road is further away than the pavement, the other lane even more */
-        c->x += c->speed + (FIX(moved) >> (c->lane ? 2 : 1));
+        c->x += c->speed + (FIX(moved) >> 1); /* The road belongs to the houses */
         s16 x = FIX_INT(c->x);
         NGActorSetPos(c->actor, c->x, FIX(c->lane ? 213 : 203));
         NGActorSetFrame(c->actor, (game.frame >> 1) & 3);
@@ -485,10 +484,12 @@ static void update_cars(s16 moved) {
         }
         if (c->lane) {
             NGDynLightSetPoint(&world_light, LIGHT_CAR, (s16)(x + 95), 200, 40, 31, 29, 18, 150);
+            NGDynLightSetPoint(&ground_light, LIGHT_CAR, (s16)(x + 95), 200, 0, 23, 21, 13, 256);
             headlights = 1;
         }
     }
     NGDynLightSetEnabled(&world_light, LIGHT_CAR, headlights);
+    NGDynLightSetEnabled(&ground_light, LIGHT_CAR, headlights);
 }
 
 /* === People on the other side === */
@@ -714,8 +715,8 @@ static void update_litter(void) {
 static void create_ground(void) {
     NGTilemapHandle ground = NGTilemapCreate(&NGTilemapAsset_ground);
     NGTilemapSetZonePalettes(ground, NGPalAlloc(ZONES * 2), ZONES, 1);
-    NGTilemapSetZoneSplit(ground, 3);
-    NGTilemapAddToScene(ground, 0, FIX(208), Z_GROUND);
+    NGTilemapSetZoneSplit(ground, 2);
+    NGTilemapAddToScene(ground, 0, FIX(224), Z_GROUND);
     NGDynLightWorldInit(&ground_light, GROUND_R, GROUND_G, GROUND_B);
     NGLitHandle lit = NGLitCreateFloor(&ground_light, ground, NGPal_ground, 236, 266);
     NGLitSetBrightest(lit, 30); /* Brighter than this one does not see the cracks */

@@ -1,5 +1,5 @@
 """
-street.py - Ninth Avenue: houses, sky, train and pavement
+street.py - Ninth Avenue: houses and the road before them, sky, train and pavement
 
 Three drawings show parts of the street at night, with the light that falls out of its shops. This
 joins them behind the pillars of the elevated line, and makes the houses above it dark.
@@ -14,6 +14,7 @@ from pixels import ASSETS, Palette, save
 HOUSES = 992                            # The rest of the street is the lot at the river
 LENGTH = 1312
 HEIGHT = 160
+ROAD = 18                               # It begins above the last line of the houses
 RAILS = 79                              # Here the train runs
 
 
@@ -132,6 +133,33 @@ def night(colors):
     return 255 * (np.array(colors) / 255)**1.3 * (.62, .60, .80)
 
 
+NIGHT = np.array((44, 37, 62))
+GLOW = (.05, .16), (.20, .55), (.42, 1.0)  # From this light of a shop on, so much of it
+
+
+def road(a):
+    """The road at the feet of the houses, with the light that falls out of the shops. It belongs to
+    their picture and moves with it, so it needs no sprites of its own"""
+    asphalt = pavement()[:ROAD] / 100
+    for x0, x1 in GRATES:
+        asphalt[13:, x0:x1] = asphalt[13:, 2 * x0 - x1:x0]
+    asphalt = np.concatenate([asphalt] * 2, 1)[:, :LENGTH]
+    shop = a[104:150, :, :3].astype(float) / 255
+    shop = np.where(shop.max(-1, keepdims=True) > .5, shop, 0).mean(0)
+    near = np.exp(-(np.arange(-40, 41) / 16.)**2)
+    shop = np.dstack([np.convolve(shop[:, k], near / near.sum(), 'same') for k in range(3)])[0]
+    light = shop.max(-1)
+    color = (shop / np.maximum(light, .01)[:, None])**1.6
+    out = np.zeros((ROAD, LENGTH, 3))
+    for y in range(ROAD):
+        falls = light * (1 - y / 26)
+        steps = np.zeros(LENGTH)
+        for start, much in GLOW:
+            steps[falls > start] = much
+        out[y] = asphalt[y] * (NIGHT * (1 - .7 * steps[:, None]) + 118 * steps[:, None] * color)
+    return np.dstack([np.clip(out, 0, 255), np.full(out.shape[:2], 255)]).astype(np.uint8)
+
+
 def houses():
     a = joined()
     dark = unlit(a)
@@ -143,6 +171,10 @@ def houses():
     # Nothing shines through below the rails
     low = a[RAILS + 2:]
     low[:, :HOUSES][low[:, :HOUSES, 3] < 128] = (17, 14, 36, 255)
+    below = road(a)                     # In colors that the houses have already
+    colors = np.unique(a[a[..., 3] == 255][:, :3], axis=0)
+    below[..., :3] = np.vstack([[0, 0, 0], colors])[to_colors(below, colors)]
+    a = np.concatenate([a[:HEIGHT + 16 - ROAD], below])
     picture(a[:, :HOUSES], 'block')
     # From the rails on. Nothing is above them, and a row of empty tiles costs as many sprites
     # as any other, on the lines where the train passes
@@ -268,9 +300,13 @@ def seam(a, b):
 OVERLAP = 16
 
 
-def ground():
-    a, b = load('ground_a')[8:104], load('ground_b')
-    b = np.concatenate([b[:1], b[:95]])
+GRATES = (150, 192), (730, 772)         # At the edge of the pavement
+
+
+def pavement():
+    """Two drawings that meet at crooked lines, and so go on forever. The road is at the top"""
+    a, b = load('ground_a')[8:106], load('ground_b')
+    b = np.concatenate([b[:1], b[:97]])
     both = []
     for p in (a, b):
         rgb = p[..., :3].astype(float)
@@ -278,20 +314,27 @@ def ground():
         both.append(np.clip(rgb * (np.array((204, 202, 204)) / mean), 0, 255))
     a, b = both
     o = OVERLAP
-    whole = np.concatenate([a[:, o:-o], seam(a[:, -o:], b[:, :o]), b[:, o:-o],
-                            seam(b[:, -o:], a[:, :o])], 1)
+    return np.concatenate([a[:, o:-o], seam(a[:, -o:], b[:, :o]), b[:, o:-o],
+                           seam(b[:, -o:], a[:, :o])], 1)
+
+
+def ground():
+    whole = pavement()
+    for x0, x1 in GRATES:               # Their upper edge was on the road
+        whole[ROAD:ROAD + 2, x0:x1] = whole[ROAD - 2:ROAD, x0:x1]
+    whole = whole[ROAD:]
     h, w = whole.shape[:2]
     whole = np.dstack([whole, np.full((h, w), 255)]).astype(np.uint8)
     p = flat('ground', whole, clean=False)  # Concrete has a grain
-    wide, length = w // 16, 160
+    wide, length, rows = w // 16, 160, h // 16
     data = ',\n'.join(','.join(str(y * wide + x % wide + 1) for x in range(length))
-                      for y in range(6))
+                      for y in range(rows))
     (ASSETS / 'ground.tmx').write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
-<map version="1.10" orientation="orthogonal" width="{length}" height="6" tilewidth="16" tileheight="16">
- <tileset firstgid="1" name="ground" tilewidth="16" tileheight="16" tilecount="{wide * 6}" columns="{wide}">
-  <image source="ground.png" width="{w}" height="96"/>
+<map version="1.10" orientation="orthogonal" width="{length}" height="{rows}" tilewidth="16" tileheight="16">
+ <tileset firstgid="1" name="ground" tilewidth="16" tileheight="16" tilecount="{wide * rows}" columns="{wide}">
+  <image source="ground.png" width="{w}" height="{h}"/>
  </tileset>
- <layer id="1" name="ground" width="{length}" height="6">
+ <layer id="1" name="ground" width="{length}" height="{rows}">
   <data encoding="csv">
 {data}
 </data>

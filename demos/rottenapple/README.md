@@ -70,7 +70,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | Whoever stands closer to the viewer is in front | `NGSceneSetGround` and `NGActorSetDepthFromY`. `NGActorSetDepthBias` puts somebody who is held in front of the one who holds them, or behind |
 | A punch hits only people at the same depth and height | `NGActorVolumeOverlap` with the reach from the table of attacks |
 | The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetTargetScale`. The camera takes a step in the frames that have time for one |
-| Clouds, skyline, houses, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
+| Clouds, skyline, houses and the road, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
 | 64 colors in the shops, 48 in the dark houses above them, 50 in the skyline, as many in the train | `mode: highcolor`: the houses have 60 palettes, and each 16x16 tile uses the one that suits it best. It could be 700 colors, but a street with few of them looks more like somebody has drawn it |
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
 | Taxis, vans, people on the other side, steam, neon, a newspaper, a rat | Actors that go around for ever. There are never more than 84 |
@@ -106,6 +106,8 @@ These are the things that keep it that fast:
 - Each layer has a fixed share of the sprites, see `NGGraphicSetBands` in `main.c`. The houses
   and the sky are in one where nothing else comes and goes, so they never have to move to other
   sprites. All of them together are more than one VBlank uploads.
+- The road is the lowest row of the houses and moves with them. With a speed of its own it would
+  need 27 more sprites, and only 19 are left at the worst moment.
 - `NGCameraPlanScale` gives the layers the sprites for the widest view from the beginning, for
   the same reason.
 
