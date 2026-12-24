@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from drawings import find_colors, to_colors, whole
+from drawings import find_colors, to_colors, whole, without_specks
 from letters import COLORS, letter, shapes
 from pixels import PALETTES, Palette, rgb, save, save_indexed, sheet
 from things import flat
@@ -27,13 +27,14 @@ def letters():
 
 def portraits():
     """40x40, with a frame"""
-    for name in ('lou', 'lord'):
-        a = whole(f'face_{name}')[0][1:41, 4:44].copy()
+    for name, x, y in (('lou', 5, 6), ('lord', 6, 4)):
+        a = whole(f'face_{name}')[0][y:y + 40, x:x + 40].copy()
+        a[a[..., 3] == 0] = (36, 34, 82, 255)
         a[0], a[-1], a[:, 0], a[:, -1] = [(12, 8, 24, 255)] * 4
         # The asset tool makes a palette for the fix layer from the colors that it finds
         colors = np.array(find_colors([a], 15))
         p = Palette.of(f'portrait_{name}', colors)
-        save(p.name, to_colors(a, colors), PALETTES.pop(p.name))
+        save(p.name, without_specks(to_colors(a, colors), colors, 40), PALETTES.pop(p.name))
 
 
 def fonts():

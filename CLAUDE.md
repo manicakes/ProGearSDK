@@ -172,6 +172,9 @@ Assets are defined in `assets.yaml` and processed by `tools/progear_assets.py`:
 - Terrain (from `tilemaps:` section, Tiled TMX format) generates collision and tile data
 - Lighting presets pre-bake palette variants
 
+The art of Rotten Apple follows `demos/rottenapple/art/STYLE.md`. `tests/test_art.py` measures it, if numpy is
+installed.
+
 `tools/README.md` documents every setting. The generated header is included as `<progear_assets.h>` and contains `NGVisualAsset_*` structs.
 
 ### Directory Structure

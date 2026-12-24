@@ -1,10 +1,10 @@
 """
 drawings.py - From the drawings to clean pictures with 15 colors
 
-The drawings in drawn/ come from Retro Diffusion (see retro.py). Each file there holds one or more
-pictures of the same size, and drawn/places.json says where such a picture goes in the frame of
-its character: x, y, width, height. This cuts them out, takes away what the model has left around
-the figure, and gives all pictures of a character the same colors.
+The drawings in drawn/ come from Retro Diffusion (see retro.py). Most files hold one or more
+pictures of the same size, and drawn/places.json has that size. Fighters are on canvases with as
+many of them as fit, so that all were drawn in one go and look alike. For those it says where each
+picture is, and where it goes in the frame of its character: file, x, y, width, height, x, y.
 """
 
 import json
@@ -103,17 +103,6 @@ def put(a, size, x, y):
     return out
 
 
-def grown(a, factor, origin, wide=1.0):
-    """Larger or smaller around a point, with hard pixels"""
-    h, w = a.shape[:2]
-    big = enlarge(a)
-    ys = np.clip(np.round(((np.arange(h) - origin[1] + 0.5) / factor + origin[1]) * 8 - 0.5), 0,
-                 h * 8 - 1).astype(int)
-    xs = np.clip(np.round(((np.arange(w) - origin[0] + 0.5) / factor / wide + origin[0]) * 8 - 0.5), 0,
-                 w * 8 - 1).astype(int)
-    return big[ys][:, xs]
-
-
 # === Turning. Three times twice as large with clean diagonals, and then the nearest pixel ===
 
 def twice(a):
@@ -139,22 +128,6 @@ def twice(a):
 
 def enlarge(a):
     return twice(twice(twice(a)))
-
-
-def turned(a, degrees, center):
-    """Clockwise around a point of the frame, for angles that are not quarters too"""
-    h, w = a.shape[:2]
-    big = enlarge(a)
-    t = np.radians(degrees)
-    c, s = np.cos(t), np.sin(t)
-    ys, xs = np.mgrid[0:h, 0:w]
-    dx, dy = xs + 0.5 - center[0], ys + 0.5 - center[1]
-    u = ((c * dx + s * dy + center[0]) * 8).astype(int)
-    v = ((-s * dx + c * dy + center[1]) * 8).astype(int)
-    ok = (u >= 0) & (v >= 0) & (u < w * 8) & (v < h * 8)
-    out = np.zeros_like(a)
-    out[ok] = big[v[ok], u[ok]]
-    return out
 
 
 # === Colors ===
@@ -205,92 +178,29 @@ def to_colors(a, colors, never=()):
     return out
 
 
-def hue(px):
-    """Hue from 0 to 360 and lightness of pixels, and whether they have a color at all"""
-    c = px.astype(float)
-    top, low = c.max(-1), c.min(-1)
-    d = np.maximum(top - low, 1)
-    r, g, b = c[..., 0], c[..., 1], c[..., 2]
-    h = np.where(top == r, (g - b) / d % 6, np.where(top == g, (b - r) / d + 2, (r - g) / d + 4))
-    return h * 60, top, (top - low > 40) & (top > 60)
-
-
-def lighter(a, factor):
-    if factor == 1:
-        return a
-    out = a.copy()
-    out[..., :3] = np.clip(a[..., :3] * float(factor), 0, 255)
+def neighbors(px, y, x):
+    """What is at a distance in a picture of color numbers, and 0 beyond its edge"""
+    out = np.zeros_like(px)
+    h, w = px.shape
+    out[max(-y, 0):h - max(y, 0), max(-x, 0):w - max(x, 0)] = \
+        px[max(y, 0):h - max(-y, 0), max(x, 0):w - max(-x, 0)]
     return out
 
 
-def repaired(a, factors):
-    """Red dots, where nothing is red, get the color of what is around them"""
-    c = a[..., :3].astype(int)
-    red = (a[..., 3] > 0) & (c[..., 0] > 105) & (c[..., 1] < 80) & (c[..., 2] < 105)
-    red &= c[..., 0] > c[..., 2] * 1.35
-    out = a.copy()
-    out[red, :3] = (c[red][:, :1] * np.array(factors)).astype(np.uint8)
-    return out
+AROUND = [(y, x) for y in (-1, 0, 1) for x in (-1, 0, 1) if (y, x) != (0, 0)]
 
 
-def smooth_cloth(a):
-    """Stripes of one pixel in white cloth, which are in some drawings of a shirt and not in
-    others, become plain cloth"""
-    f = a.astype(float)
-    light = f[..., :3].mean(-1)
-    plain = (f[..., :3].max(-1) - f[..., :3].min(-1) < 40) & (light > 120) & (a[..., 3] > 0)
-    out = a.copy()
-    left, right = np.roll(plain, 1, 1), np.roll(plain, -1, 1)
-    # Whatever is between two columns of white belongs to it, unless it is dark
-    between = left & right & (a[..., 3] > 0) & (light > 95)
-    mean = (np.roll(f, 1, 1) + np.roll(f, -1, 1) + 2 * np.where(plain[..., None], f, (np.roll(
-        f, 1, 1) + np.roll(f, -1, 1)) / 2)) / 4
-    out[between] = mean[between].astype(np.uint8)
-    out[..., 3] = a[..., 3]
-    return out
-
-
-def density(mask, r):
-    """What part of the square around each pixel is in a mask"""
-    m = np.pad(mask.astype(float), ((r + 1, r), (r + 1, r))).cumsum(0).cumsum(1)
-    n = 2 * r + 1
-    return (m[n:, n:] - m[:-n, n:] - m[n:, :-n] + m[:-n, :-n]) / (n * n)
-
-
-# From how light it was to the new colors
-SUIT = (70, 120, 165, 215), ((10, 30, 60), (22, 80, 108), (44, 138, 152), (92, 192, 190))
-
-
-def new_suit(a, head=None, stands=False):
-    """Cream trousers, and the vest above them, become turquoise. In the light of a fire, cream or
-    white ones look like bare legs. In some drawings the head, a rectangle, hangs together with
-    the vest"""
-    c = a[..., :3].astype(int)
-    r, g, b = c[..., 0], c[..., 1], c[..., 2]
-    warm = (a[..., 3] > 0) & (r > g) & (g > b) & (r - b > 24) & (b * 100 > r * 34)
-    if head:
-        x, y, right, bottom = head
-        warm[y:bottom, x:right] = False
-    cream = warm & (r > 205) & (b > 125)
-    pieces = [p for p in parts(warm & (r > 120)) if p.sum() > 24]
-    ours = np.zeros(warm.shape, bool)
-    for p in pieces:                    # Trousers are large, and nothing else is
-        if p.sum() > 700 and cream[p].mean() > 0.2:
-            ours |= p
-    if stands:                          # Then what is far down is a leg, also behind the other one
-        rows = np.nonzero(a[..., 3].any(1))[0]
-        knee = rows[0] + (rows[-1] - rows[0]) * 0.72
-        for p in pieces:
-            if np.nonzero(p)[0].mean() > knee:
-                ours |= p
-    near = density(ours, 5) > 0         # The vest touches them. Hands are more red
-    for p in pieces:
-        if (p & near).sum() > 4 and np.median(b[p] / r[p]) > 0.56:
-            ours |= p
-    for _ in range(2):                  # The lines of the folds
-        ours |= warm & (r > 84) & (density(ours, 1) > 0.4)
-    light = (0.35 * r + 0.45 * g + 0.2 * b)[ours]
-    out = a.copy()
-    for i in range(3):
-        out[ours, i] = np.interp(light, SUIT[0], [c[i] for c in SUIT[1]]).astype(np.uint8)
-    return out
+def without_specks(px, colors, contrast=1e9, rounds=3):
+    """Pixels that no neighbor shares its color with get that of the neighbor most like it. The
+    ones that stand out more than `contrast` stay, like the light in an eye"""
+    space = np.vstack([[1e4] * 3, lab(np.array(colors))])
+    for _ in range(rounds):
+        around = np.stack([neighbors(px, y, x) for y, x in AROUND])
+        alone = (px > 0) & ~(around == px).any(0)
+        far = ((space[around] - space[px])**2).sum(-1)**0.5
+        near = far.argmin(0)
+        alone &= far.min(0) < contrast
+        if not alone.any():
+            break
+        px = np.where(alone, np.take_along_axis(around, near[None], 0)[0], px)
+    return px

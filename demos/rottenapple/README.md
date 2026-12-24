@@ -4,7 +4,7 @@ A beat 'em up in the New York of the eighties. Lou is the super of number 418, N
 Avenue. The new landlord wants everybody out by tonight and has sent his boys to ask, so
 Lou takes out the garbage.
 
-![The title, a piledriver, and Slick and the Landlord swung around by their feet](screenshots.png)
+![The title, a piledriver, Tank swung around by his feet, and the Landlord with his stop sign](screenshots.png)
 
 One street with three fights, a boss more than half again as tall as everybody else, and an
 ending. It takes about four minutes. A tutorial before it shows all moves on a control panel,
@@ -62,7 +62,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 | On screen | How |
 |---|---|
-| Fighters of 105 to 125 pixels, and a boss of nearly 190 with his stop sign. Lou has 216 frames, the others about 110 each | Actors with trimmed frames. A table says how long each one shows, and which one hits |
+| Fighters of 105 to 125 pixels, and a boss of nearly 190 with his stop sign. Lou has 215 frames, the others about 110 each | Actors with trimmed frames. A table says how long each one shows, and which one hits |
 | A night street that lights everybody: lamp, burning barrel, headlights, the windows of the train, and the colors of the shops one walks past | `dynlight.h` works out a palette for each person from the directions of their surfaces |
 | Cars, trash cans, the mailbox and the booth catch the same light | `NGLitCreate` and `NGLitFollow` for each of them, and `lit.h` gives light to as many as a frame has time for |
 | The pavement is lit too | `NGLitCreateFloor`: a palette for every 16 pixels, and two rows of them |
@@ -71,7 +71,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | A punch hits only people at the same depth and height | `NGActorVolumeOverlap` with the reach from the table of attacks |
 | The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetTargetScale`. The camera takes a step in the frames that have time for one |
 | Clouds, skyline, houses, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
-| Hundreds of colors in the background | `mode: highcolor`: the houses alone have 76 palettes with 680 different colors, and each 16x16 tile uses the one that suits it best |
+| 80 colors in the houses, 50 in the skyline, as many in the train | `mode: highcolor`: the houses have 60 palettes, and each 16x16 tile uses the one that suits it best. It could be 700 colors, but a street with few of them looks more like somebody has drawn it |
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
 | Taxis, vans, people on the other side, steam, neon, a newspaper, a rat | Actors that go around for ever. There are never more than 84 |
 | Impacts | Some frames of standstill, a flash of light, and slow motion for the big ones |
@@ -81,9 +81,9 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 ## The budget
 
-In a fight about one frame in nineteen comes late. With `PERF=1` it is one in 800, or one in
-thirteen seconds: the engine works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may
-take long when its neighbours do not. Nothing looks different, but what you do appears one frame
+In a fight about one frame in twenty comes late. With `PERF=1` it is one in 440, or one in seven
+seconds: the engine works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may take
+long when its neighbours do not. Nothing looks different, but what you do appears one frame
 (17 ms) later.
 
 A line of the picture can show 96 sprites, and when four people stand next to each other in
@@ -141,30 +141,36 @@ on all of them.
 
 The pictures are the work of [Retro Diffusion](https://retrodiffusion.ai), a model for pixel
 art. An older version of this demo had 3D models for people, and snapshots of their poses were
-what it began with. So angles and the places of hands were right from the start, and one drawing
-of each person as reference kept them the same person in all moves. Some moves are animations of
-the model, others single key poses. Sizes need a look: in some moves a person came out up to a
-sixth smaller than when he stands, and one only notices when he shrinks in the middle of a fight.
+what it began with. So angles and the places of hands were right from the start.
 
-`art/drawn/` has the 177 drawings that were kept, and `prompts.json` in there what was asked for
-each of them. `art/retro.py` asks again, or for something new. What comes back is no sprite yet.
-These scripts make one of it:
+A model leaves traces: speckles, detail everywhere, faces that change from picture to picture.
+[`art/STYLE.md`](art/STYLE.md) has the rules against that, and `art/check.py` measures those that
+can be measured. `make check` runs it. The most important one is that all poses of a person are on
+as few canvases as possible, 467 poses on 32 of them, with the first one as reference for the
+others. So everybody keeps the same face and the same clothes in all moves. Who only stands there
+is one drawing whose parts move by a pixel or two (`loops.py`), so nothing in it flickers.
+
+`art/drawn/` has the 72 drawings, `places.json` in there where the poses are, and `prompts.json`
+what was asked for each of them. `art/retro.py` asks again, or for something new. What comes back
+is no sprite yet. These scripts make one of it:
 
 | Script | Does |
 |---|---|
-| `drawings.py` | Cuts the figures out, and gives all pictures of a person the same 15 colors |
-| `pictures.py` | Which drawings a move is made of, how long each one shows, how it is turned, and what makes it as large as the others |
-| `cast.py` | Sheets and tables of the five characters. The Landlord also gets a turquoise suit: it was cream, and in the light of the fire he seemed to have no trousers on |
+| `drawings.py` | Cuts the figures out, gives all pictures of a person the same 15 colors, and takes speckles away |
+| `pictures.py` | Which drawings a move is made of, how long each one shows, and how it is turned |
+| `loops.py` | Breathing, swaying and struggling: loops made of the parts of one drawing |
+| `cast.py` | Sheets and tables of the five characters |
 | `sign.py` | The letters on the Landlord's stop sign, which no two drawings agreed about |
 | `grips.py` | Where Lou's hands are in every picture of a grip |
 | `light.py` | Guesses from place and brightness where each of the 15 colors faces, for `dynlight.h` |
-| `street.py` | Joins three drawings to one street, makes it night, and keeps signs and windows lit |
+| `street.py` | Joins three drawings to one street, with one set of colors for all of it |
 | `panel.py` | Puts the control panel of the tutorial together, with all buttons up and all of them down |
 | `letters.py` | The shapes of the large letters, pixel by pixel. Their colors are from a drawing |
 | `things.py`, `effects.py`, `lettering.py` | Everything else |
 
-Drawn by scripts are only the shadows, the letters, the ones on the stop sign, and the green plate
-on the lamp post. The model draws beautiful letters, but no two of them on the same pixel grid.
+Drawn by scripts are only the shadows, the steam, the letters, the ones on the stop sign, and the
+green plate on the lamp post. The mouths of people who get hit are drawn by hand: the model likes to
+let them smile. The model draws beautiful letters, but no two of them on the same pixel grid.
 `art/sound.py` makes the sounds from sine waves and noise. To change something:
 
 ```bash

@@ -7,7 +7,7 @@ last colors of a palette, which the light leaves alone.
 
 import numpy as np
 
-from drawings import find_colors, grown, parts, put, to_colors, turned, whole
+from drawings import find_colors, parts, put, to_colors, whole, without_specks
 from light import HEAD, SRC, facing, material
 from pixels import Palette, save, sheet
 
@@ -38,7 +38,8 @@ def flat(name, frames, columns=0, palette=None):
     """Frames with a palette of their own, or one that is there already"""
     colors = np.array(palette.colors[1:]) if palette else find_colors(frames, 15)
     palette = palette or Palette.of(name, colors)
-    save(name, sheet([to_colors(a, colors) for a in frames], columns), palette)
+    save(name, sheet([without_specks(to_colors(a, colors), colors, 40) for a in frames], columns),
+         palette)
     return palette
 
 
@@ -56,7 +57,7 @@ def lit(name, frames, glow=None, count=2):
     shine = np.array(find_colors(bright, count)) if count else colors[:0]
     cells = []
     for d, b, m in zip(dark, bright, masks):
-        px = to_colors(d, colors)
+        px = without_specks(to_colors(d, colors), colors, 40)
         if count:
             px[m] = to_colors(b, shine)[m] + len(colors)
         cells.append(px)
@@ -67,8 +68,8 @@ def lit(name, frames, glow=None, count=2):
 
 # === Vehicles. They drive to the right, and their wheels turn ===
 
-HUBS = {'cab': ((37, 54.5), (122.5, 54.5)), 'sedan': ((36.5, 54.5), (122.5, 54.5)),
-        'van': ((35.7, 84.7), (126.7, 84.7))}
+HUBS = {'cab': ((37, 54), (123, 54)), 'sedan': ((36, 54), (123, 54)),
+        'van': ((36, 85), (127, 85))}
 
 
 def vehicles():
@@ -81,10 +82,8 @@ def vehicles():
         frames = []
         for step in range(4):
             f = a.copy()
-            y, x = np.mgrid[0:a.shape[0], 0:a.shape[1]]
-            for cx, cy in hubs:
-                hub = np.hypot(x + 0.5 - cx, y + 0.5 - cy) < 8
-                f[hub] = turned(a, step * 45, (cx, cy))[hub]
+            for x, y in hubs:           # Quarter turns, so that no pixel changes its shape
+                f[y - 8:y + 8, x - 8:x + 8] = np.rot90(a[y - 8:y + 8, x - 8:x + 8], -step)
             frames.append(f)
         # Headlights and the sign on the roof
         front = lambda f: shining(f) & ((np.arange(160) > 142) | (np.arange(len(f))[:, None] < 13))
@@ -122,10 +121,7 @@ def furniture():
     for name, size in (('hydrant', (48, 64)), ('mailbox', (48, 80)), ('booth', (80, 160)),
                        ('sacks', (80, 64))):
         lit(name, [standing(whole(name)[0], size)])
-    # Not wider than three sprites and not higher than four: they stand where a line is full soon
-    cans = [grown(a, high, (40, 90), wide / high)
-            for a, wide, high in zip(whole('cans'), (.87, .87, .775), (.94, .94, .86))]
-    lit('can', [dimmed(standing(a, (64, 80)), (.8, .8, .84)) for a in cans])
+    lit('can', [dimmed(standing(a, (64, 80)), (.8, .8, .84)) for a in whole('cans')])
     lit('barrel', [standing(whole('barrel')[0], (48, 80))],
         lambda a: shining(a, (225, 105, 0), (256, 256, 96)), 3)
     # The lamp is wide at the top only. A piece is cut out of the post: one should see its light

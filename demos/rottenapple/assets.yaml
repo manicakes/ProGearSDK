@@ -16,10 +16,10 @@ visual_assets:
   - { name: shadow, source: assets/shadow.png, frame_size: [96, 16], palette: shadow, trim: true }
 
   # --- The city ---
-  - { name: block, source: assets/block.png, mode: highcolor, max_palettes: 76, dither: false }
-  - { name: lot, source: assets/lot.png, mode: highcolor, max_palettes: 26, dither: false }
-  - { name: train, source: assets/train.png, mode: highcolor, max_palettes: 14, dither: false }
-  - { name: skyline, source: assets/skyline.png, mode: highcolor, max_palettes: 16, dither: false }
+  - { name: block, source: assets/block.png, mode: highcolor, max_palettes: 60, dither: false }
+  - { name: lot, source: assets/lot.png, mode: highcolor, max_palettes: 16, dither: false }
+  - { name: train, source: assets/train.png, mode: highcolor, max_palettes: 12, dither: false }
+  - { name: skyline, source: assets/skyline.png, mode: highcolor, max_palettes: 12, dither: false }
   - { name: clouds, source: assets/clouds.png, palette: clouds }
   - { name: ground, source: assets/ground.png, palette: ground }
   - { name: neon, source: assets/neon.png, frame_size: [32, 64], palette: neon, trim: true }

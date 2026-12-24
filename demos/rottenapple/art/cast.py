@@ -8,11 +8,13 @@ from functools import lru_cache
 from multiprocessing import Pool
 
 import numpy as np
+from PIL import Image
 
 import drawings
 import sign
 from grips import GRIPS
 from light import HEAD, SRC, facing, material
+from loops import LOOPS, step
 from pictures import MOVES
 from pixels import ASSETS, PALETTES, Palette, image
 
@@ -25,69 +27,28 @@ SIZES = {'lou': ((208, 176), (104, 160)), 'razor': ((208, 176), (104, 160)),
          'slick': ((208, 176), (104, 160)), 'tank': ((224, 192), (112, 176)),
          'lord': ((384, 336), (192, 304))}
 
-# The hues of what everybody wears, and is lighter in some drawings than in others: from, to
-CLOTH = {'razor': (190, 225), 'slick': (345, 12), 'tank': (38, 52), 'lord': (270, 300)}
-
 # Colors that have to be there, however small the things are
 FIXED = {'lord': [(200, 24, 32), (156, 156, 168)]}
 
-# Red dots in the purple fur, and red hands
-FUR, SKIN = (0.55, 0.35, 0.62), (1.0, 0.62, 0.48)
-REPAIRS = {'lord_dazed': FUR, 'lord_bounce': SKIN, 'lord_stand': SKIN, 'lord_rise': SKIN}
 
-# Where the head of the boss hangs together with his vest
-HEADS = {('lord_rise', 0): (50, 88, 92, 119), ('lord_swung1', 0): (144, 124, 178, 160),
-         ('lord_swung2', 0): (90, 80, 121, 106), ('lord_swung3', 0): (74, 28, 92, 44),
-         ('lord_smash', 0): (116, 64, 150, 99), ('lord_raise', 3): (102, 54, 142, 90),
-         ('lord_raise', 4): (103, 55, 143, 91),
-         ('lord_raise', 5): (112, 62, 151, 98)}
-
-STANDS = ('walk', 'raise', 'smash', 'sweep', 'wind', 'stomp', 'hurt', 'dazed', 'laugh')
-
-
-def middle(a):
-    ys, xs = np.nonzero(a[..., 3])
-    return (xs.min() + xs.max() + 1) / 2, (ys.min() + ys.max() + 1) / 2
-
-
-def cloth(who, name):
-    """How light the cloth is in a file: the upper quarter of its pixels"""
-    lo, hi = CLOTH[who]
-    px = np.concatenate([p[p[..., 3] > 0][:, :3] for p in drawings.pictures(f'{who}_{name}')])
-    hue, value, strong = drawings.hue(px)
-    ours = strong & ((hue >= lo) & (hue <= hi) if lo < hi else (hue >= lo) | (hue <= hi))
-    return np.percentile(value[ours], 75) if ours.sum() > 100 else None
+@lru_cache(None)
+def canvas(name):
+    return np.array(Image.open(drawings.DRAWN / f'{name}.png').convert('RGBA'))
 
 
 @lru_cache(None)
-def gain(who, name):
-    """Some drawings are darker than the first one, and are made as light as that"""
-    if who not in CLOTH:
-        return 1.0
-    a, b = cloth(who, 'idle'), cloth(who, name)
-    return float(np.clip(a / b, 0.85, 1.45)) if a and b else 1.0
-
-
-@lru_cache(None)
-def drawing(who, name, number, angle, dx, dy, factor, wide, air):
+def drawing(who, name, number, angle=0, dx=0, dy=0, air=False):
     """A drawing in the frame of its character, in all of its colors"""
     size, origin = SIZES[who]
-    x, y, _, _ = drawings.places()[f'{who}_{name}']
-    a = drawings.pictures(f'{who}_{name}')[number]
-    if f'{who}_{name}' in REPAIRS:
-        a = drawings.repaired(a, REPAIRS[f'{who}_{name}'])
-    if who == 'lord':
-        a = drawings.new_suit(a, HEADS.get((f'{who}_{name}', number)), name in STANDS)
-    a = drawings.lighter(a, gain(who, name))
-    if angle == 180:                    # On its canvas: it may be too tall for the frame
-        a, angle = a[::-1, ::-1], 0
-    a = drawings.put(a, size, x + dx, y + dy)
-    if who == 'lou':
-        a = drawings.smooth_cloth(a)
-    if factor != 1 or wide != 1:
-        a = drawings.grown(a, factor, origin, wide)
-    if angle:
-        a = drawings.turned(a, angle, middle(a))
+    loop = f'{who}_{name}' in LOOPS
+    file, x, y, w, h, to_x, to_y = drawings.places()[f'{who}_{name}:{0 if loop else number}']
+    a = np.rot90(canvas(file)[y:y + h, x:x + w], -angle // 90)
+    # A quarter turn is around the middle
+    to_x += (w - a.shape[1]) // 2 + dx
+    to_y += (h - a.shape[0]) // 2 + dy
+    a = drawings.put(a, size, to_x, to_y)
+    if loop:
+        a = step(a, f'{who}_{name}', number)
     if not air:                         # On its feet, or whatever is the lowest
         low = np.nonzero(a[..., 3].any(1))[0][-1]
         a = drawings.put(a, size, 0, origin[1] + FLOOR - low)
@@ -101,7 +62,7 @@ def frames(who):
         for i, r in enumerate(runs):
             for k, (source, number, c) in enumerate(r):
                 out.append((name, i, k, drawing(who, source, number, c['angle'], c['x'], c['y'],
-                                                c['size'], c['wide'], c['air'])))
+                                                c['air'])))
     return out
 
 
@@ -116,6 +77,8 @@ def grip(who, name, i, k, a):
         at = [xs < xs.min() + 14, xs < xs.min() + 14, ys < ys.min() + 14, ys > ys.max() - 14,
               xs < xs.min() + 14][i]
         ys, xs = ys[at], xs[at]
+    if name == 'drop':                  # Around the belly, so that the head is between his knees
+        return round(float(xs.mean())) - ox, oy - round(ys.min() + 0.62 * float(np.ptp(ys)))
     return round(float(xs.mean())) - ox, oy - round(float(ys.mean()))
 
 
@@ -161,8 +124,9 @@ def make_one(who):
     colors = drawings.find_colors(plain, 15 - len(fixed))
     colors = np.array(sorted([*map(tuple, colors), *fixed], key=lambda c: drawings.lab(c)[..., 0]))
     red = colors.tolist().index(list(fixed[0])) if fixed else None
-    cells = [drawings.to_colors(a, colors, () if s or red is None else (red,))
-             for a, s in zip(rgba, found)]
+    cells = [drawings.without_specks(
+        drawings.to_colors(a, colors, () if s or red is None else (red,)), colors, 30)
+        for a, s in zip(rgba, found)]
     left = []                           # What has a sign, for looking to the left
     if who == 'lord':
         paint = sign.Paint(colors, red)

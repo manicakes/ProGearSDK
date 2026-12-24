@@ -1,15 +1,14 @@
 """
 street.py - Ninth Avenue: houses, sky, train and pavement
 
-The drawings show parts of the street by day. This joins them behind the pillars of the elevated
-line and lets the night fall: everything gets dark and blue, and pools of light surround whatever
-shines, in its own color.
+Three drawings show parts of the street at night, with the light that falls out of its shops. This
+joins them behind the pillars of the elevated line, and gives them one set of colors.
 """
 
 import numpy as np
 from PIL import Image
 
-from drawings import DRAWN, find_colors, spread, to_colors
+from drawings import DRAWN, find_colors, spread, to_colors, without_specks
 from pixels import ASSETS, Palette, save
 
 HOUSES = 992                            # The rest of the street is the lot at the river
@@ -22,139 +21,103 @@ def load(name):
     return np.array(Image.open(DRAWN / f'{name}.png').convert('RGBA'))
 
 
-def picture(a, name):
+def picture(a, name, count=0):
+    """For the high color mode. It looks calmer with one set of colors for all of it"""
     out = a.astype(np.uint8)
     out[out[..., 3] < 128] = 0
+    if count:
+        colors = find_colors([out], count)
+        n = to_colors(out, colors)
+        out[..., :3] = np.vstack([[0, 0, 0], colors])[without_specks(n, colors, 25)]
     Image.fromarray(out).save(ASSETS / f'{name}.png', optimize=True)
 
 
 # === The houses ===
 
-def without_sky(a, color, below=()):
-    """The light sky away, from the top on, and what is seen of it below the rails"""
-    near = abs(a[..., :3].astype(int) - np.array(color)).sum(-1) < 60
+SKY = (34, 25, 61)
+
+
+def without_sky(a, below=0):
+    """The sky away, from the top on. Below the rails too, as far down as this line"""
+    near = abs(a[..., :3].astype(int) - SKY).sum(-1) < 9
+    seeds = [(0, x) for x in range(a.shape[1])]
+    if below:
+        near[below:] = False
+        seeds += [(y, x) for y in range(RAILS, below) for x in range(116, a.shape[1])]
     out = a.copy()
-    out[spread(near, [(0, x) for x in range(a.shape[1])] + list(below))] = 0
-    solid = out[..., 3] > 0
-    rim = solid & ~(np.roll(solid, 1, 0) & np.roll(solid, -1, 0) & np.roll(solid, 1, 1) &
-                    np.roll(solid, -1, 1))
-    c = out.astype(int)
-    out[rim & (c[..., 2] > c[..., 0] + 40) & (c[..., 2] > 120)] = 0
+    out[spread(near, seeds)] = 0
     return out
 
 
-def as_colored(band, like):
-    """Moves the colors of a strip to those of another one"""
-    s, t = band[..., 3] > 0, like[..., 3] > 0
+def like(band, other):
+    """Moves the colors of a piece to those of another one"""
+    s, t = band[..., 3] > 0, other[..., 3] > 0
     out = band.astype(float)
     for k in range(3):
-        a, b = out[..., k][s], like[..., k][t]
+        a, b = out[..., k][s], other[..., k][t].astype(float)
         out[..., k] = np.clip((out[..., k] - a.mean()) / a.std() * b.std() + b.mean(), 0, 255)
     out[..., 3] = band[..., 3]
     return out.astype(np.uint8)
 
 
+# Light of other colors than the drawing has: x, y, to x, y, and from dark to bright
+COLD = (14, 18, 40), (40, 92, 124), (96, 176, 196), (206, 246, 244)
+GREEN = (10, 26, 30), (24, 92, 64), (76, 168, 100), (214, 240, 190)
+RED = (30, 12, 28), (132, 28, 44), (214, 60, 60), (252, 200, 160)
+PINK = (40, 14, 48), (150, 34, 104), (240, 84, 156), (255, 190, 220)
+TINTS = [((297, 98, 347, 150), COLD), ((19, 98, 53, 122), GREEN), ((66, 111, 107, 122), RED),
+         ((224, 98, 254, 111), PINK)]
+
+
+def tinted(a):
+    """Not every shop has the same lamps"""
+    out = a.copy()
+    for (x0, y0, x1, y1), ramp in TINTS:
+        part = out[y0:y1, x0:x1]
+        c = part[..., :3].astype(int)
+        warm = c[..., 0] > c[..., 2] * 1.12
+        light = (c * (.35, .45, .2)).sum(-1)
+        for k in range(3):
+            part[..., k][warm] = np.interp(light, (20, 90, 160, 235), [r[k] for r in ramp])[warm]
+    return out
+
+
+PILLARS = (8, 20), (106, 116), (198, 208), (287, 297), (396, 407), (490, 502)
+
+
+def iron(a, other):
+    """The rails and their pillars are green everywhere"""
+    a[RAILS:100] = like(a[RAILS:100], other[80:90, 320:380])
+    for x0, x1 in PILLARS:
+        a[100:150, x0:x1] = like(a[100:150, x0:x1], other[100:150, 8:17])
+    return a
+
+
 def joined():
     """Three drawings that meet behind pillars, below one railway"""
-    day = (147, 205, 233)
-    a = without_sky(load('street_a'), day)
-    b = load('street_b')
-    c = without_sky(load('street_c'), (147, 210, 243),
-                    [(y, x) for y in range(86, 140) for x in range(116, 512)])
+    b = without_sky(load('street_b'))
+    a = tinted(iron(without_sky(load('street_a')), b))
+    c = without_sky(load('street_c'), 104)
     out = np.zeros((HEIGHT, LENGTH, 4), np.uint8)
     out[:, :494] = a[:, :494]
     out[:, 494:986] = b[:, 8:500]
     out[:, 986:] = c[:, 116:116 + LENGTH - 986]
-    girder = b[80:90, 20:480]
-    out[RAILS:100, :494] = as_colored(a[RAILS:100, :494], girder)
     out[66:RAILS, 986:] = 0
-    deck = as_colored(a[RAILS:100, 20:470], girder)
-    out[RAILS:100, 986:] = np.concatenate([deck, deck], 1)[:, 60:60 + LENGTH - 986]
+    deck = a[RAILS:98, 20:470]
+    out[RAILS:98, 986:] = np.concatenate([deck, deck], 1)[:, 60:60 + LENGTH - 986]
+    out[98:100, 986:] = (10, 9, 14, 255)
+    out[100:152, 1152:1166] = b[100:152, 4:18]  # One more pillar in front
     out[152:160] = np.tile(a[152:160, 100:228], (1, 11, 1))[:, :LENGTH]
-    hole = out[147:152, :, 3] == 0
-    out[147:152][hole] = a[147:152, 300:301].repeat(LENGTH, 1)[hole]
-    # The sky behind the billboard and the wreck
-    x, y = np.arange(LENGTH), np.arange(HEIGHT)[:, None]
-    light = abs(out[..., :3].astype(int) - (150, 210, 240)).sum(-1) < 90
-    out[light & (y < 112) & ((x > 400) & (x < 496) | (x > 986))] = 0
     return out
 
 
-WARM, PINK, CYAN = (1.0, .66, .28), (.95, .25, .6), (.2, .7, .95)
-GREEN, GOLD = (.35, .95, .45), (1.05, .8, .3)
-
-# x, y, radius and color
-LAMPS = [
-    # Deli, 418, pawn shop, bar, laundry, TV repairs, and the billboard of the Landlord
-    (40, 104, 30, GREEN), (34, 128, 34, WARM), (88, 104, 26, WARM), (80, 130, 36, WARM),
-    (157, 104, 52, GOLD), (150, 128, 44, WARM), (239, 104, 44, PINK), (232, 124, 40, WARM),
-    (320, 104, 38, CYAN), (322, 132, 44, CYAN), (371, 104, 30, WARM), (375, 130, 30, PINK),
-    (33, 60, 20, WARM), (98, 60, 20, WARM), (340, 60, 20, WARM), (373, 60, 20, WARM),
-    (448, 30, 56, (.75, .7, .6)), (448, 70, 40, (.3, .28, .2)),
-    # Hotel, pizza, arcade, keys, liquors
-    (549, 102, 60, (1.0, .25, .35)), (549, 140, 44, (.6, .15, .25)), (652, 100, 46, WARM),
-    (652, 132, 44, WARM), (747, 104, 56, (.25, .65, 1.0)), (747, 134, 54, (.45, .4, 1.0)),
-    (837, 106, 36, (1.0, .5, .2)), (925, 104, 60, (1.0, .4, .25)), (925, 134, 58, (1.0, .65, .25)),
-    # The lot: somebody made a fire
-    (1040, 140, 46, (1.1, .5, .15)), (1150, 96, 50, (.35, .7, .8)), (1260, 96, 50, (.9, .5, .2)),
-    (1100, 128, 34, PINK), (1220, 128, 34, CYAN),
-]
-LAMPS += [(x, y, r, (.9, .6, .3)) for x, y, r in (
-    (618, 40, 24), (676, 40, 26), (795, 40, 24), (845, 42, 22), (871, 40, 24), (912, 48, 20),
-    (967, 49, 20), (871, 70, 22), (842, 70, 18))]
-
-# What shines by itself: letters and windows, from x, y to x, y, and how light it is by day
-GLOWS = [
-    ((24, 99, 54, 111), (150, 255, 170), 150, 0), ((76, 99, 99, 111), (255, 220, 140), 150, 0),
-    ((121, 98, 194, 112), (255, 200, 80), 150, 0), ((225, 98, 253, 111), (255, 130, 200), 150, 0),
-    ((299, 98, 341, 111), (130, 240, 255), 150, 0), ((362, 98, 384, 111), (255, 200, 130), 150, 0),
-    ((22, 52, 40, 68), (255, 215, 120), 190, 60), ((90, 52, 105, 70), (255, 215, 120), 190, 60),
-    ((332, 50, 348, 70), (255, 215, 120), 190, 60), ((364, 50, 380, 70), (255, 215, 120), 190, 60),
-]
-# These rooms are lit
-ROOMS = [((18, 120, 52, 147), (1.5, 1.25, .8)), ((66, 120, 108, 147), (1.5, 1.25, .8)),
-         ((212, 115, 254, 140), (1.45, 1.0, .9)), ((295, 124, 350, 147), (1.1, 1.45, 1.6))]
-# The windows of the houses in the middle, which shine as they are
-WINDOWS = [(596, 24, 692, 54), (788, 32, 803, 50), (838, 32, 853, 50), (864, 32, 879, 50),
-           (840, 60, 853, 78), (864, 60, 879, 78), (902, 38, 922, 60), (958, 38, 976, 60)]
-
-
-def night(a):
-    h, w = a.shape[:2]
-    y, x = np.mgrid[0:h, 0:w]
-    rgb = a[..., :3].astype(float)
-    # The drawing in the middle was dark already, but not as dark
-    ramp = np.clip((x - 488) / 12, 0, 1) * (1 - np.clip((x - 980) / 12, 0, 1))
-    light = (np.array((.36, .36, .60)) * (1 - ramp)[..., None] +
-             np.array((.46, .44, .66)) * ramp[..., None])
-    for cx, cy, r, color in LAMPS:
-        near = np.clip(1 - np.hypot(x - cx, (y - cy) * 1.15) / r, 0, 1)**1.5
-        light = light + near[..., None] * np.array(color)
-    gray = rgb.mean(-1, keepdims=True)
-    out = (gray + (rgb - gray) * 1.12) * np.clip(light, 0, 1.3)
-
-    top, low = rgb.max(-1), rgb.min(-1)
-    for (x0, y0, x1, y1), color, least, strong in GLOWS:
-        shines = np.zeros((h, w), bool)
-        part = np.s_[y0:y1, x0:x1]
-        shines[part] = (top[part] > least) & ((top - low)[part] >= strong)
-        out[shines] = rgb[shines] / 255 * np.array(color) * 1.08
-    own = np.zeros((h, w), bool)
-    for x0, y0, x1, y1 in WINDOWS:
-        own[y0:y1, x0:x1] = True
-    own &= (rgb[..., 0] > rgb[..., 2] * 1.1) & (top > 165) & (rgb[..., 1] > rgb[..., 0] * 0.62)
-    own[86:148, 498:984] = (top > 185)[86:148, 498:984]
-    out[own] = rgb[own] * 1.04
-    for (x0, y0, x1, y1), color in ROOMS:
-        out[y0:y1, x0:x1] *= np.array(color)
-    return np.dstack([np.clip(out, 0, 255), a[..., 3]])
-
-
 def houses():
-    a = night(joined())
+    a = joined()
+    colors = find_colors([a], 80)
+    a[..., :3] = np.vstack([[0, 0, 0], colors])[to_colors(a, colors)]
     # Nothing shines through below the rails
     low = a[RAILS + 2:]
-    low[low[..., 3] < 128] = (17, 14, 36, 255)
+    low[:, :HOUSES][low[:, :HOUSES, 3] < 128] = (17, 14, 36, 255)
     picture(a[:, :HOUSES], 'block')
     # From the rails on. Nothing is above them, and a row of empty tiles costs as many sprites
     # as any other, on the lines where the train passes
@@ -194,14 +157,15 @@ def sky():
     dark[keep] = rgb[keep]
     a[..., :3] = dark
     # The rails hide what is further down, and a line of the picture can not have many sprites
-    picture(a[:112], 'skyline')
+    picture(a[:112], 'skyline', 48)
 
 
-def flat(name, a, colors=None, count=15):
+def flat(name, a, colors=None, count=15, clean=True):
     """A picture with one palette of its own"""
-    colors = find_colors([a], count) if colors is None else colors
+    colors = np.array(find_colors([a], count) if colors is None else colors)
     p = Palette.of(name, colors)
-    save(name, to_colors(a, np.array(colors)), p)
+    n = to_colors(a, colors)
+    save(name, without_specks(n, colors) if clean else n, p)
     return p
 
 
@@ -236,7 +200,9 @@ def train():
         glow = np.maximum(glow, np.roll(lit, r, 0) * (1 - r / 9))
     warm = 1 + 0.55 * glow[..., None] * ~lit[..., None]
     rgb[:] = np.clip(rgb * warm, 0, 255)
-    picture(np.roll(out, -7, 0), 'train')  # 40 lines high, from its roof to its wheels
+    out = np.roll(out, -7, 0)           # 40 lines high, from its roof to its wheels
+    out[40:] = 0
+    picture(out, 'train', 48)
 
 
 # === The pavement. The game lights it, so there is no light in it, and the colors are bright ===
@@ -276,7 +242,7 @@ def ground():
                             seam(b[:, -o:], a[:, :o])], 1)
     h, w = whole.shape[:2]
     whole = np.dstack([whole, np.full((h, w), 255)]).astype(np.uint8)
-    p = flat('ground', whole)
+    p = flat('ground', whole, clean=False)  # Concrete has a grain
     wide, length = w // 16, 160
     data = ',\n'.join(','.join(str(y * wide + x % wide + 1) for x in range(length))
                       for y in range(6))
