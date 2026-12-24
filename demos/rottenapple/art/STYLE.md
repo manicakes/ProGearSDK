@@ -11,12 +11,13 @@ are the rules that keep it out of this game. `check.py` measures those that can 
 | Scribbles where there should be writing | One piece of graffiti for a block, and it is a word. Signs are words |
 | Shapes in windows that are no things | Few things that one can name: three washing machines, two guitars |
 | Specks: pixels of a color that no neighbor has | Clusters. A lone pixel is a light in an eye, and nothing else. The pavement is the exception: concrete has a grain, and without it one sees the steps of the light |
-| Light that fades softly, and hundreds of shades of it | Light in steps with an edge, from one set of colors for the whole street |
+| Light that fades softly, and hundreds of shades of it | Light in steps with an edge, from one set of colors for all shops and one for all walls |
+| Everything equally bright | One thing at a time: the shops and their signs shine, the houses above them are dark, and people stand out from both |
 | A person who looks different in every move | All poses of a person on as few canvases as possible, drawn in one go |
 | The same smile in every picture | A face shows what happens: who is hit shouts, who is held grits their teeth |
 | Faces, buckles and folds that change in every picture of a loop | A loop is one drawing whose parts move by whole pixels (`loops.py`) |
 | Pixels of different sizes | A drawing is made in the size that it has in the game. Nothing gets resized, and only turned by quarters |
-| Gray or blue pixels around a figure | The outline is dark everywhere |
+| White, gray or blue pixels around a figure | The outline is dark everywhere, and nothing is left of the background that the drawing had |
 
 ## How to ask for a drawing
 

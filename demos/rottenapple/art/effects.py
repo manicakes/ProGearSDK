@@ -4,7 +4,7 @@ effects.py - Impacts, dust, fire, steam, food and neon signs
 
 import numpy as np
 
-from drawings import find_colors, to_colors, whole, without_specks
+from drawings import find_colors, spread, to_colors, whole, without_specks
 from pixels import Palette, save, sheet
 from things import dimmed, flat, standing
 
@@ -53,18 +53,67 @@ def wave():
     flat('wave', [*frames, last])
 
 
+HOTEL = '''
+##....## .######. ######## ######## ##......
+##....## ######## ######## ######## ##......
+##....## ##....## ...##... ##...... ##......
+##....## ##....## ...##... ##...... ##......
+######## ##....## ...##... ######.. ##......
+######## ##....## ...##... ######.. ##......
+##....## ##....## ...##... ##...... ##......
+##....## ##....## ...##... ##...... ##......
+##....## ######## ...##... ######## ########
+##....## .######. ...##... ######## ########
+'''
+# Dark edge, steel, panel, glow, and the tube with its bright side
+HOTEL_COLORS = [(12, 8, 26), (70, 74, 98), (28, 18, 48), (118, 24, 92), (246, 78, 160),
+                (255, 196, 228)]
+
+
+def hotel():
+    """A sign that hangs at a wall: letters below each other, on a dark panel"""
+    px = np.zeros((64, 32), int)
+    px[1:63, 8:24] = 1
+    px[2:62, 9:23] = 2
+    px[3:61, 10:22] = 3
+    tube = np.zeros(px.shape, bool)
+    rows = [r.split() for r in HOTEL.split('\n') if r]
+    for i in range(5):
+        tube[5 + 11 * i:15 + 11 * i, 12:20] = [[c == '#' for c in r[i]] for r in rows]
+    near = tube.copy()
+    for axis in (0, 1):
+        near |= np.roll(tube, 1, axis) | np.roll(tube, -1, axis)
+    px[near] = 4
+    px[tube] = 5
+    px[tube & ~(np.roll(tube, 1, 0) & np.roll(tube, 1, 1))] = 6
+    return px
+
+
+def without_rim(a):
+    """These drawings had a white background, and some of it is left around them"""
+    c = a[..., :3].astype(int)
+    white = (a[..., 3] == 0) | ((c.min(-1) > 200) & (np.ptp(c, -1) < 45))
+    out = a.copy()
+    out[spread(white, [(0, x) for x in range(a.shape[1])])] = 0
+    return out
+
+
 def neon():
     """Four signs. When one fails it has the second palette"""
-    a = whole('neon')[0]
+    a = without_rim(whole('neon')[0])
     frames = []
-    for x0, x1 in ((16, 36), (63, 84), (108, 135), (161, 179)):
+    for x0, x1 in ((63, 84), (108, 135), (161, 179)):
         f = np.zeros((64, 32, 4), np.uint8)
         part = a[:, x0:x1]
         at = (32 - part.shape[1]) // 2
         f[:, at:at + part.shape[1]] = part
         frames.append(f)
-    colors = np.array(find_colors(frames, 15))
-    save('neon', sheet([to_colors(f, colors) for f in frames]), Palette.of('neon', colors))
+    n = len(HOTEL_COLORS)
+    others = find_colors(frames, 15 - n)
+    colors = np.array([*HOTEL_COLORS, *others], float)
+    cells = [to_colors(f, np.array(others)) for f in frames]
+    save('neon', sheet([hotel(), *(np.where(c > 0, c + n, 0) for c in cells)]),
+         Palette.of('neon', colors))
     gray = colors.mean(1, keepdims=True)
     Palette.of('neon_off', np.clip((colors * 0.4 + gray * 0.6) * np.array((.30, .26, .42)), 0, 255))
 

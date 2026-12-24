@@ -2,7 +2,7 @@
 street.py - Ninth Avenue: houses, sky, train and pavement
 
 Three drawings show parts of the street at night, with the light that falls out of its shops. This
-joins them behind the pillars of the elevated line, and gives them one set of colors.
+joins them behind the pillars of the elevated line, and makes the houses above it dark.
 """
 
 import numpy as np
@@ -111,10 +111,35 @@ def joined():
     return out
 
 
+BILLBOARD = 402, 34, 494, 73
+WALLS = 40                              # Colors above the railway, and in the rest of the street
+SHOPS = 64
+
+
+def unlit(a):
+    """The walls above the railway. Not the windows with somebody at home, and the billboard"""
+    c = a[..., :3].astype(int)
+    out = (c[..., 0] <= 200) | (c[..., 1] <= 140) | (c[..., 0] - c[..., 2] <= 70)
+    x0, y0, x1, y1 = BILLBOARD
+    out[y0:y1, x0:x1] = False
+    out[RAILS:] = False
+    return out & (a[..., 3] > 0)
+
+
+def night(colors):
+    """The shops are what one should look at, so the houses above them are dark, and a little blue
+    from the sky. A curve and not a factor, or nobody would see the bricks any more"""
+    return 255 * (np.array(colors) / 255)**1.3 * (.62, .60, .80)
+
+
 def houses():
     a = joined()
-    colors = find_colors([a], 80)
-    a[..., :3] = np.vstack([[0, 0, 0], colors])[to_colors(a, colors)]
+    dark = unlit(a)
+    for where, count in ((dark, WALLS), (~dark, SHOPS)):
+        part = a * where[..., None]
+        colors = find_colors([part], count)
+        n = to_colors(part, colors)[where]
+        a[where, :3] = np.vstack([[0, 0, 0], night(colors) if count == WALLS else colors])[n]
     # Nothing shines through below the rails
     low = a[RAILS + 2:]
     low[:, :HOUSES][low[:, :HOUSES, 3] < 128] = (17, 14, 36, 255)
@@ -127,7 +152,7 @@ def houses():
 # === The sky ===
 
 MOON = (253, 26, 16)                    # Middle and radius in the drawing
-MOON_X, MOON_Y = 352, 76                # Where it can be seen above the houses
+MOON_X, MOON_Y = 352, 62                # Where it can be seen above the houses
 
 
 def low_moon(a):
@@ -136,12 +161,27 @@ def low_moon(a):
     x, y, r = MOON
     out = a.copy()
     v, u = np.mgrid[0:a.shape[0], 0:a.shape[1]]
-    old = np.hypot(u - x, v - y) < r + 1.5
-    out[old] = np.roll(a, 48, 1)[old]
-    new = np.hypot(u - MOON_X, v - MOON_Y) < r + 1.5
-    light = a[..., :3].astype(int).sum(-1) > 150    # Towers are darker than the sky
+    light = a[..., :3].astype(int).sum(-1)
+    # Where it was, each line gets the sky that is left and right of it. Not the spire before it
+    old = (np.hypot(u - x, v - y) < r + 2) & ((light > 250) | (v < y + r - 3))
+    for row in np.flatnonzero(old.any(1)):
+        xs = np.flatnonzero(old[row])
+        out[row, xs] = a[row, np.where(xs < x, x - r - 4, x + r + 4)]
+    # The towers have a dark edge, and the sky ends at the first one in each column. Lit windows
+    # and light walls further down are no sky, or the moon would shine through the towers
+    open_sky = np.logical_and.accumulate((light > 150) | (v < MOON_Y - r - 2), 0)
+    # Notches in a roof would be bright now, so those of up to four pixels are closed
+    roof = open_sky.sum(0)
+    near = [np.roll(roof, k) for k in range(-2, 3)]
+    low = np.min(near, 0)
+    level = np.max([np.roll(low, k) for k in range(-2, 3)], 0)
+    far = np.hypot(u - MOON_X, v - MOON_Y)
+    out[open_sky & (v >= level) & (far < r + 2)] = (8, 6, 28, 255)
+    open_sky &= v < level
+
     moon = np.roll(a, (MOON_Y - y, MOON_X - x), (0, 1))
-    put_there = new & light & (moon[..., :3].astype(int).sum(-1) > 420)
+    clean = moon[..., 0] > 220          # At its edge are pixels that are half old sky
+    put_there = open_sky & ((far < r - 4) | (far < r + 1.5) & clean)
     out[put_there] = moon[put_there]
     return out
 

@@ -71,7 +71,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | A punch hits only people at the same depth and height | `NGActorVolumeOverlap` with the reach from the table of attacks |
 | The camera steps back when a fight spreads out, for a piledriver, and for the boss | Hardware shrinking, `NGCameraSetTargetScale`. The camera takes a step in the frames that have time for one |
 | Clouds, skyline, houses, elevated line, train | `NGParallax`. The far ones do not follow the zoom |
-| 80 colors in the houses, 50 in the skyline, as many in the train | `mode: highcolor`: the houses have 60 palettes, and each 16x16 tile uses the one that suits it best. It could be 700 colors, but a street with few of them looks more like somebody has drawn it |
+| 64 colors in the shops, 40 in the dark houses above them, 50 in the skyline, as many in the train | `mode: highcolor`: the houses have 60 palettes, and each 16x16 tile uses the one that suits it best. It could be 700 colors, but a street with few of them looks more like somebody has drawn it |
 | The train shakes the street: cans hop, pigeons fly up, windows light the fighters | `NGCameraShake` on the beat of the wheels |
 | Taxis, vans, people on the other side, steam, neon, a newspaper, a rat | Actors that go around for ever. There are never more than 84 |
 | Impacts | Some frames of standstill, a flash of light, and slow motion for the big ones |
@@ -163,15 +163,15 @@ is no sprite yet. These scripts make one of it:
 | `sign.py` | The letters on the Landlord's stop sign, which no two drawings agreed about |
 | `grips.py` | Where Lou's hands are in every picture of a grip |
 | `light.py` | Guesses from place and brightness where each of the 15 colors faces, for `dynlight.h` |
-| `street.py` | Joins three drawings to one street, with one set of colors for all of it |
+| `street.py` | Joins three drawings to one street, and makes the houses above the railway dark, except for their windows |
 | `panel.py` | Puts the control panel of the tutorial together, with all buttons up and all of them down |
 | `letters.py` | The shapes of the large letters, pixel by pixel. Their colors are from a drawing |
 | `things.py`, `effects.py`, `lettering.py` | Everything else |
 
-Drawn by scripts are only the shadows, the steam, the letters, the ones on the stop sign, and the
-green plate on the lamp post. The mouths of people who get hit are drawn by hand: the model likes to
-let them smile. The model draws beautiful letters, but no two of them on the same pixel grid.
-`art/sound.py` makes the sounds from sine waves and noise. To change something:
+Drawn by scripts are only the shadows, the steam, the letters, the ones on the stop sign, the neon
+sign of the hotel, and the green plate on the lamp post. The mouths of people who get hit are drawn
+by hand: the model likes to let them smile. The model draws beautiful letters, but no two of them on
+the same pixel grid. `art/sound.py` makes the sounds from sine waves and noise. To change something:
 
 ```bash
 pip install numpy pillow pyyaml

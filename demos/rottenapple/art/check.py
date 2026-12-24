@@ -9,7 +9,8 @@ check.py - Looks for what gives generated pictures away (see STYLE.md)
 
 Specks are pixels whose color none of their eight neighbors has. The ones that count are those that
 stand out from all of them. What flickers is, in a loop, the part of a figure that is another color
-in the next picture, after the two have been laid over each other as well as possible.
+in the next picture, after the two have been laid over each other as well as possible. A white rim
+is what is left of a white background around a figure.
 """
 
 import sys
@@ -24,16 +25,20 @@ AROUND = [(y, x) for y in (-1, 0, 1) for x in (-1, 0, 1) if (y, x) != (0, 0)]
 STANDS_OUT = 24                         # In lightness, of 255
 
 # Name: percent of specks, and number of colors. Everything has 15 for a palette of the console,
-# and what is made of many palettes has one set of colors for all of it. The pavement is meant to
-# have a grain
+# and what is made of many palettes has a set of colors: the train and the sky one each, the street
+# one for its shops and one for the dark walls above them. The pavement is meant to have a grain
 LIMITS = {
     'lou': (0.6, 15), 'razor': (0.8, 15), 'slick': (0.8, 15), 'tank': (0.5, 15), 'lord': (0.6, 15),
-    'block': (1.6, 80), 'lot': (1.6, 80), 'ground': (6.5, 15), 'train': (1.0, 48),
+    'block': (1.6, 105), 'lot': (1.6, 80), 'ground': (6.5, 15), 'train': (1.0, 48),
     'skyline': (1.0, 48), 'clouds': (0.6, 15),
     'cab': (1.0, 15), 'sedan': (1.0, 15), 'van': (1.0, 15), 'can': (1.5, 15), 'booth': (1.5, 15),
     'hydrant': (1.0, 15), 'mailbox': (1.0, 15), 'sacks': (1.5, 15), 'barrel': (1.0, 15),
-    'steam': (0.6, 15), 'walker_a': (1.5, 15), 'walker_b': (1.5, 15), 'walker_c': (1.5, 15),
+    'steam': (0.6, 15), 'neon': (2.5, 15), 'walker_a': (1.5, 15), 'walker_b': (1.5, 15), 'walker_c': (1.5, 15),
 }
+
+# Percent of an edge that may be white: some sneakers are. Not for pictures without a background
+RIM = 2.0
+FULL = ('block', 'lot', 'ground', 'train', 'skyline', 'clouds')
 
 # Name: frame size, where the loop begins, how many pictures, and percent that may change
 LOOPS = {
@@ -84,6 +89,16 @@ def flicker(p, width, height, first, count):
     return 100 * total / count
 
 
+def white_rim(a, p):
+    """Percent of the pixels at the edge of a figure that are white or light gray"""
+    solid = p >= 0
+    edge = np.zeros(p.shape, bool)
+    for y, x in ((0, 1), (1, 0), (0, -1), (-1, 0)):
+        edge |= solid & (moved(p, y, x, -1) < 0)
+    white = (a[..., :3].min(-1) > 195) & (np.ptp(a[..., :3], -1) < 45)
+    return 100 * (edge & white).sum() / edge.sum()
+
+
 def problems(verbose=False):
     bad = []
     for name, (most, colors) in LIMITS.items():
@@ -95,6 +110,12 @@ def problems(verbose=False):
             bad.append(f'{name}: {found:.2f}% of it are specks, more than {most}')
         if number > colors:
             bad.append(f'{name}: {number} colors, more than {colors}')
+        if name not in FULL:
+            found = white_rim(a, p)
+            if verbose:
+                print(f'{"":10} {found:5.2f}% of its edge is white (of {RIM})')
+            if found > RIM:
+                bad.append(f'{name}: {found:.1f}% of its edge is white, more than {RIM}')
         if name in LOOPS:
             *loop, most = LOOPS[name]
             found = flicker(p, *loop)
