@@ -320,7 +320,7 @@ static void look_at_fight(void) {
     s16 spread = (s16)(high - low);
     u16 scale = NG_CAM_SCALE_100;
     if (boss)
-        scale = ZOOM_FAR; /* All of him, and his sign */
+        scale = ZOOM_FAR; /* All of him, and his cane */
     else if (spread > 180)
         scale = ZOOM_FIGHT;
     /* No nervous changes */

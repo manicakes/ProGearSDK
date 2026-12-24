@@ -120,10 +120,6 @@ typedef struct {
     s16 low; /* The lowest pixel, below the feet */
 } FramePoint;
 
-/* The sign of the boss has text on it. This is what its picture is when he looks to the
- * left, or 0 */
-extern const u16 lord_left[];
-
 extern const FrameRun lou_runs[];
 extern const FramePoint lou_points[];
 extern const NGDynLightMaterial lou_material;

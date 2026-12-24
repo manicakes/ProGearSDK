@@ -133,7 +133,6 @@ def make():
     flat('fire', whole('fire'))
     steam()
     flat('food', [standing(a, (32, 32)) for a in whole('food')])
-    flat('sign', [whole('stop')[0]])
     neon()
     shadows()
 

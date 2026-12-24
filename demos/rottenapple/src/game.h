@@ -84,7 +84,6 @@ static inline s16 Distance(s16 a, s16 b) {
  * GROUND_TOP on. See NGSceneSetGround() */
 #define GROUND_TOP 228
 #define Z_SHADOW   2
-#define Z_FLOOR    3
 #define Z_STREET   10
 #define Z_EFFECT   235
 

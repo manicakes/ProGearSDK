@@ -4,7 +4,7 @@ A beat 'em up in the New York of the eighties. Lou is the super of number 418, N
 Avenue. The new landlord wants everybody out by tonight and has sent his boys to ask, so
 Lou takes out the garbage.
 
-![The title, a piledriver, Tank swung around by his feet, and the Landlord with his stop sign](screenshots.png)
+![The title, a piledriver, Tank swung around by his feet, and the Landlord with his cane](screenshots.png)
 
 One street with three fights, a boss more than half again as tall as everybody else, and an
 ending. It takes about four minutes. A tutorial before it shows all moves on a control panel,
@@ -62,7 +62,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 
 | On screen | How |
 |---|---|
-| Fighters of 105 to 125 pixels, and a boss of nearly 190 with his stop sign. Lou has 215 frames, the others about 110 each | Actors with trimmed frames. A table says how long each one shows, and which one hits |
+| Fighters of 105 to 125 pixels, and a boss of nearly 190 with a cane. Lou has 215 frames, the others about 110 each | Actors with trimmed frames. A table says how long each one shows, and which one hits |
 | A night street that lights everybody: lamp, burning barrel, headlights, the windows of the train, and the colors of the shops one walks past | `dynlight.h` works out a palette for each person from the directions of their surfaces |
 | Cars, trash cans, the mailbox and the booth catch the same light | `NGLitCreate` and `NGLitFollow` for each of them, and `lit.h` gives light to as many as a frame has time for |
 | The pavement is lit too | `NGLitCreateFloor`: a palette for every 16 pixels, and two rows of them |
@@ -146,7 +146,7 @@ what it began with. So angles and the places of hands were right from the start.
 A model leaves traces: speckles, detail everywhere, faces that change from picture to picture.
 [`art/STYLE.md`](art/STYLE.md) has the rules against that, and `art/check.py` measures those that
 can be measured. `make check` runs it. The most important one is that all poses of a person are on
-as few canvases as possible, 565 poses on 46 of them, with the first one as reference for the
+as few canvases as possible, 564 poses on 47 of them, with the first one as reference for the
 others. So everybody keeps the same face and the same clothes in all moves. Breathing, swaying and
 struggling are loops of eight pictures that were made from one clean drawing, so their details stay.
 
@@ -159,7 +159,6 @@ is no sprite yet. These scripts make one of it:
 | `drawings.py` | Cuts the figures out, gives all pictures of a person the same 15 colors, and takes speckles away |
 | `pictures.py` | Which drawings a move is made of, how long each one shows, and how it is turned |
 | `cast.py` | Sheets and tables of the five characters |
-| `sign.py` | The letters on the Landlord's stop sign, which no two drawings agreed about |
 | `grips.py` | Where Lou's hands are in every picture of a grip |
 | `light.py` | Guesses from place and brightness where each of the 15 colors faces, for `dynlight.h` |
 | `street.py` | Joins three drawings to one street, and makes the houses above the railway dark, except for their windows |
@@ -167,10 +166,12 @@ is no sprite yet. These scripts make one of it:
 | `letters.py` | The shapes of the large letters, pixel by pixel. Their colors are from a drawing |
 | `things.py`, `effects.py`, `lettering.py` | Everything else |
 
-Drawn by scripts are only the shadows, the steam, the letters, the ones on the stop sign, the neon
-sign of the hotel, and the green plate on the lamp post. The mouths of people who get hit are drawn
-by hand: the model likes to let them smile. So are the windows of the first houses, whose glass had
-the color of the wall. The model draws beautiful letters, but no two of them on the same pixel grid.
+Drawn by scripts are only the shadows, the steam, the letters, the neon sign of the hotel, and the
+green plate on the lamp post. The mouths of people who get hit are drawn by hand: the model likes to
+let them smile. So are the windows of the first houses, whose glass had the color of the wall. The
+Landlord had a stop sign at first, and `prompts.json` still asks for it on five of his canvases. A
+script has put the cane in its place. The model draws beautiful letters, but no two of them on the
+same pixel grid.
 `art/sound.py` makes the sounds from sine waves and noise. To change something:
 
 ```bash

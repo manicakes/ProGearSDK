@@ -280,11 +280,7 @@ void FighterDraw(Fighter *f) {
         return;
     NGActorSetVisible(f->actor, f->visible);
     next_picture(f);
-    u16 picture = FighterPicture(f);
-    /* The boss carries a sign with text, which would be mirrored when he looks to the left */
-    if (f->kind == KIND_LORD && f->left && lord_left[picture])
-        picture = lord_left[picture];
-    NGActorSetFrame(f->actor, picture);
+    NGActorSetFrame(f->actor, FighterPicture(f));
     NGActorSetDepthBias(f->actor, f->in_front);
     place(f);
 }

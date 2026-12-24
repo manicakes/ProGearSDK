@@ -11,7 +11,6 @@ import numpy as np
 from PIL import Image
 
 import drawings
-import sign
 from grips import GRIPS
 from light import HEAD, SRC, facing, material
 from pictures import MOVES
@@ -26,8 +25,8 @@ SIZES = {'lou': ((208, 176), (104, 160)), 'razor': ((208, 176), (104, 160)),
          'slick': ((208, 176), (104, 160)), 'tank': ((224, 192), (112, 176)),
          'lord': ((384, 336), (192, 304))}
 
-# Colors that have to be there, however small the things are
-FIXED = {'lord': [(200, 24, 32), (156, 156, 168)]}
+# Colors that have to be there, however small the things are: the black of the cane
+FIXED = {'lord': [(66, 49, 82)]}
 
 
 @lru_cache(None)
@@ -37,28 +36,34 @@ def canvas(name):
 
 @lru_cache(None)
 def drawing(who, name, number, angle=0, dx=0, dy=0, air=False):
-    """A drawing in the frame of its character, in all of its colors"""
+    """A drawing in the frame of its character, in all of its colors, and only the body of it"""
     size, origin = SIZES[who]
-    file, x, y, w, h, to_x, to_y = drawings.places()[f'{who}_{name}:{number}']
-    a = np.rot90(canvas(file)[y:y + h, x:x + w], -angle // 90)
-    # A quarter turn is around the middle
-    to_x += (w - a.shape[1]) // 2 + dx
-    to_y += (h - a.shape[0]) // 2 + dy
-    a = drawings.put(a, size, to_x, to_y)
+    file, x, y, w, h, to_x, to_y, *out = drawings.places()[f'{who}_{name}:{number}']
+    a = canvas(file)[y:y + h, x:x + w]
+    left, top, right, bottom = out or (0, 0, 0, 0)
+    body = np.zeros_like(a)
+    body[top:h - bottom, left:w - right] = a[top:h - bottom, left:w - right]
+    # A quarter turn is around the middle of the body, so there is as much on both sides of it
+    wide, high = max(left, right), max(top, bottom)
+    room = ((high - top, high - bottom), (wide - left, wide - right), (0, 0))
+    a, body = (np.rot90(np.pad(p, room), -angle // 90) for p in (a, body))
+    to_x += left - wide + (w - left - right + 2 * wide - a.shape[1]) // 2 + dx
+    to_y += top - high + (h - top - bottom + 2 * high - a.shape[0]) // 2 + dy
+    a, body = (drawings.put(p, size, to_x, to_y) for p in (a, body))
     if not air:                         # On its feet, or whatever is the lowest
-        low = np.nonzero(a[..., 3].any(1))[0][-1]
-        a = drawings.put(a, size, 0, origin[1] + FLOOR - low)
-    return a
+        down = origin[1] + FLOOR - np.nonzero(a[..., 3].any(1))[0][-1]
+        a, body = (drawings.put(p, size, 0, down) for p in (a, body))
+    return a, body
 
 
 def frames(who):
-    """All pictures in order: the move, its frame, the number in the run, and the pixels"""
+    """All pictures in order: the move, its frame, the number in the run, the pixels, the body"""
     out = []
     for name, _, runs in MOVES[who]:
         for i, r in enumerate(runs):
             for k, (source, number, c) in enumerate(r):
-                out.append((name, i, k, drawing(who, source, number, c['angle'], c['x'], c['y'],
-                                                c['air'])))
+                out.append((name, i, k, *drawing(who, source, number, c['angle'], c['x'], c['y'],
+                                                 c['air'])))
     return out
 
 
@@ -111,30 +116,14 @@ def make_one(who):
     size, origin = SIZES[who]
     pictures = frames(who)
     fixed = FIXED.get(who, [])
-    rgba = [a for _, _, _, a in pictures]
-    if who == 'lord':                   # The signs are painted anew, so that one can read them
-        found = [sign.find(a) for a in rgba]
-        plain = [a if s is None else sign.without(a, s) for a, s in zip(rgba, found)]
-    else:
-        found, plain = [None] * len(rgba), rgba
-    colors = drawings.find_colors(plain, 15 - len(fixed))
+    rgba = [a for *_, a, _ in pictures]
+    colors = drawings.find_colors(rgba, 15 - len(fixed))
     colors = np.array(sorted([*map(tuple, colors), *fixed], key=lambda c: drawings.lab(c)[..., 0]))
-    red = colors.tolist().index(list(fixed[0])) if fixed else None
-    cells = [drawings.without_specks(
-        drawings.to_colors(a, colors, () if s or red is None else (red,)), colors, 30)
-        for a, s in zip(rgba, found)]
-    left = []                           # What has a sign, for looking to the left
-    if who == 'lord':
-        paint = sign.Paint(colors, red)
-        for n, s in enumerate(found):
-            if s:
-                left.append(n)
-                cells.append(paint(cells[n], s, True))
-                cells[n] = paint(cells[n], s, False)
+    cells = [drawings.without_specks(drawings.to_colors(a, colors), colors, 30) for a in rgba]
     points, low = [], []
-    for (name, i, k, a), px in zip(pictures, cells):
-        points.append(grip(who, name, i, k, a))
-        low.append(int(np.nonzero(px.any(1))[0][-1]) - origin[1])
+    for (name, i, k, _, body), px in zip(pictures, cells):
+        points.append(grip(who, name, i, k, body))
+        low.append(int(np.nonzero(body[..., 3].any(1))[0][-1]) - origin[1])
         wide = np.nonzero(px.any(0))[0]
         if wide[-1] - wide[0] >= WIDEST:
             print(f'    {who} {name}{i}.{k} is {wide[-1] - wide[0] + 1} pixels wide')
@@ -145,7 +134,7 @@ def make_one(who):
         sheet[y:y + size[1], x:x + size[0]] = px
     p = Palette.of(who, colors)
     image(sheet, p).save(ASSETS / f'{who}.png', optimize=True)
-    out = dict(palette=p, facing=facing(cells, colors, 6), points=points, low=low, left=left)
+    out = dict(palette=p, facing=facing(cells, colors, 6), points=points, low=low)
     if who in OTHERS:
         out['other'] = Palette.of(who + '2', other(colors, OTHERS[who]))
     print(f'    {who}: {len(cells)} pictures')
@@ -182,9 +171,7 @@ def tables(results):
           '    u8 ticks; /* How long each of them is shown */', '} FrameRun;', '',
           '/* A point of a picture, from the feet: x to the front, y up. What holds or is held */',
           'typedef struct {', '    s16 x, y;', '    s16 low; /* The lowest pixel, below the feet */',
-          '} FramePoint;', '',
-          '/* The sign of the boss has text on it. This is what its picture is when he looks to the',
-          ' * left, or 0 */', 'extern const u16 lord_left[];', '']
+          '} FramePoint;', '']
     c = [HEAD, '#include "cast_data.h"', '', '#include <progear_assets.h>', '']
     for who in CODE:
         d = results[who]
@@ -198,10 +185,6 @@ def tables(results):
         if 'other' in d:
             h.append(f'extern const NGDynLightMaterial {who}2_material;')
             c.append(material(d['other'], d['facing'], f'{who}2_material'))
-    count, left = len(results['lord']['points']), results['lord']['left']
-    c += ['const u16 lord_left[] = {',
-          *rows([str(count + left.index(n)) if n in left else '0' for n in range(count)], 16),
-          '};', '']
     h += ['', '#endif', '/* clang-format on */', '']
     c += ['/* clang-format on */', '']
     SRC.mkdir(exist_ok=True)

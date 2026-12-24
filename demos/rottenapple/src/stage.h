@@ -13,7 +13,7 @@ void StageInit(void);
 void StageReset(void);
 /** The way down the street. Returns 1 when the lot at the river is reached. */
 u8 StageUpdateStreet(void);
-/** Trash cans, food, the sign. Always. */
+/** Trash cans and food. Always. */
 void StageUpdateThings(void);
 /** The boss comes with the train. Returns 1 when he is there. */
 u8 StageUpdateArrival(void);

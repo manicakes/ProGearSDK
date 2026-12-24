@@ -4,7 +4,9 @@ drawings.py - From the drawings to clean pictures with 15 colors
 The drawings in drawn/ come from Retro Diffusion (see retro.py). Most files hold one or more
 pictures of the same size, and drawn/places.json has that size. Fighters are on canvases with as
 many of them as fit, so that all were drawn in one go and look alike. For those it says where each
-picture is, and where it goes in the frame of its character: file, x, y, width, height, x, y.
+picture is, and where it goes in the frame of its character: file, x, y, width, height, x, y. If
+somebody holds something that sticks out, four more numbers say how far it does that to the left, at
+the top, to the right and at the bottom: turns and grips are about the body.
 """
 
 import json
@@ -103,33 +105,6 @@ def put(a, size, x, y):
     return out
 
 
-# === Turning. Three times twice as large with clean diagonals, and then the nearest pixel ===
-
-def twice(a):
-    p = np.pad(a, ((1, 1), (1, 1), (0, 0)), mode='edge').astype(np.int32)
-    code = (p[..., 0] << 24) ^ (p[..., 1] << 16) ^ (p[..., 2] << 8) ^ p[..., 3]
-    e, up, down = code[1:-1, 1:-1], code[:-2, 1:-1], code[2:, 1:-1]
-    left, right = code[1:-1, :-2], code[1:-1, 2:]
-    pup, pdown, pleft, pright = p[:-2, 1:-1], p[2:, 1:-1], p[1:-1, :-2], p[1:-1, 2:]
-    pe = p[1:-1, 1:-1]
-    del e
-    out = np.repeat(np.repeat(pe, 2, 0), 2, 1)
-
-    def corner(y, x, s, t, pick, other_s, other_t):
-        take = (s == t) & (s != other_s) & (t != other_t)
-        out[y::2, x::2][take] = pick[take]
-
-    corner(0, 0, left, up, pleft, down, right)
-    corner(0, 1, up, right, pright, left, down)
-    corner(1, 0, down, left, pleft, right, up)
-    corner(1, 1, right, down, pright, up, left)
-    return out.astype(np.uint8)
-
-
-def enlarge(a):
-    return twice(twice(twice(a)))
-
-
 # === Colors ===
 
 def lab(c):
@@ -166,12 +141,11 @@ def find_colors(frames, count=15, rare=0.62):
     return out[np.argsort(lab(out)[:, 0])]
 
 
-def to_colors(a, colors, never=()):
+def to_colors(a, colors):
     """Numbers of colors from 1, and 0 where nothing is"""
     solid = a[..., 3] > 0
     c, back = np.unique(a[solid][:, :3], axis=0, return_inverse=True)
     far = ((lab(c)[:, None] - lab(colors)[None])**2).sum(-1)
-    far[:, list(never)] = np.inf
     near = far.argmin(1) + 1
     out = np.zeros(a.shape[:2], np.int32)
     out[solid] = near[back.reshape(-1)]

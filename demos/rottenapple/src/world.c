@@ -179,7 +179,7 @@ void WorldFlash(fixed x, fixed y, u8 r, u8 g, u8 b) {
 
 #define LAMPS    4
 #define LAMP_Y   233
-#define BARREL_Y 238
+#define BARREL_Y (WALK_TOP - 1) /* Nobody can go there: fire and steam are behind everybody */
 #define STEAM_Y  239
 #define STEAMS   4
 /* Of the lamp, from its foot */
@@ -195,7 +195,7 @@ typedef struct {
 
 static const Spot lamps[LAMPS] = {{250, LAMP_Y}, {800, LAMP_Y}, {1370, LAMP_Y}, {1930, LAMP_Y}};
 static const Spot barrels[2] = {{905, BARREL_Y}, {1660, BARREL_Y}};
-/* Where the pavement has a grate, behind everybody */
+/* Where the pavement has a grate */
 static const Spot steams[STEAMS] = {
     {170, STEAM_Y}, {750, STEAM_Y}, {1162, STEAM_Y}, {1742, STEAM_Y}};
 
@@ -233,6 +233,7 @@ static void create_spots(void) {
         create_prop(&NGVisualAsset_fire, 24, 61, barrels[0].x, (s16)(barrels[0].y - FIRE_Y));
     NGActorSetZ(fire_actor, NGSceneGroundZ(BARREL_Y) + 1);
     steam_actor = create_prop(&NGVisualAsset_steam, 32, 95, steams[0].x, steams[0].y);
+    NGActorSetZ(steam_actor, NGSceneGroundZ(BARREL_Y));
     lamp_now = barrel_now = steam_now = 0;
 }
 
@@ -253,7 +254,6 @@ static void update_spots(void) {
     if (i != steam_now) {
         steam_now = i;
         NGActorSetPos(steam_actor, FIX(steams[i].x), FIX(steams[i].y));
-        NGActorSetZ(steam_actor, NGSceneGroundZ(steams[i].y));
     }
 }
 

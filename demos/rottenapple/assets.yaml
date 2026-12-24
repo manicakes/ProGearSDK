@@ -57,7 +57,6 @@ visual_assets:
   - { name: sacks, source: assets/sacks.png, palette: sacks }
   - { name: post, source: assets/post.png, palette: lamp, frame_size: [48, 112], trim: true }
   - { name: lamp, source: assets/lamp.png, palette: lamp, frame_size: [96, 48], trim: true }
-  - { name: sign, source: assets/sign.png, frame_size: [128, 48], palette: sign, trim: true }
   - { name: food, source: assets/food.png, frame_size: [32, 32], palette: food, trim: true }
 
   # --- Effects ---
@@ -130,7 +129,7 @@ sound_effects:
   - { name: broken, source: assets/broken.wav }
   - { name: danger, source: assets/danger.wav }
   - { name: clank, source: assets/clank.wav }
-  - { name: sign, source: assets/sign.wav }
+  - { name: cane, source: assets/cane.wav }
   - { name: ugh, source: assets/ugh.wav }
   - { name: oof, source: assets/oof.wav }
   - { name: hya, source: assets/hya.wav }
