@@ -29,7 +29,7 @@ STANDS_OUT = 24                         # In lightness, of 255
 # one for its shops and one for the dark walls above them. The pavement is meant to have a grain
 LIMITS = {
     'lou': (0.6, 15), 'razor': (0.8, 15), 'slick': (0.8, 15), 'tank': (0.5, 15), 'lord': (0.6, 15),
-    'block': (1.6, 105), 'lot': (1.6, 80), 'ground': (6.5, 15), 'train': (1.0, 48),
+    'block': (1.6, 115), 'lot': (1.6, 80), 'ground': (6.5, 15), 'train': (1.0, 48),
     'skyline': (1.0, 48), 'clouds': (0.6, 15),
     'cab': (1.0, 15), 'sedan': (1.0, 15), 'van': (1.0, 15), 'can': (1.5, 15), 'booth': (1.5, 15),
     'hydrant': (1.0, 15), 'mailbox': (1.0, 15), 'sacks': (1.5, 15), 'barrel': (1.0, 15),

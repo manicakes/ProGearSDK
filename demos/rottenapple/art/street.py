@@ -112,7 +112,7 @@ def joined():
 
 
 BILLBOARD = 402, 34, 494, 73
-WALLS = 40                              # Colors above the railway, and in the rest of the street
+WALLS = 48                              # Colors above the railway, and in the rest of the street
 SHOPS = 64
 
 
