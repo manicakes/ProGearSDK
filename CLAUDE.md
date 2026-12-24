@@ -148,7 +148,8 @@ an arcade board; extend it when a test needs more of the real one.
 
 ### Dynamic Light
 
-`dynlight.h` works out one palette in the light of up to four lamps, which takes 10 to 40 lines.
+`dynlight.h` works out one palette in the light of all lamps that reach it. There can be eight, and
+with up to four in reach that takes 10 to 40 lines.
 `lit.c` decides at the end of a frame who gets one, by the lines that are left
 (`_NGEngineLinesToDeadline`), turns, priorities, and whether a light that reaches the thing has
 changed. Games register actors and tilemap floors once and only move them and the lights.

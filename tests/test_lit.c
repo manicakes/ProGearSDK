@@ -487,7 +487,13 @@ static void test_level(void) {
         ASSERT_EQ(half >= 20 && half <= 23, 1, "half way: 9/16 of it");
     }
     NGDynLightSetPoint(&world, 1, 5, 5, 60, 3, 0, 31, 0);
-    ASSERT_EQ(NGDynLightLevelAt(&world, 9000, 0), NG_DYNLIGHT_LEVEL(7, 5, 31), "from everywhere");
+    ASSERT_EQ(NGDynLightLevelAt(&world, 9000, 0), NG_DYNLIGHT_LEVEL(6, 4, 31),
+              "from everywhere, and too bright: less of all colors");
+    NGDynLightWorldInit(&world, 1, 1, 1);
+    for (u8 l = 0; l < NG_DYNLIGHT_MAX; l++)
+        NGDynLightSetPoint(&world, l, 50, 50, 9, 2, 1, 0, 100);
+    ASSERT_EQ(NGDynLightLevelAt(&world, 50, 50),
+              NG_DYNLIGHT_LEVEL(1 + 2 * NG_DYNLIGHT_MAX, 1 + NG_DYNLIGHT_MAX, 1), "all of them");
     /* Rows are the same as single points */
     NGDynLightWorldInit(&world, 1, 2, 3);
     static const s16 steps[] = {1, 7, 16, 48, 256};
@@ -510,7 +516,7 @@ static void test_level(void) {
     NGDynLightWorld other;
     NGDynLightWorldInit(&other, 1, 1, 1);
     ASSERT_EQ(NGDynLightLevelAt(&other, 0, 0), NG_DYNLIGHT_LEVEL(1, 1, 1), "another world");
-    ASSERT_EQ(NGDynLightLevelAt(&world, 0, 0), NG_DYNLIGHT_LEVEL(7, 5, 31), "and the first again");
+    ASSERT_EQ(NGDynLightLevelAt(&world, 0, 0), NG_DYNLIGHT_LEVEL(6, 4, 31), "and the first again");
 
     static const NGColor some[NG_PAL_SIZE] = {0, NG_RGB(31, 16, 8), NG_RGB(1, 2, 3)};
     NGDynLightPrepped m;
@@ -541,6 +547,12 @@ static u8 floor_is_right(s16 y0, s16 y1, u8 brightest) {
             u16 r = (u16)NG_MIN(level >> 10, brightest);
             u8 slot = (u8)((zone + 50 * zones.count) % zones.count + (row ? zones.count : 0));
             if (NGColorGetRed(colors_of[zones.base_pal + slot][1]) != (31 * r) >> 5)
+                return 0;
+            /* All of these lights are red more than anything else, and have to stay so */
+            u16 green = (level >> 5) & 31;
+            if (r < level >> 10)
+                green = (u16)(green * r / (level >> 10));
+            if (abs(NGColorGetGreen(colors_of[zones.base_pal + slot][1]) - ((31 * green) >> 5)) > 1)
                 return 0;
         }
     }

@@ -226,7 +226,7 @@ static void test_speed(void) {
         NGDynLightSetPoint(&world, i, (s16)(90 + i * 20), 60, 40, 24, 16, 8, 200);
     NGDynLightLevelAt(&world, 100, 100);
     u16 row[22];
-    RT_TIME("22 flat places, four lights", 40000, NGDynLightLevelRow(&world, 0, 100, 16, 22, row));
+    RT_TIME("22 flat places, four lights", 33000, NGDynLightLevelRow(&world, 0, 100, 16, 22, row));
     NGDynLightPrepped flat;
     NGDynLightPrepMaterial(&stone, &flat);
     level = NGDynLightLevelAt(&world, 100, 100);
@@ -234,7 +234,7 @@ static void test_speed(void) {
     for (u8 i = 1; i < 4; i++)
         NGDynLightSetEnabled(&world, i, 0);
     NGDynLightLevelAt(&world, 100, 100);
-    RT_TIME("22 flat places, one light", 15000, NGDynLightLevelRow(&world, 0, 100, 16, 22, row));
+    RT_TIME("22 flat places, one light", 12000, NGDynLightLevelRow(&world, 0, 100, 16, 22, row));
     RT_CHECK(level);
 
     /* The frame with things that have nothing to do, against one without them */

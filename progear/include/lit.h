@@ -163,7 +163,8 @@ void NGLitFlash(NGLitHandle lit, const NGColor colors[NG_PAL_SIZE], u8 frames);
 NGLitHandle NGLitCreateFloor(const NGDynLightWorld *world, NGTilemapHandle tilemap,
                              const NGColor colors[NG_PAL_SIZE], s16 upper_y, s16 lower_y);
 
-/** The most light that a floor takes, 0..31. Less than 31 keeps its texture visible. */
+/** The most light that a floor takes, 0..31, in the same color. Less than 31 keeps its texture
+ * visible. */
 void NGLitSetBrightest(NGLitHandle floor, u8 level);
 /** @} */
 

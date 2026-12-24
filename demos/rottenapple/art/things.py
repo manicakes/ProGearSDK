@@ -117,6 +117,16 @@ def with_street_sign(a):
     return out
 
 
+def in_sodium_light(px):
+    """The street lamps of the 80s were not white, but amber"""
+    dark, amber, bright = (168, 78, 20), (255, 160, 44), (255, 214, 104)
+    grey = px[:, :3].mean(1)
+    px = px.copy()
+    for k in range(3):
+        px[:, k] = np.interp(grey, (130, 208, 236), (dark[k], amber[k], bright[k]))
+    return px
+
+
 def furniture():
     for name, size in (('hydrant', (48, 64)), ('mailbox', (48, 80)), ('booth', (80, 160)),
                        ('sacks', (80, 64))):
@@ -130,7 +140,7 @@ def furniture():
     a = put(a, (96, 160), 0, 158 - np.nonzero(a[..., 3].any(1))[0][-1] - 1)
     a = with_street_sign(a)
     night, bulb = dimmed(a, (.72, .70, .92)), shining(a)
-    night[bulb] = a[bulb]
+    night[bulb] = in_sodium_light(a[bulb])
     a = night
     colors = find_colors([a], 15)
     p = Palette.of('lamp', colors)

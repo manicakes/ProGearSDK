@@ -275,7 +275,7 @@ def ground():
     for p in (a, b):
         rgb = p[..., :3].astype(float)
         mean = rgb[30:].mean((0, 1))
-        both.append(np.clip(rgb * (np.array((172, 170, 172)) / mean), 0, 255))
+        both.append(np.clip(rgb * (np.array((204, 202, 204)) / mean), 0, 255))
     a, b = both
     o = OVERLAP
     whole = np.concatenate([a[:, o:-o], seam(a[:, -o:], b[:, :o]), b[:, o:-o],

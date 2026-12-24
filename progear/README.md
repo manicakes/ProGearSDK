@@ -370,7 +370,9 @@ Move the lights and the actors, the rest happens by itself. A palette with 15 co
 12 of a frame's 264 lines in the light of one lamp and 40 in that of four, so `lit.h` gives
 each frame as many as it has time for: those whose turn it is, which are in the picture, and
 which a light has changed for. `NGLitSetBudget()` sets how much time that may be at least and
-at most. Floors are flat, so a place on them takes only a quarter of that or less.
+at most. Floors are flat, so a place on them takes less than a third of that, and where
+lights add up to too much there, they get weaker but keep their color. There can be eight lights.
+One that is out of reach costs next to nothing, so all lamps of a street can shine all the time.
 
 `dynlight.h` below it has the lights and materials, and works out one palette at a
 time. A material says for each color of a palette in which direction it faces. The asset

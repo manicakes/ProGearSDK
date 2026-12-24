@@ -11,7 +11,7 @@
  * Assets compiled with `mode: normal_lit` (diffuse PNG + normal-map PNG) in
  * progear_assets.py cluster pixels in 6D (albedo + surface normal) space into
  * up to 15 palette buckets. At runtime, NGDynLight evaluates Blinn-Phong
- * diffuse + specular shading for up to 4 dynamic 3D point/directional lights
+ * diffuse + specular shading for up to 8 dynamic 3D point/directional lights
  * across those 15 buckets (~2 scanlines per lit material on 68000) and commits
  * the lit palette atomically via NGPalQueueSet() during VBlank.
  *
@@ -35,8 +35,9 @@
  * @{
  */
 
-/** Maximum simultaneous dynamic lights per world */
-#define NG_DYNLIGHT_MAX 4
+/** Maximum simultaneous dynamic lights per world. One that does not reach a thing costs it next to
+ * nothing, so the lamps of a whole street can stay where they are */
+#define NG_DYNLIGHT_MAX 8
 
 /** Maximum active normal-mapped palette buckets per material (indices 1..15) */
 #define NG_DYNLIGHT_BUCKETS 15
@@ -254,6 +255,8 @@ void NGDynLightApplyPreppedFlipped(const NGDynLightWorld *world, const NGDynLigh
  * What is left of a light is (1 - d^2 / radius^2)^2, with the distance d in the picture:
  * neither the z of the light nor the direction that it comes from matters here. A light
  * reaches at least 33 and at most 720 pixels.
+ *
+ * Where lights add up to more than 31, all three colors get less, so amber stays amber.
  *
  * @return The light, see NG_DYNLIGHT_LEVEL()
  */

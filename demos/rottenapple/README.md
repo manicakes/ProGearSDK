@@ -63,7 +63,7 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | On screen | How |
 |---|---|
 | Fighters of 105 to 125 pixels, and a boss of nearly 190 with a cane. Lou has 215 frames, the others about 110 each | Actors with trimmed frames. A table says how long each one shows, and which one hits |
-| A night street that lights everybody: lamp, burning barrel, headlights, the windows of the train, and the colors of the shops one walks past | `dynlight.h` works out a palette for each person from the directions of their surfaces |
+| A night street that lights everybody: street lamps in the amber of the 80s, a burning barrel, headlights, the windows of the train, and the colors of the shops one walks past | `dynlight.h` works out a palette for each person from the directions of their surfaces |
 | Cars, trash cans, the mailbox and the booth catch the same light | `NGLitCreate` and `NGLitFollow` for each of them, and `lit.h` gives light to as many as a frame has time for |
 | The pavement is lit too | `NGLitCreateFloor`: a palette for every 16 pixels, and two rows of them |
 | Jumps, throws, and cans that hop | `NGActorSetElevation` lifts the picture, and a shadow from `NGActorAttachShadow` stays on the street |

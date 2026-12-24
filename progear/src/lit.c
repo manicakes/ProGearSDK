@@ -699,10 +699,17 @@ static u8 slot_of(s16 zone, u8 count) {
 }
 
 static u16 not_brighter(u16 level, u8 most) {
-    u16 r = (u16)NG_MIN(level >> 10, most);
-    u16 green = (u16)NG_MIN((level >> 5) & 31, most);
-    u16 b = (u16)NG_MIN(level & 31, most);
-    return NG_DYNLIGHT_LEVEL(r, green, b);
+    u16 r = level >> 10, green = (level >> 5) & 31, b = level & 31;
+    u16 strongest = r > green ? r : green;
+    if (b > strongest)
+        strongest = b;
+    if (strongest <= most)
+        return level;
+    u16 part, rest;
+    NG_DIVU16(((u32)most << 16) + strongest - 1, strongest, part, rest);
+    (void)rest;
+    return NG_DYNLIGHT_LEVEL((u16)(NGMulu16(r, part) >> 16), (u16)(NGMulu16(green, part) >> 16),
+                             (u16)(NGMulu16(b, part) >> 16));
 }
 
 /* Zones beside each other. Returns 0 if there is no room for more colors in this frame */

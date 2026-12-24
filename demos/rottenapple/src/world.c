@@ -6,9 +6,9 @@
 
 /* Ninth Avenue. The houses are far away and move at half the speed of the pavement, and
  * so does everything that belongs to them: trains, neon signs, people on the other side.
- * It is dark, and four lights move through the scene and change the colors of everybody, of what
- * stands and drives there, and of the pavement: a street lamp, a burning barrel, headlights, and
- * the shops behind them or the windows of a train. */
+ * It is dark, and lights change the colors of everybody, of what stands and drives there, and of
+ * the pavement: the street lamps, a burning barrel, headlights, and the shops behind them or the
+ * windows of a train. */
 
 #include "world.h"
 #include "foes.h"
@@ -16,12 +16,14 @@
 #include "things_data.h"
 
 /* The pavement has its own. It takes a few frames to get to all places of it, so nothing may
- * change faster than that: when the lamp fails, or one window of the train comes after the
- * other, one sees it on people */
+ * change faster than that: headlights, heavy blows and one window of the train after the other
+ * are only seen on people */
 NGDynLightWorld world_light;
 static NGDynLightWorld ground_light;
 
-enum { LIGHT_LAMP, LIGHT_FIRE, LIGHT_HOUSES, LIGHT_CAR };
+#define LAMPS 4
+
+enum { LIGHT_LAMPS, LIGHT_FIRE = LAMPS, LIGHT_HOUSES, LIGHT_CAR, LIGHT_FLASH };
 
 /* From the back to the front, in the background... */
 enum {
@@ -155,13 +157,17 @@ static void create_layers(void) {
 #define AMBIENT_R 13
 #define AMBIENT_G 12
 #define AMBIENT_B 20
-#define GROUND_R  7
-#define GROUND_G  6
-#define GROUND_B  12
+#define GROUND_R  6
+#define GROUND_G  5
+#define GROUND_B  10
 
-#define LAMP_R 30
-#define LAMP_G 25
-#define LAMP_B 14
+/* High-pressure sodium, about 2100 K: in the 80s most of New York had this amber at night */
+#define LAMP_R 31
+#define LAMP_G 19
+#define LAMP_B 4
+/* Of the pool of light on the pavement */
+#define POOL_Y      236
+#define POOL_RADIUS 100
 
 static u8 flash_frames, flash_r, flash_g, flash_b;
 static s16 flash_x, flash_y;
@@ -177,14 +183,11 @@ void WorldFlash(fixed x, fixed y, u8 r, u8 g, u8 b) {
 
 /* === Street lamps, the barrel, steam: a few actors that wait where the camera is === */
 
-#define LAMPS    4
 #define LAMP_Y   233
 #define BARREL_Y (WALK_TOP - 1) /* Nobody can go there: fire and steam are behind everybody */
 #define STEAM_Y  239
 #define STEAMS   4
-/* Of the lamp, from its foot */
-#define BULB_X 52
-#define BULB_Y 134
+#define BULB_X   52 /* Of the lamp, from its foot */
 /* The fire stands in the opening of the barrel, just behind its front edge */
 #define FIRE_Y     60
 #define NEAR_SPOTS 2
@@ -482,12 +485,10 @@ static void update_cars(s16 moved) {
         }
         if (c->lane) {
             NGDynLightSetPoint(&world_light, LIGHT_CAR, (s16)(x + 95), 200, 40, 31, 29, 18, 150);
-            NGDynLightSetPoint(&ground_light, LIGHT_CAR, (s16)(x + 95), 200, 0, 31, 29, 18, 256);
             headlights = 1;
         }
     }
     NGDynLightSetEnabled(&world_light, LIGHT_CAR, headlights);
-    NGDynLightSetEnabled(&ground_light, LIGHT_CAR, headlights);
 }
 
 /* === People on the other side === */
@@ -717,7 +718,7 @@ static void create_ground(void) {
     NGTilemapAddToScene(ground, 0, FIX(208), Z_GROUND);
     NGDynLightWorldInit(&ground_light, GROUND_R, GROUND_G, GROUND_B);
     NGLitHandle lit = NGLitCreateFloor(&ground_light, ground, NGPal_ground, 236, 266);
-    NGLitSetBrightest(lit, 26); /* Brighter than this one does not see the cracks */
+    NGLitSetBrightest(lit, 30); /* Brighter than this one does not see the cracks */
 }
 
 /* Behind everybody there is always a shop, and its signs have a color. On the way from one to the
@@ -750,37 +751,33 @@ static void light_from_shops(void) {
     u8 blue = (u8)(a->b + (NGMuls16((s16)(b->b - a->b), t) >> 5));
     NGDynLightSetPoint(&world_light, LIGHT_HOUSES, middle, 170, 46, red, green, blue, 220);
     /* Colors are stronger when they are not bright */
-    NGDynLightSetPoint(&ground_light, LIGHT_HOUSES, middle, 170, 0, red >> 1, green >> 1, blue >> 1,
-                       256);
+    NGDynLightSetPoint(&ground_light, LIGHT_HOUSES, middle, 170, 0, (u8)((red * 3) >> 3),
+                       (u8)((green * 3) >> 3), (u8)((blue * 3) >> 3), 256);
 }
 
-/* The same for people and for the pavement */
-static void set_light(u8 light, s16 x, s16 y, s16 z, u8 r, u8 g, u8 b, u16 radius) {
-    NGDynLightSetPoint(&world_light, light, x, y, z, r, g, b, radius);
-    NGDynLightSetPoint(&ground_light, light, x, y, z, r, g, b, 256);
+static void light_lamps(void) {
+    for (u8 i = 0; i < LAMPS; i++) {
+        s16 x = (s16)(lamps[i].x + BULB_X);
+        NGDynLightSetPoint(&world_light, LIGHT_LAMPS + i, x, 150, 40, LAMP_R, LAMP_G, LAMP_B, 190);
+        NGDynLightSetPoint(&ground_light, LIGHT_LAMPS + i, x, POOL_Y, 0, LAMP_R - 6, LAMP_G - 3, 0,
+                           POOL_RADIUS);
+    }
 }
 
 static void update_light(void) {
-    /* The lamp has seen better days */
-    const Spot *l = &lamps[lamp_now];
-    s16 bulb_x = (s16)(l->x + BULB_X);
-    u8 weak = (game.frame & 0x1C0) == 0x40 && (Random() & 3) == 0;
-    NGDynLightSetPoint(&world_light, LIGHT_LAMP, bulb_x, LAMP_Y - BULB_Y, 60, weak ? 8 : LAMP_R,
-                       weak ? 6 : LAMP_G, weak ? 4 : LAMP_B, 240);
-    NGDynLightSetPoint(&ground_light, LIGHT_LAMP, bulb_x, LAMP_Y - BULB_Y, 60, LAMP_R - 6,
-                       LAMP_G - 5, LAMP_B - 2, 256);
+    s16 flicker =
+        (s16)((NGSin((angle_t)(game.frame * 11)) + NGSin((angle_t)(game.frame * 29))) >> 14);
+    s16 x = barrels[barrel_now].x, y = BARREL_Y - 70;
+    u8 red = (u8)(28 + (flicker >> 1)), green = (u8)(15 + (flicker >> 1));
+    NGDynLightSetPoint(&world_light, LIGHT_FIRE, x, y, 44, red, green, 4, 200);
+    NGDynLightSetPoint(&ground_light, LIGHT_FIRE, x, y, 44, red, green, 4, 256);
 
-    /* A heavy blow is brighter than the fire */
-    if (flash_frames) {
-        flash_frames--;
-        set_light(LIGHT_FIRE, flash_x, flash_y, 50, (u8)(flash_r * flash_frames >> 3),
-                  (u8)(flash_g * flash_frames >> 3), (u8)(flash_b * flash_frames >> 3), 230);
-    } else {
-        s16 flicker =
-            (s16)((NGSin((angle_t)(game.frame * 11)) + NGSin((angle_t)(game.frame * 29))) >> 14);
-        set_light(LIGHT_FIRE, barrels[barrel_now].x, BARREL_Y - 70, 44, (u8)(28 + (flicker >> 1)),
-                  (u8)(15 + (flicker >> 1)), 4, 200);
-    }
+    if (flash_frames && --flash_frames)
+        NGDynLightSetPoint(&world_light, LIGHT_FLASH, flash_x, flash_y, 50,
+                           (u8)(flash_r * flash_frames >> 3), (u8)(flash_g * flash_frames >> 3),
+                           (u8)(flash_b * flash_frames >> 3), 230);
+    else
+        NGDynLightSetEnabled(&world_light, LIGHT_FLASH, 0);
 
     /* The windows of the train throw one patch of light after the other */
     s16 head = (s16)(FIX_INT(train.x) + (view_left - (view_left >> 1)));
@@ -790,7 +787,7 @@ static void update_light(void) {
         return;
     }
     u8 bright = ((FIX_INT(train.x) & 63) < 40) ? 30 : 8;
-    s16 x = (s16)(middle - 60 + (FIX_INT(train.x) & 127));
+    x = (s16)(middle - 60 + (FIX_INT(train.x) & 127));
     NGDynLightSetPoint(&world_light, LIGHT_HOUSES, x, 130, 50, bright, (u8)(bright - 3),
                        (u8)(bright >> 1), 260);
     NGDynLightSetPoint(&ground_light, LIGHT_HOUSES, middle, 130, 50, 13, 12, 8, 256);
@@ -850,6 +847,7 @@ void WorldInit(void) {
         furniture_actor[i] =
             create_prop(k->asset, k->origin_x, k->origin_y, furniture[i].x, FURNITURE_Y);
     }
+    light_lamps();
     light_things();
     for (u8 i = 0; i < CARS; i++) {
         cars[i].actor = NG_ACTOR_INVALID;

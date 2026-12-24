@@ -1478,8 +1478,8 @@ static void compute_prepped_ambient(const NGDynLightPrepped *prep, u16 amb_r, u1
 typedef struct {
     s16 x, y;
     s16 reach;
-    u16 part; /* 2^22 / reach^2: d^2 times this is 64 << 16 at the edge */
-    u16 r, g, b;
+    u16 part;             /* 2^22 / reach^2: d^2 times this is 64 << 16 at the edge */
+    const u16 *r, *g, *b; /* Rows of FLAT_LIGHT */
 } FlatLight;
 
 static struct {
@@ -1490,12 +1490,23 @@ static struct {
     FlatLight lights[NG_DYNLIGHT_MAX];
 } flat;
 
-/* (1 - d^2 / reach^2)^2 in 0..64, for d^2 / reach^2 in 64 steps */
-static const u8 FLAT_FALLOFF[64] = {
-    64, 62, 60, 58, 56, 54, 53, 51, 49, 47, 46, 44, 42, 41, 39, 38, 36, 35, 33, 32, 30, 29,
-    28, 26, 25, 24, 23, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 11, 10, 9,  8,  8,  7,
-    6,  6,  5,  5,  4,  4,  3,  3,  2,  2,  2,  1,  1,  1,  1,  0,  0,  0,  0,  0,
-};
+/* (1 - d^2 / reach^2)^2 in 0..64, for d^2 / reach^2 in 64 steps, times a color of the light */
+#define FLAT_ROW(c)                                                                     \
+    {                                                                                   \
+        64 * (c), 62 * (c), 60 * (c), 58 * (c), 56 * (c), 54 * (c), 53 * (c), 51 * (c), \
+        49 * (c), 47 * (c), 46 * (c), 44 * (c), 42 * (c), 41 * (c), 39 * (c), 38 * (c), \
+        36 * (c), 35 * (c), 33 * (c), 32 * (c), 30 * (c), 29 * (c), 28 * (c), 26 * (c), \
+        25 * (c), 24 * (c), 23 * (c), 21 * (c), 20 * (c), 19 * (c), 18 * (c), 17 * (c), \
+        16 * (c), 15 * (c), 14 * (c), 13 * (c), 12 * (c), 11 * (c), 11 * (c), 10 * (c), \
+        9 * (c),  8 * (c),  8 * (c),  7 * (c),  6 * (c),  6 * (c),  5 * (c),  5 * (c),  \
+        4 * (c),  4 * (c),  3 * (c),  3 * (c),  2 * (c),  2 * (c),  2 * (c),  1 * (c),  \
+        1 * (c),  1 * (c),  1 * (c),  0 * (c),  0 * (c),  0 * (c),  0 * (c),  0 * (c),  \
+    }
+#define FLAT_ROWS(c) FLAT_ROW(c), FLAT_ROW((c) + 1), FLAT_ROW((c) + 2), FLAT_ROW((c) + 3)
+
+/* 4 KB that save three multiplications for each place */
+static const u16 FLAT_LIGHT[32][64] = {FLAT_ROWS(0),  FLAT_ROWS(4),  FLAT_ROWS(8),  FLAT_ROWS(12),
+                                       FLAT_ROWS(16), FLAT_ROWS(20), FLAT_ROWS(24), FLAT_ROWS(28)};
 
 static void prepare_flat(const NGDynLightWorld *world) {
     flat.world = world;
@@ -1527,9 +1538,9 @@ static void prepare_flat(const NGDynLightWorld *world) {
         }
         f->x = l->x;
         f->y = l->y;
-        f->r = l->r;
-        f->g = l->g;
-        f->b = l->b;
+        f->r = FLAT_LIGHT[at_most_31(l->r)];
+        f->g = FLAT_LIGHT[at_most_31(l->g)];
+        f->b = FLAT_LIGHT[at_most_31(l->b)];
         f++;
         flat.count++;
     }
@@ -1567,14 +1578,13 @@ static void add_flat(const FlatLight *f, s16 x, s16 y, s16 step, u8 count, u16 *
     u32 square_step = NGMulu16((u16)step, (u16)step) * 2;
     s32 faster =
         (s32)(NGMulu16((u16)square_step, part) + (NGMulu16((u16)(square_step >> 16), part) << 16));
-    u16 r = f->r, g = f->g, b = f->b;
+    const u16 *r = f->r, *g = f->g, *b = f->b;
     do {
         u16 at = (u16)(distance >> 16);
         if (at < 64) {
-            u16 left = FLAT_FALLOFF[at];
-            sum[0] = (u16)(sum[0] + NGMulu16(left, r));
-            sum[1] = (u16)(sum[1] + NGMulu16(left, g));
-            sum[2] = (u16)(sum[2] + NGMulu16(left, b));
+            sum[0] = (u16)(sum[0] + r[at]);
+            sum[1] = (u16)(sum[1] + g[at]);
+            sum[2] = (u16)(sum[2] + b[at]);
         } else if (change > 0) {
             return; /* It only gets further away */
         }
@@ -1611,12 +1621,17 @@ void NGDynLightLevelRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8
         r = *sum++;
         g = *sum++;
         b = *sum++;
-        if (r > 0x7FF)
-            r = 0x7FF;
-        if (g > 0x7FF)
-            g = 0x7FF;
-        if (b > 0x7FF)
-            b = 0x7FF;
+        if ((r | g | b) & (u16)~0x7FF) {
+            /* If only the strongest color stopped here, all bright light would turn white */
+            u16 part, rest, most = r > g ? r : g;
+            if (b > most)
+                most = b;
+            NG_DIVU16(0x7FFul << 16, most, part, rest);
+            (void)rest;
+            r = (u16)(NGMulu16(r, part) >> 16);
+            g = (u16)(NGMulu16(g, part) >> 16);
+            b = (u16)(NGMulu16(b, part) >> 16);
+        }
         *levels++ = (u16)((u16)((r & 0x7C0) << 4) | (u16)((g & 0x7C0) >> 1) | (b >> 6));
     }
 }
