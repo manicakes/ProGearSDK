@@ -290,7 +290,7 @@ static void update_walk(void) {
             stand();
             hero.combo = combo;
         }
-        FighterAnimate(f, LOU_IDLE, LOU_IDLE_COUNT, 9);
+        FighterAnimate(f, LOU_IDLE, LOU_IDLE_COUNT, 12);
         return;
     }
     if (f->state != ST_WALK)

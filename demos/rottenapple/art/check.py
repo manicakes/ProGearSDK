@@ -8,8 +8,9 @@ check.py - Looks for what gives generated pictures away (see STYLE.md)
 `make check` runs it, too.
 
 Specks are pixels whose color none of their eight neighbors has. The ones that count are those that
-stand out from all of them. What flickers is, in a loop, the part of a figure that is another color
-in the next picture, after the two have been laid over each other as well as possible. A white rim
+stand out from all of them. What flickers is, in a loop, the part of a figure whose color is not
+where the movement around it says that it should be in the next picture. Slabs are its lines that
+are in the next picture as they were, only moved: a drawing that was cut up instead of drawn again. A white rim
 is what is left of a white background around a figure.
 """
 
@@ -40,10 +41,10 @@ LIMITS = {
 RIM = 2.0
 FULL = ('block', 'lot', 'ground', 'train', 'skyline', 'clouds')
 
-# Name: frame size, where the loop begins, how many pictures, and percent that may change
+# Name: frame size, where the loop begins, how many pictures, and percent that may flicker
 LOOPS = {
-    'lou': (208, 176, 0, 8, 18), 'razor': (208, 176, 0, 8, 18), 'slick': (208, 176, 0, 8, 18),
-    'tank': (224, 192, 0, 8, 18), 'lord': (384, 336, 0, 8, 18),
+    'lou': (208, 176, 0, 8, 4), 'razor': (208, 176, 0, 8, 4), 'slick': (208, 176, 0, 8, 4),
+    'tank': (224, 192, 0, 8, 4), 'lord': (384, 336, 0, 8, 4),
 }
 
 
@@ -72,21 +73,76 @@ def specks(a, p):
     return 100 * alone.sum() / solid.sum()
 
 
-def flicker(p, width, height, first, count):
-    """Percent of a figure that changes from one picture of a loop to the next"""
-    columns = p.shape[1] // width
-    frames = [p[n // columns * height:(n // columns + 1) * height,
+REACH = 4                               # How far something may move in one step
+SLABS = 30                              # Percent. Cut up drawings have 50, drawn loops up to 18
+
+
+def around(a, size=7):
+    """The sum of a square around each pixel"""
+    r = size // 2
+    s = np.pad(a, ((r + 1, r), (r + 1, r))).cumsum(0, np.int32).cumsum(1, np.int32)
+    return s[size:, size:] - s[:-size, size:] - s[size:, :-size] + s[:-size, :-size]
+
+
+def loop_of(a, width, height, first, count):
+    """The pictures of a loop, without what is empty in all of them"""
+    columns = a.shape[1] // width
+    a = (a[..., :3] * (a[..., 3:] > 127)).astype(np.int16)
+    frames = [a[n // columns * height:(n // columns + 1) * height,
                 n % columns * width:(n % columns + 1) * width] for n in range(first, first + count)]
+    ys, xs = np.nonzero(np.any(frames, (0, 3)))
+    edge = REACH + 1
+    return [np.pad(f[ys.min():ys.max() + 1, xs.min():xs.max() + 1],
+                   ((edge, edge), (edge, edge), (0, 0))) for f in frames]
+
+
+def slabs(frames):
+    """Percent of the lines that only move. When the parts of a body do that one after the other,
+    it looks like a picture on a screen that is too slow"""
     total = 0
-    for a, b in zip(frames, frames[1:] + frames[:1]):
-        best = 1.0
-        for y in range(-3, 4):
-            for x in range(-3, 4):
-                there = moved(b, y, x, -1)
-                both = (a >= 0) & (there >= 0)
-                best = min(best, (a != there)[both].mean())
-        total += best
-    return 100 * total / count
+    for now, then in zip(frames, frames[1:] + frames[:1]):
+        solid = now.any(-1)
+        number = solid.sum(1)
+        wide = number >= 16
+        moved_there = np.zeros(len(now), bool)
+        for y in range(-REACH, REACH + 1):
+            for x in range(-REACH, REACH + 1):
+                same = (np.roll(then, (-y, -x), (0, 1)) == now).all(-1) & solid
+                fits = same.sum(1) > 0.95 * number
+                if x == y == 0:
+                    still = fits
+                else:
+                    moved_there |= fits
+        total += (moved_there & ~still & wide).sum() / wide.sum()
+    return 100 * total / len(frames)
+
+
+def flicker(frames):
+    """Percent of a figure that does not go where its surroundings go from one picture of a loop to
+    the next: a fold that is gone, a wristband that has another color"""
+    edge = REACH + 1
+    total = 0
+    steps = range(-edge, edge + 1)
+    for now, then in zip(frames, frames[1:] + frames[:1]):
+        best = np.full(now.shape[:2], 1 << 30, np.int32)
+        goes = np.zeros((2, *best.shape), int)
+        same = np.zeros((len(steps), len(steps), *best.shape), bool)
+        for y in steps:
+            for x in steps:
+                other = abs(np.roll(then, (-y, -x), (0, 1)) - now).sum(-1)
+                same[y + edge, x + edge] = other < 60
+                if max(abs(y), abs(x)) <= REACH:
+                    fits = around(other) + 40 * (abs(x) + abs(y))
+                    better = fits < best
+                    best[better] = fits[better]
+                    goes[:, better] = [[y + edge], [x + edge]]
+        v, u = np.nonzero(now.any(-1))
+        y, x = goes[:, v, u]
+        # Next to it is near enough: whole pixels are all there is
+        there = np.any([same[y + dy, x + dx, v, u]
+                        for dy, dx in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))], 0)
+        total += 1 - there.mean()
+    return 100 * total / len(frames)
 
 
 def white_rim(a, p):
@@ -118,11 +174,16 @@ def problems(verbose=False):
                 bad.append(f'{name}: {found:.1f}% of its edge is white, more than {RIM}')
         if name in LOOPS:
             *loop, most = LOOPS[name]
-            found = flicker(p, *loop)
+            frames = loop_of(a, *loop)
+            found = flicker(frames)
+            cut = slabs(frames)
             if verbose:
-                print(f'{"":10} {found:5.1f}% changes in its first loop (of {most})')
+                print(f'{"":10} {found:5.1f}% flickers in its first loop (of {most})')
+                print(f'{"":10} {cut:5.1f}% of its lines only move there (of {SLABS})')
+            if cut > SLABS:
+                bad.append(f'{name}: {cut:.0f}% of its lines only move while it stands')
             if found > most:
-                bad.append(f'{name}: {found:.1f}% of it changes while it stands, more than {most}')
+                bad.append(f'{name}: {found:.1f}% of it flickers while it stands, more than {most}')
     return bad
 
 

@@ -5,8 +5,9 @@ retro.py - Asks Retro Diffusion (https://retrodiffusion.ai) for a drawing
 The pictures of this demo are its work. drawn/prompts.json has what was asked for each file in
 drawn/. Nearly all requests also had a picture to begin with, which decides about pose and size:
 one of an older version of this demo, whose people were 3D models. Where prompts.json has an
-input_image, the drawing itself takes that part now. The result is not saved in here, so look at
-it first, and read STYLE.md before asking for something new:
+input_image, the drawing itself takes that part now. Loops need --image: the picture that they
+begin with. The result is not saved in here, so look at it first, and read STYLE.md before asking
+for something new:
 
     export RETRO_DIFFUSION_KEY=...      # From your account. Never put it into a file here
     python3 art/retro.py lou_0 --cost
@@ -90,6 +91,10 @@ def main():
         body.update(input_image=encoded(image), strength=args.strength or ask.get('strength', 0.5))
     if references:
         body['reference_images'] = [encoded(r) for r in references]
+
+    if 'animation' in body['prompt_style']:     # Eight pictures. The last one is the input image
+        body.pop('strength', None)
+        body.update(frames_duration=8, loop_animation=True, return_spritesheet=True, remove_bg=True)
 
     cost = call('/inferences', dict(body, check_cost=True))['balance_cost']
     print(f'${cost}')

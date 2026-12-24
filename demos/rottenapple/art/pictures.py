@@ -10,8 +10,8 @@ A drawing is 'file:number', and may have changes behind it:
     +4,-8   moved to the right and down
     !       not put on the ground, because it is in the air
 
-Standing, being held and being dazed are one drawing each. loops.py makes the others of it, and
-there the number is a step of the loop.
+Standing, holding, being held and being dazed are loops of eight drawings. The first one is the
+drawing that other moves begin and end with.
 """
 
 import re
@@ -43,7 +43,7 @@ def move(name, ticks, text):
 
 
 LOU = [
-    move('idle', 9, 'idle:0;1 | idle:2;3 | idle:4;5 | idle:6;7'),
+    move('idle', 12, 'idle:0;1 | idle:2;3 | idle:4;5 | idle:6;7'),
     move('walk', 6, 'walk:0;1 | walk:2 | walk:3;4 | walk:5 | walk:6;7 | walk:8 | walk:9;10 | walk:11'),
     move('jab', [3, 6, 5], 'jab:1 | jab:2;5 | jab:4;3;1'),
     move('cross', [4, 7, 6], 'cross:2 cross:5 | cross:6;7 | cross:6 cross:5 cross:1'),
@@ -59,7 +59,7 @@ LOU = [
     move('roll', 4, 'crouch:2;3 | tuck:1 tuck:0/90 | tuck:1/90 tuck:0/180 |'
                     'tuck:1/180 tuck:0/270 | tuck:1/270 tuck:0 | crouch:3;1'),
     move('grab', [5, 8], 'grab:1;2 | grab:3;5'),
-    move('hold', 8, 'hold:0;2 | hold:4;6'),
+    move('hold', 16, 'hold:0;1;2;3 | hold:4;5;6;7'),
     move('headbutt', [7, 9], 'butt:1;2 butt_back:0 | butt:6;7'),
     move('knee', [7, 9], 'knee:1;2;3 | knee:4;5'),
     move('suplex', [9, 6, 6, 5, 8], 'suplex1:0;1;3 | suplex1:4;5 | suplex1:7 suplex2:1;2 |'
@@ -88,14 +88,14 @@ def gang(first, attack, heavy, special, hurt, rise, taunt):
     limp = [f'limp:{s % 4}/{s // 4 * 90}!' for s in steps]
     around = ' | '.join(' '.join(limp[i:i + 2]) for i in range(0, 16, 2))
     return [
-        move('idle', 9, 'idle:0;1 | idle:2;3 | idle:4;5 | idle:6;7'),
+        move('idle', 12, 'idle:0;1 | idle:2;3 | idle:4;5 | idle:6;7'),
         move('walk', 6, 'walk:0;1 | walk:2;3 | walk:4;5 | walk:6;7 | walk:8;9 | walk:10;11'),
         move('attack', *attack),
         move('heavy', *heavy),
         move('special', *special),
         move('hurt', 8, hurt),
-        move('dazed', 16, 'dazed:0;1;2;3 | dazed:4;5;6;7'),
-        move('held', 8, 'held:0;2 | held:4;6'),
+        move('dazed', 32, 'dazed:0;1;2;3 | dazed:4;5;6;7'),
+        move('held', 16, 'held:0;1;2;3 | held:4;5;6;7'),
         move('kneed', 8, 'kneed:0'),
         move('turn', 5, around),
         # Upside down: from the side, seen from the back, and from the front

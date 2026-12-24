@@ -15,7 +15,8 @@ are the rules that keep it out of this game. `check.py` measures those that can 
 | Everything equally bright | One thing at a time: the shops and their signs shine, the houses above them are dark, and people stand out from both |
 | A person who looks different in every move | All poses of a person on as few canvases as possible, drawn in one go |
 | The same smile in every picture | A face shows what happens: who is hit shouts, who is held grits their teeth |
-| Faces, buckles and folds that change in every picture of a loop | A loop is one drawing whose parts move by whole pixels (`loops.py`) |
+| Faces, buckles and folds that change in every picture of a loop | A loop is drawn in one go, from a clean drawing with 15 colors. Then its details stay |
+| A body in slabs: head, chest and legs move one after the other, each as a whole | Chest, arms and knees are drawn again for each step. A drawing that is cut up and moved looks like a screen that is too slow |
 | Pixels of different sizes | A drawing is made in the size that it has in the game. Nothing gets resized, and only turned by quarters |
 | White, gray or blue pixels around a figure | The outline is dark everywhere, and nothing is left of the background that the drawing had |
 
@@ -29,6 +30,8 @@ are the rules that keep it out of this game. `check.py` measures those that can 
   and 0.55 for things. More than that, and it invents other poses.
 - Give it the look: `reference_images` has the same person from a canvas that is good already.
 - Put 6 to 27 pictures on one canvas of 512x512. That is cheaper, and they fit to each other.
+- For a loop take an animation style, and begin with the finished sprite in its 15 colors. Say what
+  stays: "both feet stay on the ground, face does not change".
 - The street is drawn at night, with the light of its shops. People and things are drawn in even
   light, because the game lights them.
 - A flat area stays flat, whatever the prompt says. For bricks on a wall put rows of bricks into the

@@ -146,11 +146,11 @@ what it began with. So angles and the places of hands were right from the start.
 A model leaves traces: speckles, detail everywhere, faces that change from picture to picture.
 [`art/STYLE.md`](art/STYLE.md) has the rules against that, and `art/check.py` measures those that
 can be measured. `make check` runs it. The most important one is that all poses of a person are on
-as few canvases as possible, 467 poses on 32 of them, with the first one as reference for the
-others. So everybody keeps the same face and the same clothes in all moves. Who only stands there
-is one drawing whose parts move by a pixel or two (`loops.py`), so nothing in it flickers.
+as few canvases as possible, 565 poses on 46 of them, with the first one as reference for the
+others. So everybody keeps the same face and the same clothes in all moves. Breathing, swaying and
+struggling are loops of eight pictures that were made from one clean drawing, so their details stay.
 
-`art/drawn/` has the 72 drawings, `places.json` in there where the poses are, and `prompts.json`
+`art/drawn/` has the 86 drawings, `places.json` in there where the poses are, and `prompts.json`
 what was asked for each of them. `art/retro.py` asks again, or for something new. What comes back
 is no sprite yet. These scripts make one of it:
 
@@ -158,7 +158,6 @@ is no sprite yet. These scripts make one of it:
 |---|---|
 | `drawings.py` | Cuts the figures out, gives all pictures of a person the same 15 colors, and takes speckles away |
 | `pictures.py` | Which drawings a move is made of, how long each one shows, and how it is turned |
-| `loops.py` | Breathing, swaying and struggling: loops made of the parts of one drawing |
 | `cast.py` | Sheets and tables of the five characters |
 | `sign.py` | The letters on the Landlord's stop sign, which no two drawings agreed about |
 | `grips.py` | Where Lou's hands are in every picture of a grip |

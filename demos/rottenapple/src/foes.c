@@ -512,7 +512,7 @@ static void think(Foe *foe) {
             foe->side ^= 1;
         s16 goal_y = (s16)NGClamp(y + foe->away_y, WALK_TOP, WALK_BOTTOM);
         if (walk_to(foe, goal_x, goal_y))
-            FighterAnimate(f, FOE_IDLE, FOE_IDLE_COUNT, 9);
+            FighterAnimate(f, FOE_IDLE, FOE_IDLE_COUNT, 12);
         /* Is it my turn? */
         u8 most = (u8)(game.difficulty == 2 || FoesCount() > 3 ? 2 : 1);
         if (!foe->rest && victim_ready && count_attackers() < most)
@@ -544,7 +544,7 @@ static void think(Foe *foe) {
     s16 close = (s16)(t->choices[CHOICES - 1].far - 14);
     walk_to(foe, (s16)(dx < 0 ? x + close : x - close), y);
     if (f->state == ST_STAND)
-        FighterAnimate(f, FOE_IDLE, FOE_IDLE_COUNT, 9);
+        FighterAnimate(f, FOE_IDLE, FOE_IDLE_COUNT, 12);
 }
 
 /* === States === */
@@ -644,7 +644,7 @@ static void update_state(Foe *foe) {
             if (GameIsAction() || game.act == ACT_GAME_OVER)
                 think(foe);
             else
-                FighterAnimate(f, FOE_IDLE, FOE_IDLE_COUNT, 9);
+                FighterAnimate(f, FOE_IDLE, FOE_IDLE_COUNT, 12);
             break;
         case ST_ATTACK:
             update_attack(foe);
@@ -659,7 +659,7 @@ static void update_state(Foe *foe) {
             }
             break;
         case ST_DAZED: {
-            f->frame = (u8)(FOE_DAZED + ((f->timer >> 4) & 1));
+            f->frame = (u8)(FOE_DAZED + ((f->timer >> 5) & 1));
             if (foe->broken)
                 EffectStars(f->x, f->y, (s16)(f->body->tall + 4));
             u16 end = foe->broken ? 130 : 52;

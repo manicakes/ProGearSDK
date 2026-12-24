@@ -14,7 +14,6 @@ import drawings
 import sign
 from grips import GRIPS
 from light import HEAD, SRC, facing, material
-from loops import LOOPS, step
 from pictures import MOVES
 from pixels import ASSETS, PALETTES, Palette, image
 
@@ -40,15 +39,12 @@ def canvas(name):
 def drawing(who, name, number, angle=0, dx=0, dy=0, air=False):
     """A drawing in the frame of its character, in all of its colors"""
     size, origin = SIZES[who]
-    loop = f'{who}_{name}' in LOOPS
-    file, x, y, w, h, to_x, to_y = drawings.places()[f'{who}_{name}:{0 if loop else number}']
+    file, x, y, w, h, to_x, to_y = drawings.places()[f'{who}_{name}:{number}']
     a = np.rot90(canvas(file)[y:y + h, x:x + w], -angle // 90)
     # A quarter turn is around the middle
     to_x += (w - a.shape[1]) // 2 + dx
     to_y += (h - a.shape[0]) // 2 + dy
     a = drawings.put(a, size, to_x, to_y)
-    if loop:
-        a = step(a, f'{who}_{name}', number)
     if not air:                         # On its feet, or whatever is the lowest
         low = np.nonzero(a[..., 3].any(1))[0][-1]
         a = drawings.put(a, size, 0, origin[1] + FLOOR - low)

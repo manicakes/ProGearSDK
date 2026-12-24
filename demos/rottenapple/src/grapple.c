@@ -203,7 +203,7 @@ static void update_hold(void) {
     u8 ahead = s.x && (s.x < 0) == f->left;
     u8 back = s.x && !ahead;
     f->timer++;
-    show((u8)(LOU_HOLD + ((f->timer >> 3) & 1)));
+    show((u8)(LOU_HOLD + ((f->timer >> 4) & 1)));
 
     if (HeroWants(WISH_A)) {
         if (ahead)
