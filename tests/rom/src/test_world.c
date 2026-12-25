@@ -453,6 +453,68 @@ static s16 first_edge(const NGGraphic *g) {
     return x;
 }
 
+/* Is a layer there between two places on the screen, and nowhere else? A column may stick out */
+static u16 window_wrong(const NGGraphic *g, s16 layer_x, s16 left, s16 right) {
+    u16 wrong = 0;
+    for (s16 x = 2; x < 320; x = (s16)(x + 5)) {
+        RtTile there = rt_graphic_tile_at(g, x, 40);
+        s16 col = (s16)((x - layer_x) >> 4);
+        while (col < 0)
+            col = (s16)(col + 20);
+        u32 want = rt_asset_tile(&NGVisualAsset_vista, 0, (u16)(col % 20), 2);
+        if (x >= left && x < right)
+            wrong = (u16)(wrong + (there.tile != want));
+        else if (x < left - 15 || x >= right + 16)
+            wrong = (u16)(wrong + (there.sprite != 0));
+        else
+            wrong = (u16)(wrong + (there.sprite != 0 && there.tile != want));
+    }
+    return wrong;
+}
+
+static void test_layer_window(void) {
+    static const s16 windows[][2] = {{0, 320},   {100, 320}, {200, 320}, {310, 320},
+                                     {320, 320}, {0, 7},     {0, 90},    {0, 170},
+                                     {60, 90},   {90, 60},   {-50, 160}, {0, 320}};
+    static const u16 widths[] = {NG_PARALLAX_WIDTH_INFINITE, 960, 320};
+    for (u8 w = 0; w < 3; w++) {
+        rt_case(w == 0   ? "a window for an endless layer"
+                : w == 1 ? "a window for a wide layer"
+                         : "a window for a layer as wide as the screen");
+        rt_reset();
+        NGParallaxHandle p = NGParallaxCreate(&NGVisualAsset_vista, widths[w], 0, FIX_ONE, FIX(0));
+        NGParallaxAddToScene(p, 0, 0, 0);
+        const NGGraphic *g = NGParallaxGetGraphic(p);
+        for (u8 i = 0; i < 12; i++) {
+            s16 at = (s16)(w == 2 ? 0 : i * 23);
+            NGCameraSetPos(FIX(at), FIX(0));
+            NGParallaxSetWindow(p, windows[i][0], windows[i][1]);
+            show();
+            RT_CHECK_EQ(window_wrong(g, (s16)-at, windows[i][0], windows[i][1]), 0);
+        }
+        /* It moves while a window is there, one that hides everything included */
+        NGParallaxSetWindow(p, 160, 0);
+        for (u8 i = 0; i < 4; i++) {
+            NGCameraSetPos(FIX(300 - i * 100), FIX(0));
+            NGParallaxSetOffset(p, 0, (s16)-i);
+            show();
+            RT_CHECK_EQ(window_wrong(g, 0, 400, 400), 0);
+        }
+        NGCameraSetPos(FIX(0), FIX(0));
+        NGParallaxSetOffset(p, 0, 0);
+        for (s16 x = 0; x < 320; x = (s16)(x + 40)) {
+            NGParallaxSetWindow(p, 0, x);
+            show();
+            RT_CHECK_EQ(window_wrong(g, 0, 0, x), 0);
+        }
+        NGParallaxSetWindow(p, 40, 320);
+        rt_frames(1);
+        RT_TIME("a frame with a window that moved", 0, NGEngineFrameEnd());
+        NGEngineFrameStart();
+        NGParallaxSetWindow(p, 0, 320);
+    }
+}
+
 static void test_layer_height(void) {
     rt_case("a layer can be cut off below");
     rt_reset();
@@ -546,6 +608,7 @@ int main(void) {
     test_camera();
     test_parallax();
     test_layer_height();
+    test_layer_window();
     test_speed();
     rt_done();
 }

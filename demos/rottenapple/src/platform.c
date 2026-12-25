@@ -24,6 +24,8 @@
 
 #define WALL_Y  (EDGE - 160)
 #define TRAIN_Y (EDGE - 144)
+#define CAR     448 /* With the gap behind it */
+#define CARS    8   /* Of an express */
 
 /* In the background, from the back to the front */
 enum {
@@ -56,7 +58,7 @@ static inline s16 at_wall(s16 x) {
 static void create_layers(void) {
     wall = NGParallaxCreate(&NGVisualAsset_station, 1024, 160, FIX(0.75), FIX_ONE);
     NGParallaxAddToScene(wall, 0, WALL_Y, Z_WALL);
-    train_layer = NGParallaxCreate(&NGVisualAsset_subway, 8 * 448, 144, FIX_ONE, FIX_ONE);
+    train_layer = NGParallaxCreate(&NGVisualAsset_subway, CARS * CAR, 144, FIX_ONE, FIX_ONE);
     NGParallaxAddToScene(train_layer, -8000, TRAIN_Y, Z_TRAIN);
     floor_layer =
         NGParallaxCreate(&NGVisualAsset_platform, NG_PARALLAX_WIDTH_INFINITE, 80, FIX_ONE, FIX_ONE);
@@ -124,7 +126,7 @@ static struct {
     NGActorHandle actor;
     s16 x;
 } far_walkers[FAR_WALKERS];
-static u8 wall_hidden;
+static s16 open_from, open_to; /* What a train does not hide of the other side, on the screen */
 
 static void create_far_walkers(void) {
     static const NGVisualAsset *const people[FAR_WALKERS] = {
@@ -135,7 +137,8 @@ static void create_far_walkers(void) {
         NGActorSetHFlip(far_walkers[i].actor, i & 1);
         far_walkers[i].x = (s16)(60 + i * 150);
     }
-    wall_hidden = 0;
+    open_from = 0;
+    open_to = SCREEN_WIDTH;
 }
 
 static void update_far_walkers(void) {
@@ -150,8 +153,13 @@ static void update_far_walkers(void) {
         far_walkers[turn].x = x;
         NGActorSetFrame(far_walkers[turn].actor, (u8)(((game.frame >> 3) + turn * 3) & 7));
     }
-    for (u8 i = 0; i < FAR_WALKERS; i++)
-        NGActorSetPos(far_walkers[i].actor, FIX(at_wall(far_walkers[i].x)), FIX(FAR_Y));
+    for (u8 i = 0; i < FAR_WALKERS; i++) {
+        s16 x = at_wall(far_walkers[i].x);
+        s16 on_screen = (s16)(x - view.left);
+        NGActorSetPos(far_walkers[i].actor, FIX(x), FIX(FAR_Y));
+        NGActorSetVisible(far_walkers[i].actor,
+                          on_screen > open_from - 24 && on_screen < open_to + 24);
+    }
 }
 
 /* === Who is there === */
@@ -179,10 +187,11 @@ enum {
 };
 #define THINGS (COLUMNS + 5)
 
+/* Nobody stands in front of the doors at 220 and at 1116, see STOP */
 static const Decor things[THINGS] = {
-    [BEGGAR] = {&look_beggar, 150, 238},
-    [BASKET] = {&look_basket, 226, 236},
-    [OFFICE] = {&look_office, 282, 240},
+    [BEGGAR] = {&look_beggar, 148, 238},
+    [BASKET] = {&look_basket, 292, 236},
+    [OFFICE] = {&look_office, 266, 240},
     [SODA] = {&look_soda, 366, 236},
     [SAX] = {&look_sax, 452, 238},
     [BENCH] = {&look_bench, 560, 239},
@@ -193,10 +202,10 @@ static const Decor things[THINGS] = {
     [LANTERN] = {&look_lantern, 716, 252},
     [WELDER] = {&look_welder, 764, 238},
     [DRUMMER] = {&look_drummer, 880, 240},
-    [GIRL] = {&look_girl, 948, 238},
-    [POLICE] = {&look_police, 1010, 240},
-    [READER] = {&look_reader, 1084, 238},
-    [BAGS] = {&look_bags, 1148, 241},
+    [GIRL] = {&look_girl, 942, 238},
+    [POLICE] = {&look_police, 1072, 240},
+    [READER] = {&look_reader, 1000, 238},
+    [BAGS] = {&look_bags, 1168, 241},
     [PHONE] = {&look_phone, 60, 236},
     {&look_column, 96, 233, NGPAL_COLUMNS, 0},
     {&look_column, 324, 233, NGPAL_COLUMNS + 1, 0},
@@ -329,9 +338,9 @@ static void update_papers(void) {
 
 /* === Trains === */
 
-#define CAR       448
 #define DOOR      52 /* The middle of the first door of a car */
 #define NEXT_DOOR 330
+#define STOP      168 /* Its end when it stands */
 #define EXPRESS   FIX(16)
 #define DOORS     3 /* So many are in the picture at most */
 
@@ -370,7 +379,7 @@ static void send_train(u8 local) {
     train.state = COMES;
     train.local = local;
     train.wait = local ? 60 : 110;
-    train.length = (s16)((local ? 3 : 8) * CAR);
+    train.length = (s16)((local ? 3 : CARS) * CAR);
     NGSfxPlayPriority(NGSFX_WIND, NG_PAN_LEFT, NG_SFX_PRIORITY_HIGH);
 }
 
@@ -427,15 +436,16 @@ static void update_spark(void) {
     NGDynLightSetPoint(&world_light, LIGHT_SMALL, x, EDGE - 4, 40, 14, 22, 31, 150);
 }
 
-/* A train that fills the picture hides the wall and who is there. Without them there is room for
- * more people in front of it: the hardware shows 96 sprites on a line */
-static void hide_wall(u8 hide) {
-    if (hide == wall_hidden)
-        return;
-    wall_hidden = hide;
-    NGParallaxSetVisible(wall, !hide);
-    for (u8 i = 0; i < FAR_WALKERS; i++)
-        NGActorSetVisible(far_walkers[i].actor, !hide);
+/* A train hides the wall and who is there. Without them there is room for more people in front of
+ * it: the hardware shows 96 sprites on a line. A camera that shakes may move them by some pixels */
+static void hide_wall(s16 tail, s16 head) {
+    open_from = 0;
+    open_to = SCREEN_WIDTH;
+    if (tail > view.left)
+        open_to = (s16)(tail - view.left + 6);
+    else
+        open_from = (s16)NG_MAX(head - view.left - 6, 0);
+    NGParallaxSetWindow(wall, open_from, open_to);
 }
 
 static void update_train(void) {
@@ -469,11 +479,7 @@ static void update_train(void) {
                 NGCameraShake(2, 12);
             break;
         case BRAKES: {
-            /* A door of the second car stops in the middle of the picture */
-            static s16 stop;
-            if (head < view.left)
-                stop = (s16)(((view.left + view.right) >> 1) - DOOR - CAR);
-            fixed rest = FIX(stop) - train.x;
+            fixed rest = FIX(STOP) - train.x;
             fixed speed = NG_MIN(rest >> 5, FIX(9));
             if (speed < FIX(7) && train.speed >= FIX(7))
                 NGSfxPlayPriority(NGSFX_BRAKES, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
@@ -524,8 +530,11 @@ static void update_train(void) {
         NGDynLightSetEnabled(&world_light, LIGHT_TRAIN, 0);
     }
     head = (s16)(x + train.length);
-    NGParallaxSetOffset(train_layer, x, TRAIN_Y);
-    hide_wall(x < view.left - 4 && head > view.right + 4);
+    /* The layer has as many cars as an express. Those that a local does not have are out of sight:
+     * behind it when it comes, and before it when it leaves */
+    NGParallaxSetOffset(train_layer, head < view.right + CAR ? (s16)(head - CARS * CAR) : x,
+                        TRAIN_Y);
+    hide_wall(x, head);
     if (train.speed)
         NGDynLightMoveBeams(&world_light, (s16)(x + 60));
     /* White lights at its head, and red ones at its end */

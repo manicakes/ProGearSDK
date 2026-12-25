@@ -100,6 +100,16 @@ void NGParallaxSetOffset(NGParallaxHandle parallax, s16 offset_x, s16 offset_y);
  */
 void NGParallaxSetHeight(NGParallaxHandle parallax, u16 height);
 
+/**
+ * Show the layer only between two places on the screen (default 0 and SCREEN_WIDTH).
+ *
+ * For what stands behind something large that comes and goes: a wall behind a train
+ * does not have to be there where the train is, and so it takes no sprites of these
+ * lines. It works in columns of 16 pixels, so a little more than that may be shown.
+ * Nothing is shown if left is not less than right. May be called in every frame.
+ */
+void NGParallaxSetWindow(NGParallaxHandle parallax, s16 left, s16 right);
+
 /** Set Z-order within layer. */
 void NGParallaxSetZ(NGParallaxHandle parallax, u8 z);
 

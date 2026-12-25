@@ -236,6 +236,7 @@ NGParallaxHandle hills = NGParallaxCreate(
     FIX(0.5), FIX(0.5));                // Half the speed of the camera
 NGParallaxAddToScene(hills, offset_x, offset_y, z);
 NGParallaxSetAutoScroll(hills, FIX(0.25), 0);       // Clouds
+NGParallaxSetWindow(hills, 100, 320);               // Only what a train in front does not hide
 ```
 
 ### tilemap.h - Levels

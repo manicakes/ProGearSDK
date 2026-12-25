@@ -146,13 +146,16 @@ struct NGGraphic {
     u8 blank_from; /**< These rows of all its sprites are blank, for trimmed frames */
     u8 blank_to;
     u8 line_effect; /**< A raster effect moves its lines */
-    u16 scb3;       /**< Y and height of the chains */
-    u8 left_out;    /**< Its sprites have no height, to make room on a line */
-    u8 head;        /**< Sprite of the leftmost visible column */
-    u8 shown;       /**< Visible columns */
-    s16 head_x;     /**< X of the leftmost visible column */
-    s16 second_x;   /**< X of the second chain, if the ring wraps */
-    s16 offset_x;   /**< From screen_x to the first column, for trimmed frames */
+    u8 windowed;    /**< Only columns between these two places on the screen are shown */
+    s16 window_left;
+    s16 window_right;
+    u16 scb3;     /**< Y and height of the chains */
+    u8 left_out;  /**< Its sprites have no height, to make room on a line */
+    u8 head;      /**< Sprite of the leftmost visible column */
+    u8 shown;     /**< Visible columns */
+    s16 head_x;   /**< X of the leftmost visible column */
+    s16 second_x; /**< X of the second chain, if the ring wraps */
+    s16 offset_x; /**< From screen_x to the first column, for trimmed frames */
     s16 offset_y;
     s16 box_w; /**< Size of what they show in pixels, not for terrain and rings. See fits() */
     s16 box_h;
@@ -173,6 +176,9 @@ extern NGGraphic *_ng_graphics;
 extern u8 _ng_graphic_limit;
 extern u8 _ng_graphic_flickers; /**< How many of those with flicker have sprites */
 /** @} */
+
+/** Show only what is between two places on the screen. Not for terrain and trimmed frames. */
+void _NGGraphicSetWindow(NGGraphic *g, s16 left, s16 right);
 
 static inline s16 scale_px(s16 px, u16 scale) {
     return (scale == NG_GRAPHIC_SCALE_ONE) ? px : (s16)(NGMuls16(px, (s16)scale) >> 8);

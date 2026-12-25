@@ -103,6 +103,7 @@ in the tunnel, another train, a station that it does not stop at.
 | Windows of trains, and lamps of the tunnel, sweep over people, seats and walls | Beams, `NGDynLightSetBeams`: a row of lights that costs hardly more than one. The engine works out only the places that an edge of a beam has reached |
 | The tubes come back one by one, and stutter | `NGDynLightSetLamps` again: the car has seven of them, and those near the camera share four lights |
 | A rat runs in the dark, and stops while light falls on it | `NGDynLightBeamAt` says whether a beam is on it |
+| Up to 90 sprites on a line, and a train as wide as the picture | `NGParallaxSetWindow`: where the train is, the wall behind it takes no sprites |
 | Straps, people and a soda can sway and roll with the train | One number for the whole car |
 | The place is complete when the picture appears | `NGLitLightAll` lights everything that the camera shows at the end of the init function |
 

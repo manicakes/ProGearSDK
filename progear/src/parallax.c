@@ -353,6 +353,12 @@ void NGParallaxSetHeight(NGParallaxHandle handle, u16 height) {
     NGGraphicSetSize(p->graphic, p->graphic->display_width, height);
 }
 
+void NGParallaxSetWindow(NGParallaxHandle handle, s16 left, s16 right) {
+    Parallax *p = resolve_parallax(handle);
+    if (p)
+        _NGGraphicSetWindow(p->graphic, left, right);
+}
+
 void NGParallaxSetPalette(NGParallaxHandle handle, u8 palette) {
     Parallax *p = resolve_parallax(handle);
     if (!p)
@@ -415,7 +421,7 @@ void _NGParallaxSyncGraphics(void) {
 
 u8 _NGParallaxGetView(NGParallaxHandle handle, NGLayerView *out) {
     const Parallax *p = resolve_parallax(handle);
-    if (!p || !p->in_scene || !p->visible)
+    if (!p || !p->in_scene || !p->visible || p->graphic->window_left >= p->graphic->window_right)
         return 0;
     u16 width = SCREEN_WIDTH;
     if (p->scale != NG_GRAPHIC_SCALE_ONE) {

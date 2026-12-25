@@ -674,7 +674,7 @@ static void pad_columns(NGGraphic *g) {
  * Position the visible columns.
  *
  * @param head     Sprite offset of the leftmost visible column
- * @param shown    Visible columns
+ * @param shown    Visible columns, may be 0
  * @param x        X of the leftmost visible column
  * @param second_x X of the column in the first sprite, if the ring wraps there
  * @param y        Y of the first tile row
@@ -699,13 +699,13 @@ static void place_columns(NGGraphic *g, u8 head, u8 shown, s16 x, s16 second_x, 
         }
         for (; i < head; i++)
             *out++ = 0;
-        *out++ = scb3;
+        *out++ = shown ? scb3 : 0;
         u8 end = second ? g->hw_cols : (u8)(head + shown);
         for (i++; i < end; i++)
             *out++ = NG_SPRITE_STICKY_BIT;
         for (; i < g->hw_cols; i++)
             *out++ = 0;
-    } else if (scb3 != g->scb3) {
+    } else if (shown && scb3 != g->scb3) {
         NGVramQPut((u16)(NG_SCB3_BASE + first + head), scb3);
         if (second)
             NGVramQPut((u16)(NG_SCB3_BASE + first), scb3);
@@ -729,18 +729,18 @@ static void place_columns(NGGraphic *g, u8 head, u8 shown, s16 x, s16 second_x, 
 static void place_part(NGGraphic *g) {
     s16 screen_x = g->screen_x;
     u16 scale = g->scale_x;
-    u16 head = 0, end = 1;
-    if (screen_x < 0) {
+    u16 head = 0, end = 0;
+    if (screen_x < g->window_left) {
         u16 remainder;
-        NG_DIVU16((u32)(-screen_x) << TILE_SHIFT, scale, head, remainder);
+        NG_DIVU16((u32)(g->window_left - screen_x) << TILE_SHIFT, scale, head, remainder);
         (void)remainder;
     }
-    if (screen_x < (s16)SCREEN_WIDTH)
-        end = divide_up((u32)(SCREEN_WIDTH - screen_x) << TILE_SHIFT, scale);
+    if (screen_x < g->window_right)
+        end = divide_up((u32)(g->window_right - screen_x) << TILE_SHIFT, scale);
     if (end > g->hw_cols)
         end = g->hw_cols;
     if (head >= end)
-        head = (u16)(end - 1);
+        head = end = 0;
     s16 x = (s16)(screen_x + FIX_INT((fixed)(NGMulu16(head, scale) << 12) + FIX_HALF));
     place_columns(g, (u8)head, (u8)(end - head), x, 0, g->screen_y);
     g->parted = 1;
@@ -770,8 +770,9 @@ static void draw_fixed(NGGraphic *g) {
         g->box_h = scale_px((s16)g->full_h, g->scale_y);
         /* A raster effect may move lines, so what is near the edge can be on the screen */
         s16 beyond = g->line_effect ? 512 - SCREEN_WIDTH : (s16)(g->scale_x >> TILE_SHIFT);
-        if (g->hw_cols > MAX_SIMPLE_COLS && !is_loop(g) &&
-            (g->screen_x < -beyond || g->screen_x + g->box_w > (s16)SCREEN_WIDTH + beyond))
+        u8 wide = g->hw_cols > MAX_SIMPLE_COLS && !is_loop(g) &&
+                  (g->screen_x < -beyond || g->screen_x + g->box_w > (s16)SCREEN_WIDTH + beyond);
+        if (wide || g->windowed)
             place_part(g);
         else
             place_columns(g, 0, g->hw_cols, g->screen_x, 0, g->screen_y);
@@ -1028,8 +1029,21 @@ static void draw_ring(NGGraphic *g) {
     /* The columns up to the right edge */
     s16 left = FIX_INT(x);
     u16 count = columns_to_cover(scale);
-    if (left > 0)
+    if (g->windowed) {
+        if (left < g->window_left) {
+            u16 before, remainder;
+            NG_DIVU16((u32)(g->window_left - left) << TILE_SHIFT, scale, before, remainder);
+            (void)remainder;
+            first = (s16)(first + (s16)before);
+            x += NGMuls16((s16)before, (s16)scale) << 12;
+            left = FIX_INT(x);
+        }
+        count = 0;
+        if (left < g->window_right)
+            count = divide_up((u32)(g->window_right - left) << TILE_SHIFT, scale);
+    } else if (left > 0) {
         count = divide_up((u32)(SCREEN_WIDTH - left) << TILE_SHIFT, scale);
+    }
     if (count > num_sprites)
         count = num_sprites;
     s16 end = (s16)(first + (s16)count);
@@ -1037,7 +1051,12 @@ static void draw_ring(NGGraphic *g) {
         s16 all = (s16)(g->terrain ? g->src_tiles_w : g->num_cols);
         if (end > all)
             end = all;
+        if (first >= all)
+            first = (s16)(all - 1);
     }
+    u8 empty = end <= first;
+    if (empty) /* One column stays loaded, but it has no height */
+        end = (s16)(first + 1);
 
     u8 reload = (g->dirty & (DIRTY_TILES | DIRTY_FRAME | DIRTY_RANGE)) != 0;
 
@@ -1128,7 +1147,7 @@ static void draw_ring(NGGraphic *g) {
     if (g->dirty & (DIRTY_SHRINK | DIRTY_RANGE))
         pad_columns(g);
 
-    place_columns(g, head, shown, left, FIX_INT(second), y);
+    place_columns(g, head, empty ? 0 : shown, left, FIX_INT(second), y);
 }
 
 /**
@@ -1458,6 +1477,9 @@ NGGraphic *NGGraphicCreate(const NGGraphicConfig *config) {
     g->slice_bottom = TILE_SIZE;
     g->slice_left = TILE_SIZE;
     g->slice_right = TILE_SIZE;
+    g->windowed = 0;
+    g->window_left = 0;
+    g->window_right = SCREEN_WIDTH;
 
     g->hw_first = 0;
     g->hw_cols = 0;
@@ -1739,6 +1761,23 @@ void _NGGraphicSetLineEffect(NGGraphic *g, u8 on) {
         return;
     g->line_effect = on;
     touch(g, DIRTY_X | DIRTY_WANTED);
+}
+
+void _NGGraphicSetWindow(NGGraphic *g, s16 left, s16 right) {
+    if (left < 0)
+        left = 0;
+    if (right > (s16)SCREEN_WIDTH)
+        right = SCREEN_WIDTH;
+    if (g->window_left == left && g->window_right == right)
+        return;
+    g->window_left = left;
+    g->window_right = right;
+    g->windowed = (left > 0 || right < (s16)SCREEN_WIDTH) ? 1 : 0;
+    if (!g->ring) { /* So that it does not just move */
+        g->parted = 1;
+        g->box_w = NO_BOX;
+    }
+    touch(g, DIRTY_X);
 }
 
 void NGGraphicSetSize(NGGraphic *g, u16 width, u16 height) {
