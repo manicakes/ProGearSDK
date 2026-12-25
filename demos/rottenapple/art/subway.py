@@ -401,9 +401,9 @@ def riders():
     for i, name in enumerate(('holder_a', 'holder_b', 'holder_c', 'veteran')):
         holds = name != 'veteran'
         a = framed(cut('riders', i * 128, 108, 128, 148, holes=4 * holds), (80, 144))
-        if holds:                       # Arm, coat, trousers. Then the hand is at the bar, and one
-            a = shorter(a, ((15, 27, 7), (58, 86, 5), (112, 132, 5)))   # can see the bar in it
-            a[25:27, 57:62] = a[27, 57:61] = 0
+        if holds:                       # Arm, coat, trousers. Then the hand is at the bar, and
+            a = shorter(a, ((15, 27, 7), (58, 86, 5), (112, 132, 5)))   # open where it comes out
+            a[25:28, 57:66] = 0
         lit(name, [bent(a, k, hand=holds) for k in (-4, -2, 0, 2, 4)])
 
 
