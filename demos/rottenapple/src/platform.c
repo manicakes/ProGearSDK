@@ -262,6 +262,56 @@ static void switch_arc(u8 burns) {
     }
 }
 
+/* The sparks are actors, so that whoever walks past is in front of them */
+#define SPARKS 8
+
+typedef struct {
+    NGActorHandle actor;
+    fixed x, h, vx, vh;
+    u8 life;
+} Spark;
+
+static NGPool sparks;
+
+static void create_sparks(void) {
+    static const NGPoolConfig config = {.arena = &ng_arena_state,
+                                        .stride = sizeof(Spark),
+                                        .capacity = SPARKS,
+                                        .asset = &NGVisualAsset_sparks,
+                                        .anchor = NG_ANCHOR_CENTER};
+    NGPoolInit(&sparks, &config);
+}
+
+static void throw_spark(void) {
+    Spark *s = NGPoolSpawn(&sparks);
+    if (!s)
+        return;
+    s->x = FIX(ARC_X);
+    s->h = FIX(240 - ARC_Y);
+    s->vx = (s16)Random() * 4; /* Up to two pixels to each side, and up */
+    s->vh = Random() * 2;
+    s->life = (u8)RandomBetween(14, 34);
+    NGActorSetZ(s->actor, (u8)(NGSceneGroundZ(240) + 3));
+}
+
+static void update_sparks(void) {
+    NG_POOL_FOREACH(Spark, s, &sparks) {
+        if (--s->life == 0) {
+            NGPoolRetire(&sparks, s);
+            continue;
+        }
+        s->x += s->vx;
+        s->h += s->vh;
+        s->vh -= FIX(0.15);
+        if (s->h < 0) { /* They jump on the floor */
+            s->h = 0;
+            s->vh = -s->vh / 2;
+        }
+        NGActorSetFrame(s->actor, (u8)(BIT_HOT + (s->life < 5 ? 2 : s->life < 10)));
+        NGActorSetPos(s->actor, s->x, FIX(240) - s->h);
+    }
+}
+
 static void update_welder(void) {
     if (--arc.frames == 0)
         switch_arc(!arc.burns);
@@ -278,7 +328,8 @@ static void update_welder(void) {
                        (u8)(bright - (bright >> 2)), (u8)(bright + 5), 170);
     NGDynLightSetPoint(&wall_light, WALL_WELDER, (s16)(ARC_X - view.left + with_wall(view.left)),
                        ARC_Y, 60, (u8)(bright >> 2), (u8)(bright >> 1), bright, 150);
-    EffectBits(FIX(ARC_X), FIX(238), FIX(32), 2, BIT_HOT);
+    throw_spark();
+    throw_spark();
 }
 
 /* === Wind: 0 to 16 === */
@@ -671,9 +722,9 @@ static void update_rats(void) {
                 rats[i].stands = (u8)RandomBetween(30, 100);
         }
         s16 x = FIX_INT(rats[i].x);
-        u8 hop = !rats[i].stands && (game.frame & 4);
-        NGActorSetFrame(rats[i].actor, i ? 2 : rats[i].stands ? 1 : 0);
-        NGActorSetPos(rats[i].actor, rats[i].x, FIX((i ? 235 : EDGE - 3) - hop / 4));
+        u8 runs = (u8)((i ? RAT_CARRIES : RAT_RUNS) + RatStep(x, rats[i].speed < 0));
+        NGActorSetFrame(rats[i].actor, rats[i].stands ? RAT_SITS : runs);
+        NGActorSetPos(rats[i].actor, rats[i].x, FIX(i ? 235 : EDGE - 3));
         if (x < view.left - 30 || x > view.right + 30)
             rats[i].wait = (u16)RandomBetween(200, 700);
     }
@@ -689,6 +740,7 @@ static void init(void) {
     arc_actor = PlainCreate(&NGVisualAsset_arc, 1, (u8)(NGSceneGroundZ(240) + 2));
     NGActorSetPos(arc_actor, FIX(ARC_X), FIX(ARC_Y));
     NGActorSetVisible(arc_actor, 0);
+    create_sparks();
     arc.burns = 0;
     arc.frames = 60;
     spark_actor = PlainCreate(&NGVisualAsset_arc, 1, Z_ARC);
@@ -731,6 +783,7 @@ static void update(void) {
         update_welder();
     else if (arc.burns) /* He waits until the express has passed */
         switch_arc(0);
+    update_sparks();
     update_commuters();
     update_far_walkers();
     update_rats();

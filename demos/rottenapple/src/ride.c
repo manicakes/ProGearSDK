@@ -130,8 +130,8 @@ static void update_rat(void) {
     u8 seen = NGDynLightBeamAt(&world_light, FIX_INT(rat_x), RAT_Y) != 0;
     if (!seen)
         rat_x -= FIX(2.2);
-    NGActorSetFrame(rat, seen);
-    NGActorSetPos(rat, rat_x, FIX(RAT_Y - (!seen && (game.frame & 4))));
+    NGActorSetFrame(rat, seen ? RAT_SITS : RAT_RUNS + RatStep(FIX_INT(rat_x), 1));
+    NGActorSetPos(rat, rat_x, FIX(RAT_Y));
     if (FIX_INT(rat_x) < view.left - 30) {
         rat_runs = 0;
         NGActorSetVisible(rat, 0);

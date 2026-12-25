@@ -64,6 +64,13 @@ typedef struct {
 /** How bright it is, 0 to 16, from how bright it was. Every frame. */
 u8 BrokenTubeUpdate(BrokenTube *tube, u8 bright);
 
+/** The rats: four pictures of one that runs, one that sits up, and four with a slice of pizza. */
+enum { RAT_RUNS = 0, RAT_SITS = 4, RAT_CARRIES = 5 };
+/** Its legs are as fast as the rat. */
+static inline u8 RatStep(s16 x, u8 goes_left) {
+    return (u8)(((goes_left ? -x : x) >> 3) & 3);
+}
+
 /** A picture without light, by the middle of its lower edge or its own middle. */
 NGActorHandle PlainCreate(const NGVisualAsset *asset, u8 from_middle, u8 z);
 

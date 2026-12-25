@@ -352,7 +352,8 @@ def with_face(f, skin, colors, down, marks):
 LOOPS = {'newspaper_wind': (80, 128), 'sax_play': (72, 120), 'beggar_cup': (96, 96),
          'walk_suit': (80, 128), 'walk_coat': (80, 128), 'walk_boy': (80, 128),
          'walk_nurse': (80, 128), 'office_idle': (64, 128), 'bags_idle': (80, 112),
-         'police_idle': (64, 128), 'girl_idle': (72, 128)}
+         'police_idle': (64, 128), 'girl_idle': (72, 128),
+         'rat_runs': (64, 48), 'rat_carries': (64, 48)}
 
 
 def musicians():
@@ -472,7 +473,11 @@ def furniture():
 
 
 def animals():
-    lit('rats', [put(cut('rats', i * 48, 0, 48, 48), (48, 32), 0, -14) for i in range(3)])
+    """One runs, sits up, and runs with a slice of pizza"""
+    def runs(name):
+        return [put(f, (48, 32), -8, -9) for f in loop(name, 4)]
+    sits = put(cut('rats', 48, 0, 48, 48, holes=4), (48, 32), 0, -14)
+    lit('rats', [*runs('rat_runs'), sits, *runs('rat_carries')])
 
 
 def arcs():
