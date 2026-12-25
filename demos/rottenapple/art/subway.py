@@ -24,9 +24,9 @@ def edge_of(solid):
     return solid & ~(p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:])
 
 
-def cut(name, x, y, w, h, keep=1, holes=False):
+def cut(name, x, y, w, h, keep=1, holes=0):
     """One thing from a sheet. Its outline is dark, so light pixels at the edge are what is left of
-    the background. `holes` cuts out what can be seen through it, too"""
+    the background. `holes` cuts out what can be seen through it, too, from that many pixels on"""
     a = load(name)[y:y + h, x:x + w].copy()
     if (a[..., 3] > 127).all():
         ring = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])[:, :3]
@@ -37,7 +37,7 @@ def cut(name, x, y, w, h, keep=1, holes=False):
         solid = ~spread(gray, rim)
         if holes:
             for p in parts(solid & near(a, back, 7)):
-                if p.sum() >= 6:
+                if p.sum() >= holes:
                     solid &= ~p
     else:
         solid = a[..., 3] > 127
@@ -69,9 +69,24 @@ def bent(a, much, foot=0, hand=None):
     out = np.zeros_like(a)
     for y in range(a.shape[0]):
         up = min(max(low - y, 0) / (low - top), 1)
-        x = np.sin(up * np.pi * .85) if hand else up**1.5
+        x = np.sin(up * np.pi) if hand else up**1.5
         out[y] = np.roll(a[y], round(much * x), 0)
     return out
+
+
+def shorter(a, places):
+    """Take lines out where one looks like the next, so that no other pixel changes. `places` has
+    the first and last line of each place, and how many"""
+    a = a.astype(int)
+    gone = []
+    for first, last, count in places:
+        for _ in range(count):          # Not two next to each other, as long as there are others
+            def cost(y):
+                close = min((abs(y - g) for g in gone), default=9)
+                return abs(a[y] - a[y + 1]).sum() + (4000 if close < 2 else 0)
+            gone.append(min((y for y in range(first, last) if y not in gone), key=cost))
+    kept = np.delete(a, gone, 0)
+    return np.pad(kept, ((len(gone), 0), (0, 0), (0, 0))).astype(np.uint8)
 
 
 def nodding(a, neck, down):
@@ -351,7 +366,7 @@ def musicians():
     lit('sax', frames)
     drums = []
     for i in range(3):
-        a = cut('drummer', i * 128, 0, 128, 121, holes=True)
+        a = cut('drummer', i * 128, 0, 128, 121, holes=6)
         drums.append(put(a, (96, 128), -18, 5))
     lit('drummer', drums)
 
@@ -384,8 +399,12 @@ def riders():
         a = framed(cut('riders_b', x, 32, w, 96), (64, 96))
         lit(name, [bent(a, k, 30) for k in (-2, 0, 2)])
     for i, name in enumerate(('holder_a', 'holder_b', 'holder_c', 'veteran')):
-        a = framed(cut('riders', i * 128, 108, 128, 148), (80, 144))
-        lit(name, [bent(a, k, hand=name != 'veteran') for k in (-4, -2, 0, 2, 4)])
+        holds = name != 'veteran'
+        a = framed(cut('riders', i * 128, 108, 128, 148, holes=4 * holds), (80, 144))
+        if holds:                       # Arm, coat, trousers. Then the hand is at the bar, and one
+            a = shorter(a, ((15, 27, 7), (58, 86, 5), (112, 132, 5)))   # can see the bar in it
+            a[25:27, 57:62] = a[27, 57:61] = 0
+        lit(name, [bent(a, k, hand=holds) for k in (-4, -2, 0, 2, 4)])
 
 
 # === Things ===
@@ -426,17 +445,17 @@ def furniture():
     def thing(x, y, w, h, **more):
         return cut('station_things', x, y, w, h, **more)
     lit('column', [framed(thing(2, 76, 58, 180), (64, 176), 0)])
-    lit('bench', [framed(thing(68, 68, 136, 60, holes=True), (144, 64))])
+    lit('bench', [framed(thing(68, 68, 136, 60, holes=6), (144, 64))])
     lit('soda', [framed(thing(212, 40, 62, 102), (64, 112))],
         lambda a: shining(a, (225, 215, 170), (256, 256, 236)) &
         (np.arange(112)[:, None] < 60), 2)
-    lit('barricade', [framed(thing(278, 62, 106, 82, holes=True), (112, 96))],
+    lit('barricade', [framed(thing(278, 62, 106, 82, holes=6), (112, 96))],
         lambda a: (np.arange(96)[:, None] < 34) & (a[..., 0] > 190) & (a[..., 2] < 150), 3)
     lit('basket', [framed(thing(382, 58, 54, 84), (64, 96))])
     lit('phone', [framed(thing(446, 58, 52, 84), (64, 96))])
     tools = [framed(thing(134, 202, 52, 42), (64, 64)), framed(thing(232, 184, 68, 58), (64, 64))]
     lit('tools', tools)
-    lit('lantern', [framed(thing(196, 192, 28, 50, holes=True), (32, 64))],
+    lit('lantern', [framed(thing(196, 192, 28, 50, holes=6), (32, 64))],
         lambda a: shining(a, (240, 200, 110), (256, 256, 256)), 2)
     lit('strap', [strap(k) for k in (-7, -4, 0, 4, 7)])
     lit('soda_can', can(RED))

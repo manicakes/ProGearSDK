@@ -305,10 +305,10 @@ static void create_papers(void) {
 
 /* They lie between the rails, where one does not see them, until a train pushes the air through
  * the station. Then they fly over the tracks, and fall down there again */
-static void update_papers(void) {
+static void update_papers(u8 most) {
     for (u8 i = 0; i < PAPERS; i++) {
         if (!papers[i].flies) {
-            if (wind < 6 || (Random() & 15))
+            if (wind < 6 || i >= most || (Random() & 15))
                 continue;
             papers[i].flies = 1;
             papers[i].x = FIX(RandomBetween((s16)(view.left - 40), (s16)(view.right - 60)));
@@ -610,7 +610,8 @@ static void update_wind(void) {
         blows = !blows;
         NGActorSetAnim(DecorActor(READER), blows);
     }
-    update_papers();
+    /* As long as the wall is there, a line has no room for more */
+    update_papers(train.state == PASSES ? PAPERS : 2);
 }
 
 /* === On the way === */

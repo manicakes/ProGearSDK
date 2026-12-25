@@ -212,9 +212,9 @@ static void update_outside(void) {
     /* A line has room for 96 sprites, and who sits there needs most of them. So there is no wall
      * where something is in front of it */
     if (x > view.left)
-        NGParallaxSetWindow(tunnel, 0, (s16)(x - view.left + 8));
+        NGParallaxSetWindow(tunnel, 0, (s16)(x - view.left + 2));
     else
-        NGParallaxSetWindow(tunnel, (s16)NG_MAX(end - view.left - 8, 0), SCREEN_WIDTH);
+        NGParallaxSetWindow(tunnel, (s16)NG_MAX(end - view.left - 2, 0), SCREEN_WIDTH);
     if (end < view.left - 60) { /* Its light leans to the right */
         NGParallaxDestroy(outside.layer);
         outside.layer = NG_PARALLAX_INVALID;
