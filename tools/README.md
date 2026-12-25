@@ -88,6 +88,7 @@ palettes:
   ui_colors:
     colors: [0x8000, 0xFFFF, ...] # Manual 16-color array (NeoGeo format)
     index: 200                   # Optional: a certain palette, 16 to 255
+  floor_colors: { reserve: 22 }  # So many that the game fills by itself, from NGPAL_FLOOR_COLORS on
 
 # Visual assets (sprites)
 visual_assets:
@@ -164,12 +165,12 @@ multiples of 16.
 | `palette` | A named palette, or a number. Without it, the tool makes one of the most frequent 15 colors |
 | `trim` | [Leave out empty borders](#characters-with-frames-of-different-sizes) |
 | `boxes` | [Hit boxes](#hit-boxes) |
-| `mode` | `highcolor` for [hundreds of colors](#backgrounds-with-hundreds-of-colors), `normal_lit` for [normal maps](#normal-maps) |
+| `mode` | `highcolor` for [hundreds of colors](#backgrounds-with-hundreds-of-colors), `lit` for [backgrounds that lights shine on](#backgrounds-that-lights-shine-on), `normal_lit` for [normal maps](#normal-maps) |
 | `auto_anim: 4` or `8` | The video chip shows the 4 or 8 frames in turn by itself, all at the same speed, for water and flames. `NGAutoAnimSetSpeed()` sets that. It costs no time at all |
 | `dedup: false` | Keep equal tiles twice. Normally, equal and mirrored tiles are stored once |
 | `bank` | [A ROM bank for its map](#games-with-more-than-1-mb-of-program-rom) |
 
-`trim` works with neither `auto_anim` nor the two modes.
+`trim` works with neither `auto_anim` nor the modes.
 
 ### Characters With Frames of Different Sizes
 
@@ -230,6 +231,33 @@ have hundreds of colors, and in the game it costs no more time than any other.
 All assets share the 240 palettes for sprites, so give most of them to the picture that covers
 most of the screen. `NGPalAlloc()` returns 0 when no palette is left for the game itself. Pixel
 art that is drawn for this looks better without dithering.
+
+### Backgrounds That Lights Shine On
+
+With `mode: lit`, lamps, sparks and headlights can light each place of a wall or a floor for
+itself (`NGLitCreatePicture()`):
+
+```yaml
+visual_assets:
+  - name: station
+    source: assets/station.png          # Drawn as if it were bright there
+    mode: lit
+    zones: 22                           # Default 22, enough to fill the screen
+    bands: [2, 2, 3]                    # Rows of tiles, from the top. Default: 2 in each
+```
+
+A place is 16 pixels wide and as high as its band, and has 15 colors of its own, so the picture
+can have hundreds of them. The picture takes `zones` palettes for each band, 66 in this example,
+however wide it is. When the camera moves, a place that leaves the screen hands its palette to the
+one that enters, so there have to be more zones than the camera shows columns, which are 21 at
+most without zoom.
+
+More bands make round patches of light, but each needs palettes and time. Put the edges of bands
+where the picture has an edge anyway: under a ceiling, or where a wall ends. A layer that repeats
+needs a width that is a multiple of `zones` columns.
+
+Colors that are almost gray turn into stripes of green and purple in weak light, because the
+console has so few dark colors. Pure gray stays gray.
 
 ### Normal Maps
 
@@ -412,6 +440,8 @@ NGLevelLoad(NGLEVEL_DOCKS);
 - The first level is loaded from the start. The order of the list is also that of the numbers,
   from 0 to `NGLEVEL_COUNT - 1`, so `NGLevelLoad(stage)` works too.
 - Palettes from `NGPalAlloc()` never belong to a level. They stay yours when the level changes.
+- `reserve` keeps palettes for the game that change with the level, see
+  [the format](#assetsyaml-format).
 - The tool prints how many palettes each level has, and how many are left for `NGPalAlloc()`.
   When a level has too many, it names those who take the most.
 - With `EXTRA_ASSETS` in the Makefile, each level can have a file of its own, which lists its

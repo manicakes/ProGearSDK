@@ -32,6 +32,10 @@ are the rules that keep it out of this game. `check.py` measures those that can 
 - Put 6 to 27 pictures on one canvas of 512x512. That is cheaper, and they fit to each other.
 - For a loop take an animation style, and begin with the finished sprite in its 15 colors. Say what
   stays: "both feet stay on the ground, face does not change".
+- Put a plain green background behind a loop, not gray or white. Clothes and hats have these colors,
+  and then they get holes. White clothes get them even so: the nurse had to wear light blue.
+- What will be dark in the game, like the floor of the train, is drawn in pure grays. A trace of green or
+  purple that nobody sees in bright light becomes a patch of color in weak light.
 - The street is drawn at night, with the light of its shops. People and things are drawn in even
   light, because the game lights them.
 - A flat area stays flat, whatever the prompt says. For bricks on a wall put rows of bricks into the

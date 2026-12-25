@@ -201,12 +201,47 @@ def street():
                                      tones(0.6, (3136, 0.8, 5), (6272, 0.3, 7), (4186, 0.4, 6))]), 0.6)
 
 
+def subway():
+    """Under the street everything has an echo"""
+    def echo(signal, far=0.09, much=0.34):
+        return mix(signal, *(after(far * k, signal * much ** k) for k in (1, 2, 3)))
+    # Plastic buckets, upside down
+    save('bucket', mix(decay(sweep(178, 112, 0.20, 0.5), 20), 0.35 * decay(hiss(0.03, 0.05, 0.4), 90)),
+         0.8)
+    save('bucket_rim', mix(tones(0.06, (690, 0.7, 60), (1130, 0.5, 80)),
+                           0.5 * decay(hiss(0.02, 0.2, 0.8), 160)), 0.5)
+    save('bucket_slap', mix(decay(sweep(420, 260, 0.12, 0.5), 32), 0.7 * decay(hiss(0.09, 0.1, 0.7), 45)),
+         0.75)
+    # The wheels as one hears them inside
+    joint = lambda a: a * mix(decay(sweep(130, 58, 0.10), 30), 0.7 * decay(hiss(0.08, 0.02, 0.3), 40))
+    save('clack', mix(joint(1), after(0.085, joint(0.75))), 0.75)
+    x = t(1.5)
+    squeal = np.sin(2 * np.pi * np.cumsum(2350 - 330 * x + 28 * np.sin(x * 70)) / RATE)
+    save('brakes', env(squeal + 0.5 * np.sin(2 * np.pi * np.cumsum(3140 - 300 * x) / RATE) +
+                       0.5 * hiss(1.5, 0.1, 0.5), 0.35, 0.6), 0.34)
+    save('chime', echo(mix(tones(0.55, (659, 0.8, 5), (1318, 0.3, 7), (1977, 0.12, 9)),
+                           after(0.34, tones(0.8, (523, 0.8, 4), (1046, 0.3, 6), (1569, 0.12, 8))))), 0.6)
+    buzz = square(np.sin(2 * np.pi * 120 * t(0.34))) * (0.5 + 0.5 * hiss(0.34, 0, 0.02))
+    save('arc_buzz', env(0.6 * buzz + 1.1 * hiss(0.34, 0.3, 1) * (hiss(0.34, 0, 0.03) > 0.1), 0.004, 0.12), 0.55)
+    save('wind', env(hiss(2.4, 0.01, 0.10) * (1 + 0.4 * np.sin(t(2.4) * 5)), 1.5, 0.8), 0.55)
+    n = lambda f: square(np.sin(2 * np.pi * f * t(1.0)))
+    save('train_horn', echo(env((n(311) + n(370) + n(466)) / 3, 0.03, 0.25), 0.12, 0.4), 0.55)
+    save('tink', mix(tones(0.12, (2900, 0.6, 40), (4350, 0.4, 55)), 0.4 * decay(hiss(0.02, 0.4, 1), 150)),
+         0.35)
+    squeak = lambda a, b: env(sweep(a, b, 0.06), 0.008, 0.03)
+    save('squeak', np.concatenate([squeak(2500, 3400), np.zeros(int(0.04 * RATE)), squeak(2700, 3600)]),
+         0.3)
+    save('doors', mix(env(hiss(0.45, 0.15, 0.7), 0.02, 0.3) * 0.5,
+                      after(0.38, tones(0.2, (180, 0.8, 22), (420, 0.4, 28)))), 0.55)
+
+
 def make():
     ASSETS.mkdir(exist_ok=True)
     drums()
     fight()
     voices()
     street()
+    subway()
 
 
 if __name__ == '__main__':

@@ -73,6 +73,22 @@ typedef struct {
 } NGDynLight;
 
 /**
+ * Patches of light in a row that move together: what falls through the windows of a train that
+ * passes, or into its cars from the lamps of a tunnel, or one patch before an open door.
+ */
+typedef struct {
+    s16 x;           /**< Where one of the patches begins, on the line y = 0 */
+    u16 every;       /**< Pixels from one patch to the next, or 0 if there is only this one */
+    u16 width;       /**< Of a patch, with its edges. 0 = no light */
+    u8 edge;         /**< Pixels from dark to bright on both sides */
+    s8 lean;         /**< Pixels to the right for every 16 pixels down */
+    s16 top, bottom; /**< The light reaches y from top to bottom - 1 */
+    u8 r, g, b;      /**< Color, 0..31 */
+    s8 from_x, from_y, from_z; /**< Where it comes from, as for a light with radius 0. Only
+                                    matters for things with normals */
+} NGDynLightBeams;
+
+/**
  * Lighting rig containing ambient light and up to NG_DYNLIGHT_MAX dynamic lights.
  */
 typedef struct {
@@ -82,6 +98,10 @@ typedef struct {
                                              changes without one see NGDynLightWorldChanged() */
     u16 amb_version;                    /**< Version when the ambient light last changed */
     NGDynLight lights[NG_DYNLIGHT_MAX]; /**< Dynamic light slots */
+    NGDynLightBeams beams;              /**< See NGDynLightSetBeams() */
+    u16 beams_version;                  /**< Another number after each change of the beams */
+    u16 beams_look;                     /**< The same, but not if they only move */
+    u16 beams_part;                     /**< Internal: of the brightness, for each pixel */
 } NGDynLightWorld;
 
 /**
@@ -107,6 +127,22 @@ void NGDynLightSetAmbient(NGDynLightWorld *world, u8 r, u8 g, u8 b);
 
 /** @cond INTERNAL */
 u16 _NGDynLightChanged(NGDynLightWorld *world);
+/* The colors of a place in a picture (visual.h) in light of a level */
+/* What NGDynLightLevelRow() is made of: the light without beams, the step of the beams from 0 to
+ * 4 at each point, the light that these steps add, and the sum of two lights */
+void _NGDynLightPlainRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
+                         u16 *levels);
+void _NGDynLightBeamRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count, u8 *steps);
+typedef struct {
+    u8 at, step;
+} _NGBeamChange;
+/* The places of a row that have another step than in `steps`, a ring of `size` of which `first`
+ * belongs to the first place. Returns how many */
+u8 _NGDynLightBeamChanges(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
+                          const u8 *steps, u8 first, u8 size, _NGBeamChange *out);
+void _NGDynLightBeamLevels(const NGDynLightWorld *world, u16 levels[5]);
+u16 _NGDynLightAddLevels(u16 a, u16 b);
+void _NGDynLightShadePlace(const u8 *colors, u16 level, NGColor out_pal[NG_PAL_SIZE]);
 /** @endcond */
 
 /**
@@ -149,6 +185,66 @@ static inline void NGDynLightSetPoint(NGDynLightWorld *world, u8 index, s16 x, s
  * Enable or disable a light slot without losing its parameters.
  */
 void NGDynLightSetEnabled(NGDynLightWorld *world, u8 index, u8 enabled);
+
+/** A light that has a place in a level, for NGDynLightSetLamps() */
+typedef struct {
+    s16 x, y, z;
+    u8 r, g, b;
+    s16 radius;
+} NGDynLamp;
+
+/**
+ * Let the closest lamps of a level shine. A level can have any number of them, sorted by x, and a
+ * world only has NG_DYNLIGHT_MAX lights. Call this in every frame. Of lamps that did not change,
+ * nothing is lit again.
+ *
+ * @code
+ * static const NGDynLamp lamps[] = {{120, 90, 40, 28, 30, 26, 200}, {360, ...}, {600, ...}, ...};
+ * static u8 bright[5] = {16, 16, 16, 16, 16};
+ *
+ * bright[2] = NGRandRange(0, 16);          // This one is broken
+ * NGDynLightSetLamps(&station, 0, 3, lamps, bright, 5, middle_of_the_picture);
+ * @endcode
+ *
+ * @param world  Target world
+ * @param first  The first light for this
+ * @param slots  So many lights. All that reach into the picture have to find room, or one sees
+ *               how they come and go
+ * @param lamps  The lamps, from left to right
+ * @param bright How bright each one is, from 0 to 16. NULL: all shine
+ * @param count  How many lamps
+ * @param x      The closest ones to here
+ */
+void NGDynLightSetLamps(NGDynLightWorld *world, u8 first, u8 slots, const NGDynLamp *lamps,
+                        const u8 *bright, u8 count, s16 x);
+
+/**
+ * Add patches of light that move, on top of the other lights.
+ *
+ * They have four steps from dark to bright, so that a palette changes only while an edge
+ * passes it, and not in every frame.
+ *
+ * @code
+ * // Lamps of a tunnel shine through windows, one patch every 128 pixels
+ * static const NGDynLightBeams lamps = {.every = 128, .width = 56, .edge = 15, .lean = 4,
+ *                                       .bottom = 512, .r = 28, .g = 18, .b = 8,
+ *                                       .from_x = -40, .from_y = -60, .from_z = 80};
+ * NGDynLightSetBeams(&car, &lamps);
+ *
+ * // Every frame
+ * NGDynLightMoveBeams(&car, x -= 8);
+ * @endcode
+ *
+ * @param world Target world
+ * @param beams What they look like, copied. NULL for no beams
+ */
+void NGDynLightSetBeams(NGDynLightWorld *world, const NGDynLightBeams *beams);
+
+/** Move all beams of a world, so that one of them begins at x. */
+void NGDynLightMoveBeams(NGDynLightWorld *world, s16 x);
+
+/** How much of the beams falls on a place: 0, 16, 32, 48 or 64 for all of it. */
+u8 NGDynLightBeamAt(const NGDynLightWorld *world, s16 x, s16 y);
 
 /**
  * Evaluate Blinn-Phong normal-mapped shading for a material at world/screen

@@ -12,6 +12,7 @@
 #include "game_hud.h"
 #include "hero.h"
 #include "things_data.h"
+#include "street.h"
 #include "world.h"
 
 /* === Who waits where === */
@@ -159,9 +160,9 @@ void StageFoeFell(const Foe *foe) {
 u8 StageUpdateArrival(void) {
     u16 t = game.act_frames;
     if (t == 30)
-        WorldSendTrain(1);
+        StreetSendTrain(1);
     if (!boss) {
-        if (WorldTrainHasStopped()) {
+        if (StreetTrainHasStopped()) {
             s16 x = (s16)(WorldRight() - 110);
             Foe *foe = FoesSpawn(KIND_LORD, 0, x, 262);
             if (foe) {
@@ -176,7 +177,7 @@ u8 StageUpdateArrival(void) {
         return 0;
     }
     if (t == 330)
-        WorldTrainLeave();
+        StreetTrainLeave();
     return t > 360 && boss->f.state != ST_ENTER && boss->f.state != ST_TAUNT;
 }
 
@@ -201,6 +202,8 @@ static const Can can_list[CANS] = {
     {176, 246, 1},  {432, 288, 0},  {646, 246, 2},  {1012, 290, 1}, {1150, 250, 0},
     {1462, 286, 3}, {1690, 290, 2}, {1812, 266, 1}, {2040, 288, 3},
 };
+
+static u8 cans_here; /* Only in the street */
 
 /* Never more than this are in the picture, one after the other */
 #define CAN_PALETTES 3
@@ -281,7 +284,7 @@ static void hop(u8 can, fixed speed) {
 }
 
 void StageStrike(s16 x, s16 y, s16 reach) {
-    for (u8 i = 0; i < CANS; i++) {
+    for (u8 i = 0; i < cans_here; i++) {
         const Can *c = &can_list[i];
         if (cans[i].state != CAN_WHOLE || Distance(c->x, x) > reach || Distance(c->y, y) > 18)
             continue;
@@ -299,7 +302,7 @@ void StageStrike(s16 x, s16 y, s16 reach) {
 }
 
 void StageShake(void) {
-    for (u8 i = 0; i < CANS; i++) {
+    for (u8 i = 0; i < cans_here; i++) {
         if (cans[i].state == CAN_WHOLE && !cans[i].hops)
             hop(i, FIX(1.8));
     }
@@ -334,11 +337,13 @@ static void update_cans(void) {
 /* === All of it === */
 
 void StageInit(void) {
-    u8 palettes = NGPalAlloc(CAN_PALETTES);
+    cans_here = WorldPlace() == PLACE_STREET ? CANS : 0;
+    if (!cans_here)
+        return;
     for (u8 i = 0; i < CANS; i++) {
         NGActorHandle a = cans[i].actor = NGActorCreate(&NGVisualAsset_can);
         NGActorSetAnchorPixels(a, 32, 77);
-        u8 palette = (u8)(palettes + i % CAN_PALETTES);
+        u8 palette = (u8)(NGPAL_CAN_COLORS + i % CAN_PALETTES);
         NGActorSetPalette(a, palette);
         NGLitHandle lit = NGLitCreate(&world_light, &can_material, palette);
         NGLitFollow(lit, a, 0, -34);
@@ -376,6 +381,8 @@ void StageReset(void) {
 }
 
 void StageUpdateThings(void) {
+    if (!cans_here)
+        return;
     update_cans();
     update_food();
 }

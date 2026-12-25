@@ -94,7 +94,7 @@ High-level game development abstractions.
 | @ref hitbox.h | Hit boxes, and attacks that hit once |
 | @ref pool.h | Bullets, enemies, coins: many of the same, created once |
 | @ref lighting.h | Colors of the whole scene (day/night, flashes) |
-| @ref lit.h | Things and floors in dynamic light, in the time that a frame has left |
+| @ref lit.h | Things, floors and backgrounds in dynamic light, in the time that a frame has left |
 | @ref dynlight.h | Lights at a place, and what they do to a palette |
 | @ref raster.h | Effects from line to line: gradients, waves, floors in perspective |
 | @ref hud.h | Gauges, counters and text boxes on the fix layer |

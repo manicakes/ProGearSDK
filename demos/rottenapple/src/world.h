@@ -9,7 +9,13 @@
 
 #include "game.h"
 
-void WorldInit(void);
+enum { PLACE_STREET, PLACE_PLATFORM, PLACE_RIDE };
+
+/** Go to a place. Nothing may be in the scene, so this is for GameGoTo(). */
+void WorldEnter(u8 place);
+u8 WorldPlace(void);
+/** NGSONG_ */
+u8 WorldSong(void);
 void WorldUpdate(void);
 
 /* === Camera === */
@@ -42,13 +48,7 @@ extern NGDynLightWorld world_light;
 /** A flash of light at a place on the street, for a heavy blow. */
 void WorldFlash(fixed x, fixed y, u8 r, u8 g, u8 b);
 
-/* === The elevated train === */
-
-/** Send a train, which may stop over the street and wait. */
-void WorldSendTrain(u8 stops);
-u8 WorldTrainHasStopped(void);
-void WorldTrainLeave(void);
-/** The street shakes. */
+/** A train is close, and everything shakes. */
 u8 WorldIsRumbling(void);
 
 #endif

@@ -34,12 +34,23 @@ LIMITS = {
     'skyline': (1.0, 48), 'clouds': (0.6, 15),
     'cab': (1.0, 15), 'sedan': (1.0, 15), 'van': (1.0, 15), 'can': (1.5, 15), 'booth': (1.5, 15),
     'hydrant': (1.0, 15), 'mailbox': (1.0, 15), 'sacks': (1.5, 15), 'barrel': (1.0, 15),
+    'station': (1.6, 100), 'platform': (4.5, 64), 'subway': (1.0, 48), 'car': (1.6, 48),
+    'car_floor': (1.0, 32), 'tunnel': (0.6, 15), 'passing': (0.6, 15), 'alongside': (0.6, 15),
     'steam': (0.6, 15), 'neon': (2.5, 15), 'walker_a': (1.5, 15), 'walker_b': (1.5, 15), 'walker_c': (1.5, 15),
 }
 
-# Percent of an edge that may be white: some sneakers are. Not for pictures without a background
+# Who and what is in the subway
+SUBWAY = '''sax drummer reader beggar office bags police girl walk_suit walk_coat walk_boy walk_nurse
+    welder granddad column bench soda barricade basket phone tools lantern sign rats sleeper student
+    nun punk clerk shopper kid skater holder_a holder_b holder_c veteran strap soda_can'''
+LIMITS |= {name: (1.0, 15) for name in SUBWAY.split()}
+
+# Percent of an edge that may be white: some sneakers, buckets and shirts are. Not
+# for pictures without a background
 RIM = 2.0
-FULL = ('block', 'lot', 'ground', 'train', 'skyline', 'clouds')
+RIMS = {'drummer': 5.0, 'walk_boy': 4.0, 'clerk': 3.5}
+FULL = ('block', 'lot', 'ground', 'train', 'skyline', 'clouds', 'station', 'platform', 'subway', 'car',
+        'car_floor', 'tunnel', 'passing', 'alongside')
 
 # Name: frame size, where the loop begins, how many pictures, and percent that may flicker
 LOOPS = {
@@ -167,11 +178,11 @@ def problems(verbose=False):
         if number > colors:
             bad.append(f'{name}: {number} colors, more than {colors}')
         if name not in FULL:
-            found = white_rim(a, p)
+            found, most = white_rim(a, p), RIMS.get(name, RIM)
             if verbose:
-                print(f'{"":10} {found:5.2f}% of its edge is white (of {RIM})')
-            if found > RIM:
-                bad.append(f'{name}: {found:.1f}% of its edge is white, more than {RIM}')
+                print(f'{"":10} {found:5.2f}% of its edge is white (of {most})')
+            if found > most:
+                bad.append(f'{name}: {found:.1f}% of its edge is white, more than {most}')
         if name in LOOPS:
             *loop, most = LOOPS[name]
             frames = loop_of(a, *loop)

@@ -326,6 +326,17 @@ void _NGParallaxSystemInit(void);
 /** Sync parallax state to graphics hardware */
 void _NGParallaxSyncGraphics(void);
 
+/** The picture of a layer, and the part of it that shows */
+typedef struct {
+    const NGVisualAsset *asset;
+    s16 world_x, world_y; /* Of its upper left corner, if the camera is at 0 */
+    s16 left, right;      /* Pixels of the picture at the edges of the screen */
+    u8 endless;           /* It repeats */
+} NGLayerView;
+
+/** Returns 0 if the layer is not in the scene or hidden */
+u8 _NGParallaxGetView(NGParallaxHandle layer, NGLayerView *out);
+
 /** Destroy all active parallax layers (called by NGSceneReset) */
 void _NGParallaxDestroyAll(void);
 

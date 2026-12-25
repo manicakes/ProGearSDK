@@ -10,12 +10,16 @@ One street with three fights, a boss more than half again as tall as everybody e
 ending. It takes about four minutes. A tutorial before it shows all moves on a control panel,
 one after the other. A goes to the next one, and START skips the rest.
 
+The second level is in the making: a subway platform, and a ride on the train. So far Lou can
+only walk through it, see "The subway".
+
 ## Building
 
 ```bash
 make          # Build ROM files (automatically builds the SDK library first)
 make mame     # Build and run in MAME
 make mame PERF=1   # The same with hardly a late frame, see "The budget"
+make mame START=platform   # Begin in the subway station, or with START=ride in the train
 make check    # Check formatting, and lint
 ```
 
@@ -77,7 +81,30 @@ Trash cans break, and may have dinner in them. Who is thrown hits everybody on t
 | Impacts | Some frames of standstill, a flash of light, and slow motion for the big ones |
 | The tutorial | Nothing in it is recorded. A lesson is a list of what to do with the stick and the buttons, and Lou gets it the way he gets a player's hands. The control panel shows the same list |
 | Life bars, dialogs, score | Fix layer: `NGGauge`, `NGCounter`, `NGTextBox`, a font of its own |
-| Music | Two sequenced FM songs |
+| Music | Four sequenced FM songs |
+
+## The subway
+
+`START=platform` and `START=ride` begin in one of the two places. There is nobody to fight yet.
+Lou can walk around in them, and START goes from one to the other. The local also gets him there:
+walk up into one of its open doors.
+
+An express does not stop here. First comes its wind, and papers fly. Then it roars through, and its
+windows throw light on everybody. The local comes after it.
+
+In the train, the lights fail after a while. Then there is only what comes in from outside: lamps
+in the tunnel, another train, a station that it does not stop at.
+
+| On screen | How |
+|---|---|
+| The tiled wall, the platform, and the inside of the car change with the light, place by place | `mode: lit` in `assets.yaml` gives every 16 or 32 pixels palettes of their own, and `NGLitCreatePicture` keeps them up to date |
+| A tube that is about to fail, a red lantern, the yellow beacon of the building site | `NGDynLightSetLamps` and a few numbers per frame |
+| Somebody welds behind the barricade. Sparks at the third rail light the tunnel blue | Lights that jump between dark and very bright. The wall across the tracks has lights of its own, because it moves more slowly |
+| Windows of trains, and lamps of the tunnel, sweep over people, seats and walls | Beams, `NGDynLightSetBeams`: a row of lights that costs hardly more than one. The engine works out only the places that an edge of a beam has reached |
+| The tubes come back one by one, and stutter | `NGDynLightSetLamps` again: the car has seven of them, and those near the camera share four lights |
+| A rat runs in the dark, and stops while light falls on it | `NGDynLightBeamAt` says whether a beam is on it |
+| Straps, people and a soda can sway and roll with the train | One number for the whole car |
+| The place is complete when the picture appears | `NGLitLightAll` lights everything that the camera shows at the end of the init function |
 
 ## The budget
 
@@ -119,7 +146,12 @@ rottenapple/
 │   ├── main.c       # The course of the game, from the title to the ending; camera
 │   ├── tutorial.c   # All moves on a control panel, before the game begins
 │   ├── stage.c      # Who waits where on the street, trash cans and what is in them
-│   ├── world.c      # Ninth Avenue: light, trains, cars, birds, steam, neon
+│   ├── world.c      # What all places need: camera, flashes, quakes, a light for people
+│   ├── place.h      # What a place has to bring along
+│   ├── street.c     # Ninth Avenue: light, trains, cars, birds, steam, neon
+│   ├── platform.c   # The subway station: express, local, building site, commuters
+│   ├── ride.c       # The train: what passes outside, and the blackout
+│   ├── decor.c      # People and things that are only there
 │   ├── fighter.c    # What everybody has in common: falling, lying, being lit
 │   ├── hero.c       # Lou: hits, parry, roll, jumps
 │   ├── grapple.c    # What he does to people that he has got hold of
@@ -127,7 +159,8 @@ rottenapple/
 │   ├── effects.c    # Sparks, dust, shock waves
 │   ├── game_hud.c   # Life bars, score, dialogs, large text
 │   ├── cast_data.c  # Numbers about the pictures of people, written by art/cast.py
-│   └── things_data.c # The same for things, written by art/things.py
+│   ├── things_data.c # The same for things, written by art/things.py
+│   └── subway_data.c # And for the subway, written by art/subway.py
 ├── art/             # The drawings, and the scripts that make assets of them
 ├── assets/          # What they wrote, and the songs
 └── assets.yaml      # Asset definitions
@@ -152,7 +185,7 @@ as few canvases as possible, 564 poses on 47 of them, with the first one as refe
 others. So everybody keeps the same face and the same clothes in all moves. Breathing, swaying and
 struggling are loops of eight pictures that were made from one clean drawing, so their details stay.
 
-`art/drawn/` has the 86 drawings, `places.json` in there where the poses are, and `prompts.json`
+`art/drawn/` has the 112 drawings, `places.json` in there where the poses are, and `prompts.json`
 what was asked for each of them. `art/retro.py` asks again, or for something new. What comes back
 is no sprite yet. These scripts make one of it:
 
@@ -164,6 +197,7 @@ is no sprite yet. These scripts make one of it:
 | `grips.py` | Where Lou's hands are in every picture of a grip |
 | `light.py` | Guesses from place and brightness where each of the 15 colors faces, for `dynlight.h` |
 | `street.py` | Joins three drawings to one street, and makes the houses above the railway dark, except for their windows |
+| `subway.py` | The station, the car, the trains, and everybody in them. Dark places are gray in the drawing, so that the light alone gives them a color |
 | `panel.py` | Puts the control panel of the tutorial together, with all buttons up and all of them down |
 | `letters.py` | The shapes of the large letters, pixel by pixel. Their colors are from a drawing |
 | `things.py`, `effects.py`, `lettering.py` | Everything else |

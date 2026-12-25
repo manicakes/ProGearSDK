@@ -1152,6 +1152,17 @@ def add_palette(palette_registry, name, colors, owner=None, levels=None):
     return index
 
 
+def reserve_palettes(palette_registry, name, definition, levels):
+    """Numbers whose colors the game sets by itself"""
+    count = definition['reserve']
+    if not isinstance(count, int) or not 1 <= count <= 240 or len(definition) > 1:
+        raise ProgearAssetsError(f"Palette '{name}': 'reserve' is a number of palettes from 1 to "
+                                 "240, and stands alone")
+    first = palette_registry['_numbers'].take(name, levels, count)
+    palette_registry['_reserved'].append({'name': name, 'index': first, 'count': count,
+                                          'levels': levels})
+
+
 def levels_of(definition):
     """Numbers of the levels that an asset belongs to, or None for the whole game"""
     return definition.get('_levels')
@@ -1433,6 +1444,90 @@ def process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_regis
         'highcolor_palettes': len(pal_hw_indices),
     }
     return palettes[0], asset_info, unique_tiles_added
+
+
+LIT_BANDS = 6  # NG_PICTURE_BANDS
+
+
+def process_lit_picture(asset_def, yaml_dir, tile_pool, palette_registry):
+    """Compile a picture that lights shine on place by place (mode: lit).
+
+    The picture is divided into columns of 16 pixels and bands of some rows of tiles, and
+    where these cross is a place with 15 colors of its own. Places that are on the screen
+    together have different palettes, so NGLitCreatePicture() can light each of them for
+    itself. The palettes of a band come back every `zones` columns, and the tiles already
+    have their numbers. So scrolling costs nothing but the colors of the column that enters.
+
+    The colors of all places are in ROM, as offsets into the table that lights them.
+    """
+    name = asset_def['name']
+    zones = int(asset_def.get('zones', 22))
+    if not 1 <= zones <= 32:
+        raise ProgearAssetsError(f"Lit picture '{name}': zones must be 1..32 (got {zones})")
+    img, source_path = load_and_validate_image(asset_def['source'], yaml_dir)
+    width, height = img.size
+    if width % 16 or height % 16:
+        raise ProgearAssetsError(f"Lit picture '{name}': the size {width}x{height} has to be a "
+                                 "multiple of 16")
+    if 'frame_size' in asset_def or asset_def.get('animations'):
+        raise ProgearAssetsError(f"Lit picture '{name}': it can not be animated")
+    columns, rows = width // 16, height // 16
+    bands = asset_def.get('bands') or [min(2, rows - y) for y in range(0, rows, 2)]
+    if not isinstance(bands, list) or any(not isinstance(b, int) or b < 1 for b in bands):
+        raise ProgearAssetsError(f"Lit picture '{name}': bands is a list of rows, like [2, 3, 3]")
+    if sum(bands) != rows or len(bands) > LIT_BANDS:
+        raise ProgearAssetsError(
+            f"Lit picture '{name}': bands has to add up to its {rows} rows of tiles, in at most "
+            f"{LIT_BANDS} bands (got {bands})")
+
+    pixels = img.load()
+    first = palette_registry['_numbers'].take(name, levels_of(asset_def), zones * len(bands))
+    start_next_tile = tile_pool.next_tile
+    tilemap = [None] * (columns * rows)
+    colors = []
+    top = 0
+    for band, band_rows in enumerate(bands):
+        for column in range(columns):
+            place = [[pixels[column * 16 + x, top * 16 + y] for x in range(16)]
+                     for y in range(band_rows * 16)]
+            exact = [[tuple(int(LEVELS[v] + 0.5) for v in c[:3]) if c[3] >= 128 else None
+                      for c in line] for line in place]
+            counts = {}
+            for line in exact:
+                for c in line:
+                    if c is not None:
+                        counts[c] = counts.get(c, 0) + 1
+            palette = _fit_rgb5_palette(counts)[1:]
+            nearest = {c: 1 + min(range(15), key=lambda i, c=c: _rgb5_dist(c, palette[i]))
+                       for c in counts}
+            nearest[None] = 0
+            colors.append(palette)
+            for row in range(band_rows):
+                tile = [[nearest[c] for c in line] for line in exact[row * 16:row * 16 + 16]]
+                index, h_flip, v_flip = tile_pool.add_tile(tile, dedup=asset_def.get('dedup', True))
+                tilemap[(top + row) * columns + column] = pack_scb1_entry(
+                    index, h_flip, v_flip, 0, palette=first + band * zones + column % zones)
+        top += band_rows
+
+    asset_info = {
+        'name': name,
+        'base_tile': start_next_tile,
+        'width_pixels': width,
+        'height_pixels': height,
+        'width_tiles': columns,
+        'height_tiles': rows,
+        'tiles_per_frame': columns * rows,
+        'frame_count': 1,
+        'animations': [],
+        'palette_name': None,
+        'palette_idx': 0,
+        'tilemap': tilemap,
+        'boxes': [],
+        'frame_boxes': [],
+        'box_kinds': 0,
+        'lit_picture': {'palette': first, 'zones': zones, 'bands': bands, 'colors': colors},
+    }
+    return None, asset_info, tile_pool.next_tile - start_next_tile
 
 
 def parse_visual_animations(name, asset_def, frame_count):
@@ -1740,6 +1835,8 @@ def process_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry, is_ti
         raise ProgearAssetsError(f"Visual asset '{name}': 'trim' does not work with mode {mode}")
     if mode == 'highcolor':
         return process_highcolor_visual_asset(asset_def, yaml_dir, tile_pool, palette_registry)
+    if mode == 'lit':
+        return process_lit_picture(asset_def, yaml_dir, tile_pool, palette_registry)
     if mode == 'normal_lit':
         return process_normal_lit_visual_asset(
             asset_def, yaml_dir, tile_pool, palette_registry, is_tileset=is_tileset
@@ -2774,6 +2871,18 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
                 if (info.get('levels') is None if number is None
                     else number in (info.get('levels') or ()))]
 
+    reserved = palette_registry.get('_reserved', [])
+    unfilled = [(asset.get('levels'), asset['lit_picture']['palette'],
+                 asset['lit_picture']['zones'] * len(asset['lit_picture']['bands']))
+                for asset in assets_info if asset.get('lit_picture')]
+    unfilled += [(r['levels'], r['index'], r['count']) for r in reserved]
+
+    def unfilled_palettes(level=None):
+        """Numbers without colors, in all levels or one: lit.c or the game has them"""
+        return {number for levels, first, count in unfilled
+                if level is None or levels is None or level in levels
+                for number in range(first, first + count)}
+
     def level_list(levels):
         """What a debug build compares with the level that is loaded"""
         if levels is None:
@@ -2823,8 +2932,14 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         h_lines.append("// === Levels, for NGLevelLoad() ===")
         for number, level in enumerate(level_names):
             h_lines.append(f"#define NGLEVEL_{level.upper()} {number} "
-                           f"// {len(in_level(number))} palettes")
+                           f"// {len(in_level(number)) + len(unfilled_palettes(number))} palettes")
         h_lines.append(f"#define NGLEVEL_COUNT {len(level_names)}")
+        h_lines.append("")
+
+    for pal in reserved:
+        h_lines.append(f"#define NGPAL_{pal['name'].upper()} {pal['index']} "
+                       f"// The first of {pal['count']}, for the game")
+    if reserved:
         h_lines.append("")
 
     # === Palette Index Constants & Externs ===
@@ -2949,6 +3064,21 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append("};")
             c_lines.append("")
 
+        lit = asset.get('lit_picture')
+        if lit:
+            c_lines.append(f"static const u8 _{name}_colors[][NG_PICTURE_PLACE] = {{")
+            for place in lit['colors']:
+                c_lines.append("    {" + ", ".join(str(v * 2) for c in place for v in c) + "},")
+            c_lines.append("};")
+            c_lines.append(f"static const NGPictureZones _{name}_zones = {{")
+            c_lines.append(f"    .colors = _{name}_colors,")
+            c_lines.append(f"    .palette = {lit['palette']},")
+            c_lines.append(f"    .zones = {lit['zones']},")
+            c_lines.append(f"    .bands = {len(lit['bands'])},")
+            c_lines.append("    .rows = {" + ", ".join(str(rows) for rows in lit['bands']) + "},")
+            c_lines.append("};")
+            c_lines.append("")
+
         h_lines.append(f"extern const NGVisualAsset NGVisualAsset_{name};")
 
         c_lines.append(f"const NGVisualAsset NGVisualAsset_{name} = {{")
@@ -2986,6 +3116,8 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
             c_lines.append("    .boxes = 0,")
             c_lines.append("    .frame_boxes = 0,")
             c_lines.append("    .kinds = 0,")
+        if lit:
+            c_lines.append(f"    .zones = &_{name}_zones,")
         c_lines.append(f"    .levels = {level_list(asset.get('levels'))},")
         c_lines.append("};")
         c_lines.append("")
@@ -3012,7 +3144,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
     h_lines.append("")
 
     # === NGPalInitAssets (strong definition in .c overrides weak default in engine.c) ===
-    if palette_items:
+    if palette_items or unfilled:
         h_lines.append("// === Palette Initialization ===")
         h_lines.append("void NGPalInitAssets(void);")
         h_lines.append("")
@@ -3045,7 +3177,7 @@ def generate_assets_files(assets_info, palette_registry, sfx_info, music_info, t
         # Those of all levels stay reserved: what NGPalAlloc() returns must not depend on the level
         c_lines.append("void NGPalInitAssets(void) {")
         runs = []
-        for number in sorted({info['index'] for _, info in palette_items}):
+        for number in sorted({info['index'] for _, info in palette_items} | unfilled_palettes()):
             if runs and number == runs[-1][0] + runs[-1][1]:
                 runs[-1][1] += 1
             else:
@@ -3490,6 +3622,7 @@ def main():
     palette_registry = {
         '_next_fix_index': 1,  # Palette 0 is default system Fix text palette
         '_numbers': PaletteNumbers(),
+        '_reserved': [],        # Those that the game fills by itself
     }
 
     # Who belongs to which level, and the numbers that are given in the file
@@ -3561,6 +3694,10 @@ def main():
             if pal_name in palette_registry:
                 raise ProgearAssetsError(f"Sprite palette '{pal_name}': there is a palette for "
                                          "the fix layer with this name already")
+            if 'reserve' in pal_def:
+                reserve_palettes(palette_registry, pal_name, pal_def,
+                                 level_table['palettes'][pal_name])
+                continue
             colors = process_palette_def(pal_name, pal_def, yaml_dir)
             if 'index' in pal_def:
                 idx = int(pal_def['index'])
@@ -3783,9 +3920,12 @@ def main():
     if lighting_presets:
         print(f"       {len(lighting_presets)} lighting presets")
     if level_names:
-        registered = [info for name, info in palette_registry.items() if not name.startswith('_')]
+        own = [(info, 1) for name, info in palette_registry.items() if not name.startswith('_')]
+        own += [(r, r['count']) for r in palette_registry['_reserved']]
+        own += [(a, a['lit_picture']['zones'] * len(a['lit_picture']['bands']))
+                for a in assets_info if a.get('lit_picture')]
         for number, level in enumerate(level_names):
-            count = sum(number in (info.get('levels') or ()) for info in registered)
+            count = sum(n for info, n in own if number in (info.get('levels') or ()))
             print(f"       Level '{level}': {count} palette{'' if count == 1 else 's'}")
     free = PaletteNumbers.END - PaletteNumbers.FIRST - len(numbers.in_use())
     print(f"       {free} palettes left for NGPalAlloc()")

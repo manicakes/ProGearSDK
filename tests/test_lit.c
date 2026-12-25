@@ -107,6 +107,21 @@ u8 _NGTilemapGetZones(NGTilemapHandle tilemap, NGTilemapZones *out) {
     return tilemap == 1;
 }
 
+static NGLayerView layer_view;
+u8 _NGParallaxGetView(NGParallaxHandle layer, NGLayerView *out) {
+    *out = layer_view;
+    out->left = (s16)(camera_x - layer_view.world_x);
+    out->right = (s16)(out->left + 319);
+    return layer == 1;
+}
+void NGPalClear(u8 palette) {
+    memset(colors_of[palette], 0, sizeof(colors_of[0]));
+}
+void NGPalFlushVBlank(void) {
+    queued = 0;
+}
+void _NGEngineWaitShown(void) {}
+
 /* A frame in which the game takes `before` lines, and the engine `after` for the picture */
 static void frame(u16 before, u16 after) {
     now += NG_FRAME_LINES - now % NG_FRAME_LINES;
@@ -658,7 +673,124 @@ static void test_floor(void) {
     ASSERT_EQ(lit_in(10, 50, 0, 255), 0, "destroyed");
     ASSERT_EQ(NGLitCreateFloor(&world, 1, pavement, 0, 0) != floor, 1, "another handle");
     ASSERT_EQ(NGLitCreateFloor(&world, 1, pavement, 0, 0) != NG_LIT_INVALID, 1, "two floors");
-    ASSERT_EQ(NGLitCreateFloor(&world, 1, pavement, 0, 0), NG_LIT_INVALID, "not three");
+    ASSERT_EQ(NGLitCreateFloor(&world, 1, pavement, 0, 0) != NG_LIT_INVALID, 1, "three floors");
+    ASSERT_EQ(NGLitCreateFloor(&world, 1, pavement, 0, 0), NG_LIT_INVALID, "not four");
+}
+
+/* === Pictures === */
+
+#define COLUMNS 30
+#define ZONES   30
+static u8 picture_colors[2 * COLUMNS][NG_PICTURE_PLACE];
+static const NGPictureZones picture = {.colors = (const u8 (*)[NG_PICTURE_PLACE])picture_colors,
+                                       .palette = 80,
+                                       .zones = ZONES,
+                                       .bands = 2,
+                                       .rows = {2, 3}};
+static const NGVisualAsset picture_asset = {.name = "wall",
+                                            .width_pixels = COLUMNS * 16,
+                                            .height_pixels = 80,
+                                            .width_tiles = COLUMNS,
+                                            .height_tiles = 5,
+                                            .zones = &picture};
+
+static u16 wrong_places(void) {
+    u16 wrong = 0;
+    s16 left = (s16)(camera_x - layer_view.world_x);
+    for (s16 x = (s16)(left - (left & 15)); x < left + 320; x = (s16)(x + 16)) {
+        if (!layer_view.endless && (x < 0 || x >= COLUMNS * 16))
+            continue;
+        u16 column = (u16)(((x >> 4) + 100 * COLUMNS) % COLUMNS);
+        for (u8 band = 0; band < 2; band++) {
+            u16 level;
+            s16 y = (s16)(layer_view.world_y + (band ? 56 : 16));
+            NGDynLightLevelRow(&world, (s16)(layer_view.world_x + x + 8), y, 16, 1, &level);
+            NGColor right[NG_PAL_SIZE];
+            _NGDynLightShadePlace(picture_colors[band * COLUMNS + column], level, right);
+            wrong +=
+                memcmp(right, colors_of[80 + band * ZONES + column % ZONES], sizeof(right)) != 0;
+        }
+    }
+    return wrong;
+}
+
+static void test_picture(void) {
+    begin();
+    lit_cost = 0;
+    for (u8 i = 0; i < 2 * COLUMNS; i++) {
+        for (u8 k = 0; k < NG_PICTURE_PLACE; k++)
+            picture_colors[i][k] = (u8)((random16() % 32) * 2);
+    }
+    layer_view = (NGLayerView){.asset = &picture_asset, .world_x = 40, .world_y = 60};
+    NGDynLightSetPoint(&world, 0, 160, 100, 40, 20, 12, 4, 180);
+    ASSERT_EQ(NGLitCreatePicture(&world, 2), NG_LIT_INVALID, "not in the scene");
+    NGLitHandle wall = NGLitCreatePicture(&world, 1);
+    ASSERT_EQ(wall != NG_LIT_INVALID, 1, "a picture");
+    frame(50, 20);
+    ASSERT_EQ(wrong_places(), 0, "all of it at once");
+    ASSERT_EQ(lit_in(20, 50, 0, 255), 0, "nothing changes");
+
+    for (u8 endless = 0; endless < 2; endless++) {
+        layer_view.endless = endless;
+        u16 wrong = 0;
+        for (camera_x = 0; camera_x < 900; camera_x = (s16)(camera_x + 9)) {
+            frame(50, 20);
+            wrong = (u16)(wrong + wrong_places());
+        }
+        for (; camera_x > -700; camera_x = (s16)(camera_x - 11)) {
+            frame(50, 20);
+            wrong = (u16)(wrong + wrong_places());
+        }
+        ASSERT_EQ(wrong, 0, endless ? "it repeats" : "it ends");
+    }
+
+    /* Beams, with enough time and with too little of it, at the end of which they stand still */
+    NGDynLightBeams beams = {
+        .every = 130, .width = 60, .edge = 12, .lean = 5, .bottom = 300, .r = 20, .g = 9, .b = 3};
+    NGDynLightSetBeams(&world, &beams);
+    u16 wrong = 0;
+    for (u16 i = 0; i < 2000; i++) {
+        NGDynLightMoveBeams(&world, (s16)(i * 13 % 4000));
+        camera_x = (s16)((i >> 2) - 200);
+        frame(50, 20);
+        wrong = (u16)(wrong + wrong_places());
+    }
+    ASSERT_EQ(wrong, 0, "beams that move with the camera");
+    for (u16 i = 0; i < 400; i++) {
+        lit_cost = (u8)(random16() % 12);
+        for (u8 n = (u8)(random16() % 9); n; n--) {
+            NGDynLightMoveBeams(&world, (s16)(random16() % 4000));
+            camera_x = (s16)(camera_x + random16() % 9 - 4);
+            frame((u16)(random16() % 240), 20);
+        }
+        if ((i & 31) == 0)
+            NGDynLightSetBeams(&world, (i & 32) ? NULL : &beams);
+        for (u8 n = 0; n < 40; n++)
+            frame(20, 20);
+        wrong = (u16)(wrong + wrong_places());
+    }
+    ASSERT_EQ(wrong, 0, "and at random");
+    NGLitDestroy(wall);
+}
+
+/* A new scene has all of its light before the first frame, however long that takes */
+static void test_all(void) {
+    begin();
+    lit_cost = 30;
+    queue_room = 5;
+    camera_x = 100;
+    layer_view = (NGLayerView){.asset = &picture_asset};
+    NGLitCreatePicture(&world, 1);
+    for (u8 i = 0; i < 20; i++)
+        NGLitSetPos(thing(&world, &stone, (u8)(1 + i)), (s16)(100 + i * 10), 50);
+    NGDynLightSetPoint(&world, 0, 160, 100, 40, 20, 12, 4, 180);
+    NGLitLightAll();
+    ASSERT_EQ(wrong_places(), 0, "the picture");
+    u16 sum = 0;
+    for (u8 i = 0; i < 20; i++)
+        sum = (u16)(sum + times[1 + i]);
+    ASSERT_EQ(sum, 20, "every thing once");
+    ASSERT_EQ(lit_in(20, 50, 0, 255), 0, "so nothing is left to do");
 }
 
 /* A floor whose light changes all the time leaves enough for things, and the other way around */
@@ -697,6 +829,8 @@ int main(void) {
     test_floor();
     test_floor_at_random();
     test_share();
+    test_picture();
+    test_all();
     if (g_failures) {
         fprintf(stderr, "test_lit: %d failure(s)\n", g_failures);
         return 1;

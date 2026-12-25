@@ -282,6 +282,73 @@ static void test_dynlight_normal_shading(void) {
     ASSERT_EQ(pm[2], NG_RGB(15, 15, 15), "Blend averages extremes without channel bleed");
 }
 
+/* The closest lamps shine, each always with the same light */
+static void test_dynlight_lamps(void) {
+    static const NGDynLamp lamps[5] = {{0, 50, 40, 31, 20, 10, 200},
+                                       {100, 50, 40, 31, 20, 10, 200},
+                                       {200, 50, 40, 31, 20, 10, 200},
+                                       {300, 50, 40, 31, 20, 10, 200},
+                                       {400, 50, 40, 31, 20, 10, 200}};
+    NGDynLightWorld world;
+    NGDynLightWorldInit(&world, 8, 8, 8);
+    for (s16 x = -50; x < 500; x = (s16)(x + 7)) {
+        NGDynLightSetLamps(&world, 2, 3, lamps, NULL, 5, x);
+        s16 far = 0;
+        for (u8 i = 2; i < 5; i++) {
+            ASSERT_EQ(world.lights[i].active, 1, "all three shine");
+            ASSERT_EQ((world.lights[i].x / 100) % 3, i - 2, "each lamp has one light");
+            far = (s16)NG_MAX(far, abs(world.lights[i].x - x));
+        }
+        u8 closer = 0;
+        for (u8 i = 0; i < 5; i++)
+            closer = (u8)(closer + (abs(lamps[i].x - x) < far));
+        ASSERT_EQ(closer <= 2, 1, "no other one is closer");
+    }
+    ASSERT_EQ(world.lights[0].active + world.lights[1].active + world.lights[5].active, 0,
+              "the other lights belong to the game");
+
+    u16 version = world.version;
+    NGDynLightSetLamps(&world, 2, 3, lamps, NULL, 5, 498);
+    ASSERT_EQ(world.version, version, "nothing changes");
+    static const u8 bright[5] = {16, 16, 15, 0, 1};
+    NGDynLightSetLamps(&world, 2, 3, lamps, bright, 5, 498);
+    ASSERT_EQ(world.lights[4].r, 29, "a bit darker");
+    ASSERT_EQ(world.lights[2].active, 0, "off");
+    ASSERT_EQ(world.lights[3].r, 1, "almost");
+    NGDynLightSetLamps(&world, 2, 3, lamps, NULL, 2, 0);
+    ASSERT_EQ(world.lights[4].active, 0, "fewer lamps than lights");
+}
+
+/* A row of beams has the same light as each of its places */
+static void test_dynlight_beams(void) {
+    NGDynLightWorld world;
+    NGDynLightWorldInit(&world, 6, 6, 8);
+    NGDynLightSetPoint(&world, 0, 100, 100, 40, 20, 10, 4, 200);
+    u16 wrong = 0, lit = 0;
+    for (s16 i = 0; i < 300; i++) {
+        NGDynLightBeams beams = {.every = (u16)((i % 5) ? 60 + i : 0),
+                                 .width = (u16)(20 + i % 40),
+                                 .edge = (u8)(i % 17),
+                                 .lean = (s8)(i % 9 - 4),
+                                 .x = (s16)(i * 11 - 900),
+                                 .top = 20,
+                                 .bottom = 200,
+                                 .r = 20,
+                                 .g = 12,
+                                 .b = 5};
+        NGDynLightSetBeams(&world, &beams);
+        s16 x = (s16)(i * 3 - 400), y = (s16)(i % 220);
+        u16 row[24];
+        NGDynLightLevelRow(&world, x, y, 16, 24, row);
+        for (u8 k = 0; k < 24; k++) {
+            wrong += row[k] != NGDynLightLevelAt(&world, (s16)(x + k * 16), y);
+            lit += NGDynLightBeamAt(&world, (s16)(x + k * 16), y) != 0;
+        }
+    }
+    ASSERT_EQ(wrong, 0, "a row and its places");
+    ASSERT_EQ(lit > 1000, 1, "there were beams");
+}
+
 static void test_rig_fk_ik_and_verlet(void) {
     /* 1. Hierarchical FK propagation & rotation inheritance */
     NGRig rig;
@@ -515,6 +582,8 @@ static void test_scaler3d_and_flipbook(void) {
 int main(void) {
     test_copper_abi_and_builder();
     test_dynlight_normal_shading();
+    test_dynlight_lamps();
+    test_dynlight_beams();
     test_rig_fk_ik_and_verlet();
     test_verlet_far_away();
     test_ik_far_target();

@@ -47,6 +47,7 @@
 #include <ng_color.h>
 #include <actor.h>
 #include <dynlight.h>
+#include <parallax.h>
 #include <tilemap.h>
 
 /**
@@ -59,8 +60,8 @@
 /** @name Limits */
 /** @{ */
 #define NG_LIT_MAX       32 /**< Things */
-#define NG_LIT_MATERIALS 16 /**< Different materials that they are made of */
-#define NG_LIT_FLOORS    2  /**< Tilemaps */
+#define NG_LIT_MATERIALS 24 /**< Different materials that they are made of */
+#define NG_LIT_SURFACES  3  /**< Floors and pictures */
 /** @} */
 
 /** Something that is lit */
@@ -140,7 +141,7 @@ void NGLitRefresh(NGLitHandle lit);
 void NGLitFlash(NGLitHandle lit, const NGColor colors[NG_PAL_SIZE], u8 frames);
 /** @} */
 
-/** @name Floors */
+/** @name Floors and Pictures */
 /** @{ */
 
 /**
@@ -151,7 +152,7 @@ void NGLitFlash(NGLitHandle lit, const NGColor colors[NG_PAL_SIZE], u8 frames);
  * follow within some frames. So lights that flicker look better if the floor has lights of
  * its own, which do not.
  *
- * NGLitDestroy(), NGLitSetActive() and NGLitRefresh() work for floors, too.
+ * NGLitDestroy(), NGLitSetActive() and NGLitRefresh() work for floors and pictures, too.
  *
  * @param world   The lights
  * @param tilemap Tilemap with zones
@@ -163,9 +164,29 @@ void NGLitFlash(NGLitHandle lit, const NGColor colors[NG_PAL_SIZE], u8 frames);
 NGLitHandle NGLitCreateFloor(const NGDynLightWorld *world, NGTilemapHandle tilemap,
                              const NGColor colors[NG_PAL_SIZE], s16 upper_y, s16 lower_y);
 
-/** The most light that a floor takes, 0..31, in the same color. Less than 31 keeps its texture
- * visible. */
-void NGLitSetBrightest(NGLitHandle floor, u8 level);
+/**
+ * Light a parallax layer whose picture has `mode: lit` in assets.yaml: a wall, the inside of a
+ * train, a floor that is more than one texture.
+ *
+ * Every column of 16 pixels is lit for itself, in each band of the picture. So a lamp makes a
+ * circle on a wall, and a shadow moves over it. New columns are lit at once, the others follow
+ * within some frames, and none of them costs anything while its light stays the same.
+ *
+ * Lights of its world count from where the layer is while the camera is at 0. For a layer that
+ * scrolls like the scene these are places in the scene. A wall behind it, which scrolls more
+ * slowly, needs a world of its own.
+ *
+ * The picture is black until its first light. Call this after NGParallaxAddToScene().
+ *
+ * @param world The lights
+ * @param layer Its asset has `mode: lit`
+ * @return Handle, or NG_LIT_INVALID if there are too many
+ */
+NGLitHandle NGLitCreatePicture(const NGDynLightWorld *world, NGParallaxHandle layer);
+
+/** The most light that a floor or picture takes, 0..31, in the same color. Less than 31 keeps
+ * its texture visible. */
+void NGLitSetBrightest(NGLitHandle surface, u8 level);
 /** @} */
 
 /** @name Time */
@@ -178,6 +199,16 @@ void NGLitSetBrightest(NGLitHandle floor, u8 level);
  * @param most  Even an empty frame does not give more (standard: 160)
  */
 void NGLitSetBudget(u8 least, u8 most);
+
+/**
+ * Light everything that the camera shows now, however long it takes. Usually that is a frame or
+ * two.
+ *
+ * Without it a new scene gets its light bit by bit in its first 20 frames. Call this at the end
+ * of its init function, when the camera, the actors and the lights are in their places and
+ * nothing is on the screen yet.
+ */
+void NGLitLightAll(void);
 
 /** Lines that light took in the last frame. */
 u16 NGLitGetLines(void);

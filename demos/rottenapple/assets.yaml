@@ -48,6 +48,136 @@ visual_assets:
     animations:
       burn: { frames: [0-7], speed: 4, loop: true }
 
+  # --- The subway. With `mode: lit`, light falls on each part of a picture for itself ---
+  - { name: station, source: assets/station.png, mode: lit, bands: [2, 2, 3, 3] }
+  - { name: platform, source: assets/platform.png, mode: lit, bands: [2, 3] }
+  - { name: car, source: assets/car.png, mode: lit, bands: [1, 2, 3, 4] }
+  - { name: car_floor, source: assets/car_floor.png, mode: lit, bands: [2, 2] }
+  - { name: subway, source: assets/subway.png, mode: highcolor, max_palettes: 12, dither: false }
+  - name: doorway
+    source: assets/doorway.png
+    frame_size: [80, 112]
+    mode: highcolor
+    max_palettes: 4
+    dither: false
+  - { name: tunnel, source: assets/tunnel.png, palette: tunnel }
+  - { name: passing, source: assets/passing.png, palette: passing }
+  - { name: alongside, source: assets/alongside.png, palette: alongside }
+
+  - name: sax
+    source: assets/sax.png
+    frame_size: [128, 128]
+    palette: sax
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 7, loop: true }
+  - name: drummer
+    source: assets/drummer.png
+    frame_size: [96, 128]
+    palette: drummer
+    trim: true
+    animations:
+      go: { frames: [0, 1, 2, 1], speed: 5, loop: true }
+  - name: reader
+    source: assets/reader.png
+    frame_size: [80, 128]
+    palette: reader
+    trim: true
+    animations:
+      go: { frames: [7], speed: 1, loop: true }
+      wind: { frames: [0-6], speed: 4, loop: true }
+  - name: beggar
+    source: assets/beggar.png
+    frame_size: [96, 96]
+    palette: beggar
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 6, loop: true }
+  - name: office
+    source: assets/office.png
+    frame_size: [64, 128]
+    palette: office
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 9, loop: true }
+  - name: bags
+    source: assets/bags.png
+    frame_size: [80, 112]
+    palette: bags
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 9, loop: true }
+  - name: police
+    source: assets/police.png
+    frame_size: [64, 128]
+    palette: police
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 10, loop: true }
+  - name: girl
+    source: assets/girl.png
+    frame_size: [80, 128]
+    palette: girl
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 6, loop: true }
+  - name: walk_suit
+    source: assets/walk_suit.png
+    frame_size: [80, 128]
+    palette: walk_suit
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 6, loop: true }
+  - name: walk_coat
+    source: assets/walk_coat.png
+    frame_size: [80, 128]
+    palette: walk_coat
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 6, loop: true }
+  - name: walk_boy
+    source: assets/walk_boy.png
+    frame_size: [80, 128]
+    palette: walk_boy
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 6, loop: true }
+  - name: walk_nurse
+    source: assets/walk_nurse.png
+    frame_size: [80, 128]
+    palette: walk_nurse
+    trim: true
+    animations:
+      go: { frames: [0-7], speed: 6, loop: true }
+  - { name: welder, source: assets/welder.png, frame_size: [64, 96], palette: welder, trim: true }
+  - { name: sleeper, source: assets/sleeper.png, frame_size: [64, 112], palette: sleeper, trim: true }
+  - { name: student, source: assets/student.png, frame_size: [64, 112], palette: student, trim: true }
+  - { name: nun, source: assets/nun.png, frame_size: [64, 112], palette: nun, trim: true }
+  - { name: punk, source: assets/punk.png, frame_size: [64, 112], palette: punk, trim: true }
+  - { name: granddad, source: assets/granddad.png, frame_size: [64, 112], palette: granddad, trim: true }
+  - { name: clerk, source: assets/clerk.png, frame_size: [64, 112], palette: clerk, trim: true }
+  - { name: shopper, source: assets/shopper.png, frame_size: [64, 112], palette: shopper, trim: true }
+  - { name: kid, source: assets/kid.png, frame_size: [64, 96], palette: kid, trim: true }
+  - { name: skater, source: assets/skater.png, frame_size: [64, 96], palette: skater, trim: true }
+  - { name: holder_a, source: assets/holder_a.png, frame_size: [80, 144], palette: holder_a, trim: true }
+  - { name: holder_b, source: assets/holder_b.png, frame_size: [80, 144], palette: holder_b, trim: true }
+  - { name: holder_c, source: assets/holder_c.png, frame_size: [80, 144], palette: holder_c, trim: true }
+  - { name: veteran, source: assets/veteran.png, frame_size: [80, 144], palette: veteran, trim: true }
+  - { name: column, source: assets/column.png, frame_size: [64, 176], palette: column, trim: true }
+  - { name: bench, source: assets/bench.png, frame_size: [144, 64], palette: bench, trim: true }
+  - { name: soda, source: assets/soda.png, frame_size: [64, 112], palette: soda, trim: true }
+  - { name: barricade, source: assets/barricade.png, frame_size: [112, 96], palette: barricade, trim: true }
+  - { name: basket, source: assets/basket.png, frame_size: [64, 96], palette: basket, trim: true }
+  - { name: phone, source: assets/phone.png, frame_size: [64, 96], palette: phone, trim: true }
+  - { name: tools, source: assets/tools.png, frame_size: [64, 64], palette: tools, trim: true }
+  - { name: lantern, source: assets/lantern.png, frame_size: [32, 64], palette: lantern, trim: true }
+  - { name: strap, source: assets/strap.png, frame_size: [32, 48], palette: strap, trim: true }
+  - { name: soda_can, source: assets/soda_can.png, frame_size: [16, 16], palette: soda_can }
+  - { name: sign, source: assets/sign.png, frame_size: [160, 48], palette: sign, trim: true }
+  - { name: tube, source: assets/tube.png, frame_size: [128, 32], palette: tube, trim: true }
+  - { name: rats, source: assets/rats.png, frame_size: [48, 32], palette: rats, trim: true }
+  - { name: arc, source: assets/arc.png, frame_size: [48, 48], palette: arc, trim: true }
+
   # --- What stands on the pavement ---
   - { name: hydrant, source: assets/hydrant.png, palette: hydrant }
   - { name: can, source: assets/can.png, frame_size: [64, 80], palette: can, trim: true }
@@ -99,6 +229,27 @@ visual_assets:
     dither: false
   - { name: stick, source: assets/stick.png, frame_size: [48, 64], palette: stick }
 
+palettes:
+  # The game fills these by itself
+  ground_zones: { reserve: 56 }
+  can_colors: { reserve: 3 }
+  strap_colors: { reserve: 2 }
+  columns: { reserve: 2 }
+  toolbox: { reserve: 1 }
+
+levels:
+  street: [block, lot, train, skyline, clouds, ground, ground_zones, neon, neon_off, cab, sedan, van,
+           walker_a, walker_b, walker_c, birds, litter, steam, fire, hydrant, can, can_colors, barrel,
+           booth, mailbox, sacks, post, lamp, food, razor, razor2, slick, slick2, tank, tank2, lord,
+           panel, stick]
+  platform: [station, platform, subway, doorway, sax, drummer, reader, beggar, office, bags, police,
+             girl, walk_suit, walk_coat, walk_boy, walk_nurse, welder, granddad, column, bench, soda,
+             barricade, basket, phone, tools, lantern, columns, toolbox, sign, tube, tube_off, rats, arc, litter, paper,
+             walker_a, walker_b, walker_c]
+  ride: [car, car_floor, tunnel, passing, alongside, sleeper, student, nun, punk, granddad, clerk,
+         shopper, kid, skater, holder_a, holder_b, holder_c, veteran, strap, strap_colors, soda_can, arc, rats, walk_boy,
+         walk_coat]
+
 tilemaps:
   - { name: ground, source: assets/ground.tmx, layer: "ground", tileset: ground }
 
@@ -146,9 +297,25 @@ sound_effects:
   - { name: tick, source: assets/tick.wav }
   - { name: select, source: assets/select.wav }
   - { name: register, source: assets/register.wav }
+  - { name: bucket, source: assets/bucket.wav }
+  - { name: bucket_rim, source: assets/bucket_rim.wav }
+  - { name: bucket_slap, source: assets/bucket_slap.wav }
+  - { name: clack, source: assets/clack.wav }
+  - { name: brakes, source: assets/brakes.wav }
+  - { name: chime, source: assets/chime.wav }
+  - { name: arc_buzz, source: assets/arc_buzz.wav }
+  - { name: wind, source: assets/wind.wav }
+  - { name: train_horn, source: assets/train_horn.wav }
+  - { name: tink, source: assets/tink.wav }
+  - { name: squeak, source: assets/squeak.wav }
+  - { name: doors, source: assets/doors.wav }
 
 songs:
   - name: avenue
     source: assets/avenue.yaml
   - name: landlord
     source: assets/landlord.yaml
+  - name: buckets
+    source: assets/buckets.yaml
+  - name: downtown
+    source: assets/downtown.yaml

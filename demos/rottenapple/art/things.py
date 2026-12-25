@@ -178,7 +178,40 @@ def animals():
     a = whole('litter')[0]
     boxes = ((0, 26), (30, 31), (65, 32), (101, 26), (128, 21), (154, 18), (178, 25), (208, 25),
              (237, 19))
-    flat('litter', [dimmed(small(a, x, w), night) for x, w in boxes])
+    p = flat('litter', [dimmed(small(a, x, w), night) for x, w in boxes])
+    # Paper where there is no night, but old lamps
+    light = [min(230, int(sum(c) * 0.45)) for c in p.colors[1:]]
+    Palette.of('paper', [(v, v * 0.97, v * 0.84) for v in light])
+
+
+def write_looks(name):
+    """The same for things that decor.c puts into a scene"""
+    c = [HEAD, f'#include "{name}_data.h"', '', '#include <progear_assets.h>', '']
+    h = [HEAD, f'#ifndef {name.upper()}_DATA_H', f'#define {name.upper()}_DATA_H', '',
+         '#include "decor.h"', '']
+    for thing, text, count in LIT:
+        h.append(f'extern const Look look_{thing};')
+        c += ['static ' + text,
+              f'const Look look_{thing} = {{&NGVisualAsset_{thing}, &{thing}_material, {count}}};',
+              '']
+    LIT.clear()
+    (SRC / f'{name}_data.h').write_text('\n'.join(h + ['', '#endif', '/* clang-format on */', '']))
+    (SRC / f'{name}_data.c').write_text('\n'.join(c + ['/* clang-format on */', '']))
+
+
+def write_lit(name):
+    """What the light of the game has to know about everything since the last call"""
+    guard = f'{name.upper()}_DATA_H'
+    h = [HEAD, f'#ifndef {guard}', f'#define {guard}', '', '#include <dynlight.h>', '',
+         '/* The last colors of some palettes shine by themselves */']
+    c = [HEAD, f'#include "{name}_data.h"', '', '#include <progear_assets.h>', '']
+    for thing, text, count in LIT:
+        h += [f'#define {thing.upper()}_SHINES {count}',
+              f'extern const NGDynLightMaterial {thing}_material;']
+        c.append(text)
+    LIT.clear()
+    (SRC / f'{name}_data.h').write_text('\n'.join(h + ['', '#endif', '/* clang-format on */', '']))
+    (SRC / f'{name}_data.c').write_text('\n'.join(c + ['/* clang-format on */', '']))
 
 
 def make():
@@ -186,15 +219,7 @@ def make():
     furniture()
     walkers()
     animals()
-    h = [HEAD, '#ifndef THINGS_DATA_H', '#define THINGS_DATA_H', '', '#include <dynlight.h>', '',
-         '/* The last colors of some palettes shine by themselves */']
-    c = [HEAD, '#include "things_data.h"', '', '#include <progear_assets.h>', '']
-    for name, text, count in LIT:
-        h += [f'#define {name.upper()}_SHINES {count}',
-              f'extern const NGDynLightMaterial {name}_material;']
-        c.append(text)
-    (SRC / 'things_data.h').write_text('\n'.join(h + ['', '#endif', '/* clang-format on */', '']))
-    (SRC / 'things_data.c').write_text('\n'.join(c + ['/* clang-format on */', '']))
+    write_lit('things')
 
 
 if __name__ == '__main__':

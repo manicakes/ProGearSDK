@@ -218,6 +218,181 @@ static void test_floor(void) {
     NGLitDestroy(floor);
 }
 
+/* All places of the wall that show have the colors that their light makes of them */
+static u16 wrong_places_of(const NGVisualAsset *asset, u8 repeats, NGDynLightWorld *lights,
+                           s16 camera, s16 at_x, s16 at_y) {
+    const NGPictureZones *zones = asset->zones;
+    u8 columns = (u8)asset->width_tiles;
+    u16 wrong = 0;
+    s16 top = at_y;
+    for (u8 band = 0; band < zones->bands; band++) {
+        s16 y = (s16)(top + zones->rows[band] * 8);
+        top = (s16)(top + zones->rows[band] * 16);
+        for (s16 column = (s16)((camera - at_x) >> 4); column <= (camera - at_x + 319) >> 4;
+             column++) {
+            if (!repeats && (column < 0 || column >= columns))
+                continue;
+            s16 at = (s16)((column + columns * 8) % columns);
+            u16 level = NGDynLightLevelAt(lights, (s16)(at_x + column * 16 + 8), y);
+            NGColor expect[NG_PAL_SIZE];
+            _NGDynLightShadePlace(zones->colors[band * columns + at], level, expect);
+            for (u8 i = 1; i < NG_PAL_SIZE; i++) {
+                if (shown((u8)(zones->palette + band * zones->zones + at % zones->zones), i) !=
+                    expect[i]) {
+                    wrong++;
+                    break;
+                }
+            }
+        }
+    }
+    return wrong;
+}
+
+static u16 wrong_places(NGDynLightWorld *lights, s16 camera, s16 at_x, s16 at_y) {
+    return wrong_places_of(&NGVisualAsset_wall, 0, lights, camera, at_x, at_y);
+}
+
+static void test_picture(void) {
+    rt_case("a picture, place by place");
+    rt_reset();
+    NGLevelLoad(NGLEVEL_CELLAR);
+    static NGDynLightWorld cellar;
+    NGDynLightWorldInit(&cellar, 6, 6, 9);
+    NGDynLightSetPoint(&cellar, 0, 200, 60, 40, 24, 18, 10, 180);
+    NGParallaxHandle wall = NGParallaxCreate(&NGVisualAsset_wall, 0, 0, FIX(0.5), 0);
+    RT_CHECK_EQ(NGLitCreatePicture(&cellar, wall), NG_LIT_INVALID); /* Not in the scene */
+    NGParallaxAddToScene(wall, 40, 16, 2);
+    NGLitHandle light = NGLitCreatePicture(&cellar, wall);
+    RT_CHECK(light != NG_LIT_INVALID);
+    rt_frames(8);
+    RT_CHECK_EQ(wrong_places(&cellar, 0, 40, 16), 0);
+
+    /* The camera moves at a different speed, and what enters is right at once */
+    u16 wrong = 0;
+    for (s16 x = 0; x < 320; x = (s16)(x + 6)) {
+        NGCameraSetPos(FIX(x), 0);
+        rt_frames(2);
+        wrong = (u16)(wrong + wrong_places(&cellar, x >> 1, 40, 16));
+    }
+    RT_CHECK_EQ(wrong, 0);
+    for (s16 x = 300; x > 0; x = (s16)(x - 14)) {
+        NGCameraSetPos(FIX(x), 0);
+        rt_frames(2);
+        wrong = (u16)(wrong + wrong_places(&cellar, x >> 1, 40, 16));
+    }
+    RT_CHECK_EQ(wrong, 0);
+    NGCameraSetPos(0, 0);
+    rt_frames(3);
+
+    rt_case("beams pass over it");
+    static const NGDynLightBeams lamps = {
+        .every = 120, .width = 50, .edge = 15, .lean = 6, .bottom = 512, .r = 20, .g = 14, .b = 6};
+    NGDynLightSetBeams(&cellar, &lamps);
+    rt_frames(8);
+    RT_CHECK_EQ(wrong_places(&cellar, 0, 40, 16), 0);
+    RT_CHECK_EQ(NGDynLightBeamAt(&cellar, 25 + 6 * 2, 32), 64);
+    RT_CHECK_EQ(NGDynLightBeamAt(&cellar, 25 + 6 * 2 - 120, 32), 64);
+    RT_CHECK_EQ(NGDynLightBeamAt(&cellar, 80, 32), 0);
+    rt_frames(2);
+    u32 late = NGGetLagCount();
+    u16 lines = 0, most = 0;
+    for (s16 x = 0; x > -400; x = (s16)(x - 8)) {
+        NGDynLightMoveBeams(&cellar, x);
+        rt_frames(1);
+        most = (u16)NG_MAX(most, NGLitGetLines());
+        lines = (u16)(lines + NGLitGetLines());
+    }
+    rt_print("lines for beams that move 8 pixels in each frame: ");
+    rt_print_int(lines / 50);
+    rt_print(", at most ");
+    rt_print_int(most);
+    rt_print("\n");
+    RT_CHECK_EQ(NGGetLagCount() - late, 0);
+    rt_frames(8);
+    RT_CHECK_EQ(wrong_places(&cellar, 0, 40, 16), 0);
+    NGDynLightSetBeams(&cellar, NULL);
+    rt_frames(8);
+    RT_CHECK_EQ(wrong_places(&cellar, 0, 40, 16), 0);
+
+    rt_case("what changes in a row");
+    static NGDynLightWorld row;
+    NGDynLightWorldInit(&row, 0, 0, 0);
+    u16 wrong_steps = 0;
+    for (u16 i = 0; i < 240; i++) {
+        NGDynLightBeams b = {.every = (u16)((i & 3) ? 40 + i * 2 : 0),
+                             .width = (u16)(1 + i % 50),
+                             .edge = (u8)(i % 19),
+                             .lean = (s8)(i % 9 - 4),
+                             .x = (s16)(i * 7 - 500),
+                             .bottom = 300,
+                             .r = 31};
+        NGDynLightSetBeams(&row, i % 11 ? &b : NULL);
+        u8 size = (u8)(20 + i % 13), first = (u8)(i % size), count = (u8)(size - (i & 3));
+        s16 step = (s16)((i & 4) ? 16 : 8 + i % 60), x = (s16)(i * 5 - 700), y = (s16)(i & 0x7F);
+        u8 steps[33], changed[33];
+        for (u8 k = 0; k < size; k++) {
+            steps[k] = (u8)(NGRandRange(0, 4));
+            changed[k] = steps[k];
+        }
+        _NGBeamChange changes[33];
+        u8 n = _NGDynLightBeamChanges(&row, x, y, step, count, steps, first, size, changes);
+        for (u8 k = 0; k < n; k++) {
+            u8 *at = &changed[(changes[k].at + first) % size];
+            wrong_steps += *at == changes[k].step || changes[k].at >= count;
+            *at = changes[k].step;
+        }
+        for (u8 k = 0; k < count; k++)
+            wrong_steps +=
+                changed[(k + first) % size] << 4 != NGDynLightBeamAt(&row, (s16)(x + k * step), y);
+    }
+    RT_CHECK_EQ(wrong_steps, 0);
+
+    rt_case("beams pass a thing");
+    static const NGDynLightBeams window = {.x = 100,
+                                           .width = 60,
+                                           .edge = 15,
+                                           .bottom = 512,
+                                           .r = 31,
+                                           .g = 31,
+                                           .b = 31,
+                                           .from_x = 60,
+                                           .from_z = 60};
+    NGDynLightWorldInit(&world, 3, 3, 5);
+    palettes = NGPalAlloc(1);
+    NGLitHandle rock = NGLitCreate(&world, &stone, palettes);
+    NGLitSetPos(rock, 30, 100);
+    rt_frames(3);
+    u8 dark = NGColorGetRed(shown(palettes, 14));
+    NGDynLightSetBeams(&world, &window);
+    rt_frames(4);
+    RT_CHECK_EQ(NGColorGetRed(shown(palettes, 14)), dark);
+    NGDynLightMoveBeams(&world, 0);
+    rt_frames(4);
+    RT_CHECK(NGColorGetRed(shown(palettes, 14)) > dark + 6);
+    RT_CHECK(is_lit_at(palettes, 30, 100, 0));
+    rt_frames(4);
+    RT_CHECK(NGLitGetLines() < 12); /* Nothing moves, so nothing is lit */
+    NGDynLightSetBeams(&world, NULL);
+    NGLitDestroy(light);
+    NGLitDestroy(rock);
+
+    rt_case("a picture that repeats, also to the left");
+    NGParallaxDestroy(wall);
+    NGParallaxHandle quay =
+        NGParallaxCreate(&NGVisualAsset_quay, NG_PARALLAX_WIDTH_INFINITE, 0, FIX_ONE, FIX_ONE);
+    NGParallaxAddToScene(quay, 0, 100, 2);
+    light = NGLitCreatePicture(&cellar, quay);
+    wrong = 0;
+    for (s16 x = 30; x > -800; x = (s16)(x - 13)) {
+        NGCameraSetPos(FIX(x), 0);
+        rt_frames(2);
+        wrong = (u16)(wrong + wrong_places_of(&NGVisualAsset_quay, 1, &cellar, x, 0, 100));
+    }
+    RT_CHECK_EQ(wrong, 0);
+    NGLitDestroy(light);
+    NGCameraSetPos(0, 0);
+}
+
 static void test_speed(void) {
     rt_case("speed");
     NGColor pal[NG_PAL_SIZE];
@@ -226,11 +401,14 @@ static void test_speed(void) {
         NGDynLightSetPoint(&world, i, (s16)(90 + i * 20), 60, 40, 24, 16, 8, 200);
     NGDynLightLevelAt(&world, 100, 100);
     u16 row[22];
+    rt_frames(1); /* The next VBlank is far away */
     RT_TIME("22 flat places, four lights", 33000, NGDynLightLevelRow(&world, 0, 100, 16, 22, row));
     NGDynLightPrepped flat;
     NGDynLightPrepMaterial(&stone, &flat);
     level = NGDynLightLevelAt(&world, 100, 100);
     RT_TIME("a palette for one", 2500, NGDynLightComputeLevel(&flat, level, pal));
+    RT_TIME("a place of a picture", 1700,
+            _NGDynLightShadePlace(NGVisualAsset_wall.zones->colors[0], level, pal));
     for (u8 i = 1; i < 4; i++)
         NGDynLightSetEnabled(&world, i, 0);
     NGDynLightLevelAt(&world, 100, 100);
@@ -258,6 +436,7 @@ int main(void) {
     test_follow();
     test_time();
     test_floor();
+    test_picture();
     test_speed();
     rt_done();
 }

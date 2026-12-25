@@ -42,6 +42,7 @@ typedef struct {
     fixed camera_y;
     s16 camera_shake_y;
     s16 off_y;
+    s16 off_x; /* Pixel of the picture at the left edge of the screen */
 
     NGGraphic *graphic;
 } Parallax;
@@ -128,6 +129,7 @@ static void sync_parallax_graphic(Parallax *p, const NGCameraView *view, fixed c
     s16 off_x =
         (s16)(layer_distance(cam_x, p->parallax_x, p->scroll_x, view->shake_x, p->shake_scale) -
               p->offset_x);
+    p->off_x = off_x;
 
     if (p->camera_scale != view->scale || p->camera_plan != view->plan_scale) {
         p->camera_scale = view->scale;
@@ -409,4 +411,24 @@ void _NGParallaxSyncGraphics(void) {
         if (p->visible && (camera_moved || p->moved))
             sync_parallax_graphic(p, &view, cam_x, cam_y);
     }
+}
+
+u8 _NGParallaxGetView(NGParallaxHandle handle, NGLayerView *out) {
+    const Parallax *p = resolve_parallax(handle);
+    if (!p || !p->in_scene || !p->visible)
+        return 0;
+    u16 width = SCREEN_WIDTH;
+    if (p->scale != NG_GRAPHIC_SCALE_ONE) {
+        u16 rest;
+        NG_DIVU16((u32)SCREEN_WIDTH << 8, p->scale, width, rest);
+        (void)rest;
+        width++;
+    }
+    out->asset = p->asset;
+    out->world_x = p->offset_x;
+    out->world_y = p->offset_y;
+    out->left = p->off_x;
+    out->right = (s16)(p->off_x + (s16)width - 1);
+    out->endless = p->width == NG_PARALLAX_WIDTH_INFINITE;
+    return 1;
 }

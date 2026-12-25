@@ -84,6 +84,19 @@ visual_assets:
     mode: highcolor
     max_palettes: 6
 
+  # A picture that is lit place by place. It is wider than its palettes reach, so they come back
+  - name: wall
+    source: ../../demos/tidebreaker/assets/city.png
+    mode: lit
+    zones: 22
+    bands: [2, 3, 2]
+
+  # Another one, which repeats
+  - name: quay
+    source: ../../demos/rottenapple/assets/platform.png
+    mode: lit
+    bands: [2, 3]
+
   - name: tiles_simple
     source: ../../demos/showcase/assets/tiles_simple.png
 
@@ -105,6 +118,7 @@ tilemaps:
 levels:
   coast: [vista, level_b]
   town: [city, walker]
+  cellar: [wall, quay]
   road: [walker]
   empty:
 

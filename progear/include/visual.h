@@ -114,6 +114,27 @@ typedef struct {
 } NGFrameShape;
 /** @} */
 
+/** @name Pictures With Zones */
+/** @{ */
+
+#define NG_PICTURE_BANDS 6  /**< Bands of a picture at most */
+#define NG_PICTURE_PLACE 45 /**< Bytes for the colors of one place */
+
+/**
+ * The colors of a picture with `mode: lit`, for NGLitCreatePicture(). Every column of 16
+ * pixels has 15 colors of its own in each band, which is one or more rows of tiles.
+ */
+typedef struct {
+    const u8 (*colors)[NG_PICTURE_PLACE]; /**< Red, green and blue of 15 colors, times 2. All
+                                               columns of the first band, then of the next one */
+    u8 palette;                           /**< The first palette */
+    u8 zones;                             /**< Palettes of a band. They come back after so many
+                                               columns */
+    u8 bands;                             /**< How many there are */
+    u8 rows[NG_PICTURE_BANDS];            /**< Rows of tiles in each */
+} NGPictureZones;
+/** @} */
+
 /** @name Visual Asset Structure */
 /** @{ */
 
@@ -150,6 +171,8 @@ typedef struct {
     const NGBox *boxes;              /**< Flat box array, or NULL if none */
     const NGFrameBoxes *frame_boxes; /**< One entry per frame, or NULL if none */
     u8 kinds;                        /**< Union of kinds across all frames */
+
+    const NGPictureZones *zones; /**< For `mode: lit`, or NULL */
 
     const u8 *levels; /**< Levels it belongs to, up to NG_LEVEL_END, or NULL for the whole game */
 } NGVisualAsset;

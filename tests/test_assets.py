@@ -411,22 +411,33 @@ class TestProgearAssets(unittest.TestCase):
                         '  - { name: hero, source: hero.png }\n'
                         '  - { name: house, source: house.png, mode: highcolor }\n'
                         'lighting_presets:\n  night: { brightness: 0.5 }\n'
-                        'levels:\n  docks: [boat]\n  town: [house]\n')
+                        'palettes:\n  lamps: { reserve: 5 }\n  spare: { reserve: 2 }\n'
+                        'levels:\n  docks: [boat]\n  town: [house, lamps]\n')
             done = subprocess.run([sys.executable, progear_assets.__file__, path, '-o', tmp],
                                   capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertIn("Level 'town': 1 palette\n", done.stdout)
-            self.assertIn('238 palettes left', done.stdout)
+            self.assertIn("Level 'docks': 1 palette\n", done.stdout)
+            self.assertIn("Level 'town': 6 palettes\n", done.stdout)
+            self.assertIn('231 palettes left', done.stdout)
             with open(os.path.join(tmp, 'progear_assets.h')) as f:
                 header = f.read()
             for line in ('#define NGLEVEL_DOCKS 0 ', '#define NGLEVEL_TOWN 1 ', '#define NGLEVEL_COUNT 2',
-                         '#define NGPAL_HERO 16', '#define NGPAL_BOAT 17', '#define NGPAL_HOUSE_P0 17'):
+                         '#define NGPAL_HERO 23', '#define NGPAL_BOAT 18', '#define NGPAL_HOUSE_P0 24',
+                         '#define NGPAL_SPARE 16 ', '#define NGPAL_LAMPS 18 // The first of 5'):
                 self.assertIn(line, header)
             with open(os.path.join(tmp, 'progear_assets.c')) as f:
                 code = f.read()
-            for line in ('NGPalReserve(16, 2);', '_NGLevelInit(_palettes, 1, _levels, 2);',
+            for line in ('NGPalReserve(16, 9);', '_NGLevelInit(_palettes, 1, _levels, 2);',
                          '.levels = (const u8[]){1, NG_LEVEL_END},', 'NGLevelGetCurrent() == 1 && i < 1'):
                 self.assertIn(line, code)
+
+        for reserve in ('0', '241', 'many', '4, colors: [0]'):
+            with self.assertRaisesRegex(progear_assets.ProgearAssetsError, "'reserve' is a number"):
+                registry = {'_numbers': numbers, '_reserved': []}
+                key, *more = reserve.split(', ')
+                progear_assets.reserve_palettes(
+                    registry, 'x', {'reserve': int(key) if key.isdigit() else key,
+                                    **({'colors': [0]} if more else {})}, None)
 
     def test_map_banks(self):
         """Maps fill the banks they may use, and those with a bank stay there."""

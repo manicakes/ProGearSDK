@@ -384,7 +384,10 @@ NGTilemapSetZonePalettes(pavement, colors, 22, 1);                  // One palet
 NGTilemapSetZoneSplit(pavement, 2);                                 // others from the third row on
 NGLitCreateFloor(&street, pavement, pavement_colors, 236, 266);     // Lit at these two y
 
+NGLitCreatePicture(&street, wall);                                  // A layer with `mode: lit`
+
 NGLitFlash(light, white, 3);                                        // A blow lands
+NGLitLightAll();                                                    // At the end of an init function
 ```
 
 Move the lights and the actors, the rest happens by itself. A palette with 15 colors takes
@@ -394,6 +397,30 @@ which a light has changed for. `NGLitSetBudget()` sets how much time that may be
 at most. Floors are flat, so a place on them takes less than a third of that, and where
 lights add up to too much there, they get weaker but keep their color. There can be eight lights.
 One that is out of reach costs next to nothing, so all lamps of a street can shine all the time.
+
+A [picture with `mode: lit`](../tools/#backgrounds-that-lights-shine-on) is lit place by place like
+a floor, but with all of its colors.
+
+Two more things make light. Beams are patches of light that move over everything, like that of
+lamps outside the windows of a train:
+
+```c
+static const NGDynLightBeams lamps = {.every = 512,  // One patch every 512 pixels,
+                                      .width = 110,  // so wide,
+                                      .edge = 15,    // with an edge that is not sharp
+                                      .lean = 4,     // and lower parts farther to the right
+                                      .bottom = 320, .r = 27, .g = 16, .b = 4,
+                                      .from_x = 60, .from_y = -30, .from_z = 40};
+NGDynLightSetBeams(&train, &lamps);
+NGDynLightMoveBeams(&train, tunnel_x);               // Every frame
+```
+
+And a level can have more lamps than the eight lights of a world. The closest ones shine:
+
+```c
+static const NGDynLamp tubes[5] = {{120, 90, 40, 28, 30, 26, 200}, {360, ...}, ...};
+NGDynLightSetLamps(&train, 0, 3, tubes, brightness, 5, middle_of_the_picture);
+```
 
 `dynlight.h` below it has the lights and materials, and works out one palette at a
 time. A material says for each color of a palette in which direction it faces. The asset

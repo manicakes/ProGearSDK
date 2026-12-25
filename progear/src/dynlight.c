@@ -203,6 +203,8 @@ void NGDynLightWorldInit(NGDynLightWorld *world, u8 amb_r, u8 amb_g, u8 amb_b) {
         world->lights[i].radius = 0;
         world->lights[i].active = 0;
     }
+    world->beams = (NGDynLightBeams){0};
+    NGDynLightSetBeams(world, NULL);
     NGDynLightWorldChanged(world);
 }
 
@@ -211,6 +213,7 @@ void NGDynLightWorldChanged(NGDynLightWorld *world) {
         return;
     }
     u16 version = changed(world);
+    world->beams_version++;
     world->amb_version = version;
     for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
         world->lights[i].version = version;
@@ -248,6 +251,280 @@ void NGDynLightSetEnabled(NGDynLightWorld *world, u8 index, u8 enabled) {
     }
 }
 
+void NGDynLightSetLamps(NGDynLightWorld *world, u8 first, u8 slots, const NGDynLamp *lamps,
+                        const u8 *bright, u8 count, s16 x) {
+    if (!world || !lamps || !slots || first + slots > NG_DYNLIGHT_MAX)
+        return;
+    /* While the next lamp is closer than the first one of these */
+    u8 from = 0;
+    while (from + slots < count && (s32)lamps[from + slots].x - x < (s32)x - lamps[from].x)
+        from++;
+    /* Each lamp always has the same light, so a step to the side changes only one of them */
+    u8 slot = (u8)(from % slots);
+    for (u8 i = 0; i < slots; i++) {
+        u8 number = (u8)(from + i);
+        const NGDynLamp *l = &lamps[number];
+        u8 part = number >= count ? 0 : bright ? bright[number] : 16;
+        if (part >= 16)
+            NGDynLightSetPoint(world, (u8)(first + slot), l->x, l->y, l->z, l->r, l->g, l->b,
+                               l->radius);
+        else if (part)
+            NGDynLightSetPoint(world, (u8)(first + slot), l->x, l->y, l->z,
+                               (u8)(NGMulu16(l->r, part) >> 4), (u8)(NGMulu16(l->g, part) >> 4),
+                               (u8)(NGMulu16(l->b, part) >> 4), l->radius);
+        else
+            NGDynLightSetEnabled(world, (u8)(first + slot), 0);
+        if (++slot == slots)
+            slot = 0;
+    }
+}
+
+/* === Beams === */
+
+void NGDynLightSetBeams(NGDynLightWorld *world, const NGDynLightBeams *beams) {
+    if (!world)
+        return;
+    NGDynLightBeams *b = &world->beams;
+    world->beams_version++;
+    world->beams_look++;
+    if (!beams) {
+        b->width = 0;
+        return;
+    }
+    *b = *beams;
+    b->r = at_most_31(b->r);
+    b->g = at_most_31(b->g);
+    b->b = at_most_31(b->b);
+    if (b->every && b->width > b->every)
+        b->width = b->every;
+    u16 part, rest;
+    NG_DIVU16(64u << 8, (u16)(b->edge + 1u), part, rest);
+    (void)rest;
+    world->beams_part = part;
+}
+
+void NGDynLightMoveBeams(NGDynLightWorld *world, s16 x) {
+    if (!world || world->beams.x == x)
+        return;
+    world->beams.x = x;
+    if (world->beams.width)
+        world->beams_version++;
+}
+
+/* How far a place is behind the begin of the last patch before it */
+static u16 into_beam(const NGDynLightBeams *b, s16 x, s16 y) {
+    s16 into = (s16)(x - b->x - (NGMuls16(b->lean, y) >> 4));
+    const u16 every = b->every;
+    if (!every)
+        return (u16)into;
+    /* Without `%`, which divides 32 bits by 32 bits here */
+    u16 parts, rest;
+    if (into >= 0) {
+        if ((u16)into < every)
+            return (u16)into;
+        NG_DIVU16((u32)(u16)into, every, parts, rest);
+    } else {
+        NG_DIVU16((u32)(u16)~into, every, parts, rest);
+        rest = (u16)(every - 1 - rest);
+    }
+    (void)parts;
+    return rest;
+}
+
+/* 0..4 */
+static inline u16 beam_step(const NGDynLightWorld *world, u16 into) {
+    const NGDynLightBeams *b = &world->beams;
+    if (into >= b->width)
+        return 0;
+    u16 inside = (u16)(b->width - into);
+    if (inside > into)
+        inside = (u16)(into + 1);
+    return inside > b->edge ? 4 : (u16)((u16)NGMulu16(inside, world->beams_part) >> 12);
+}
+
+u8 NGDynLightBeamAt(const NGDynLightWorld *world, s16 x, s16 y) {
+    if (!world || !world->beams.width || y < world->beams.top || y >= world->beams.bottom)
+        return 0;
+    return (u8)(beam_step(world, into_beam(&world->beams, x, y)) << 4);
+}
+
+/* The next light that may reach a thing: those of the world, and then its beams, which are a
+ * light without a place where they fall. NULL at the end */
+static const NGDynLight *light_of(const NGDynLightWorld *world, u8 i, s16 x, s16 y,
+                                  NGDynLight *beam) {
+    if (i < NG_DYNLIGHT_MAX)
+        return &world->lights[i];
+    u8 much = (i == NG_DYNLIGHT_MAX && world->beams.width) ? NGDynLightBeamAt(world, x, y) : 0;
+    if (!much)
+        return NULL;
+    const NGDynLightBeams *b = &world->beams;
+    beam->x = b->from_x;
+    beam->y = b->from_y;
+    beam->z = b->from_z;
+    beam->r = (u8)(NGMulu16(b->r, much) >> 6);
+    beam->g = (u8)(NGMulu16(b->g, much) >> 6);
+    beam->b = (u8)(NGMulu16(b->b, much) >> 6);
+    beam->active = 1;
+    beam->radius = 0;
+    return beam;
+}
+
+void _NGDynLightBeamRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count, u8 *steps) {
+    const NGDynLightBeams *b = &world->beams;
+    if (!b->width || y < b->top || y >= b->bottom) {
+        for (; count; count--)
+            *steps++ = 0;
+        return;
+    }
+    const u16 every = b->every;
+    u16 into = into_beam(b, x, y);
+    for (; count; count--) {
+        *steps++ = (u8)beam_step(world, into);
+        into = (u16)(into + step);
+        while (into >= every && every)
+            into = (u16)(into - every);
+    }
+}
+
+/* Compares the steps from `old` to `end` with those that the beams have now. This runs for each row
+ * of each surface in every frame that beams move, so a place that stays dark takes 60 cycles */
+static _NGBeamChange *piece_changes(const NGDynLightWorld *world, u16 *into_first, u16 width,
+                                    u16 step, u16 last, const u8 *old, const u8 *end,
+                                    const u8 *zero, _NGBeamChange *out) {
+    const u16 every = world->beams.every;
+    u16 into = *into_first;
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    const u16 edge = world->beams.edge, part = world->beams_part;
+    const u8 *after = zero + 1;
+    u16 now, scratch;
+    __asm__ volatile("1:\n\t"
+                     "cmp.w %[width],%[into]\n\t"
+                     "bcs.s 5f\n\t"
+                     "tst.b (%[old])+\n\t"
+                     "bne.s 4f\n"
+                     "2:\n\t"
+                     "add.w %[step],%[into]\n\t"
+                     "cmp.w %[last],%[into]\n\t"
+                     "bhi.s 7f\n"
+                     "3:\n\t"
+                     "cmpa.l %[end],%[old]\n\t"
+                     "bne.s 1b\n\t"
+                     "bra.s 9f\n"
+                     "4:\n\t" /* It was bright */
+                     "clr.w %[now]\n\t"
+                     "bra.s 8f\n"
+                     "5:\n\t" /* In a beam. How far is it from the closer edge? */
+                     "move.w %[width],%[now]\n\t"
+                     "sub.w %[into],%[now]\n\t"
+                     "cmp.w %[into],%[now]\n\t"
+                     "bls.s 6f\n\t"
+                     "move.w %[into],%[now]\n\t"
+                     "addq.w #1,%[now]\n"
+                     "6:\n\t"
+                     "cmp.w %[edge],%[now]\n\t"
+                     "bhi.s 10f\n\t"
+                     "mulu.w %[part],%[now]\n\t"
+                     "rol.w #4,%[now]\n\t"
+                     "and.w #15,%[now]\n"
+                     "11:\n\t"
+                     "cmp.b (%[old])+,%[now]\n\t"
+                     "beq.s 2b\n"
+                     "8:\n\t" /* This place changes */
+                     "move.w %[old],%[scratch]\n\t"
+                     "sub.w %[after],%[scratch]\n\t"
+                     "move.b %[scratch],(%[out])+\n\t"
+                     "move.b %[now],(%[out])+\n\t"
+                     "bra.s 2b\n"
+                     "10:\n\t"
+                     "moveq #4,%[now]\n\t"
+                     "bra.s 11b\n"
+                     "7:\n\t" /* The next beam */
+                     "sub.w %[every],%[into]\n\t"
+                     "cmp.w %[last],%[into]\n\t"
+                     "bhi.s 7b\n\t"
+                     "bra.s 3b\n"
+                     "9:"
+                     : [into] "+&d"(into), [old] "+&a"(old), [out] "+&a"(out), [now] "=&d"(now),
+                       [scratch] "=&d"(scratch)
+                     : [width] "d"(width), [step] "d"(step), [last] "d"(last), [end] "a"(end),
+                       [after] "a"(after), [every] "a"(every), [edge] "a"(edge), [part] "d"(part)
+                     : "cc", "memory");
+#else
+    for (; old != end; old++) {
+        u8 now = into < width ? (u8)beam_step(world, into) : 0;
+        if (*old != now) {
+            out->at = (u8)(old - zero);
+            out->step = now;
+            out++;
+        }
+        into = (u16)(into + step);
+        while (into > last)
+            into = (u16)(into - every);
+    }
+#endif
+    *into_first = into;
+    return out;
+}
+
+u8 _NGDynLightBeamChanges(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
+                          const u8 *steps, u8 first, u8 size, _NGBeamChange *out) {
+    const NGDynLightBeams *b = &world->beams;
+    const u16 every = b->every, last = (u16)(every - 1); /* 0xFFFF if there is only one patch */
+    u16 width = 0, into = 0;
+    if (b->width && y >= b->top && y < b->bottom) {
+        width = b->width;
+        into = into_beam(b, x, y);
+    }
+    const _NGBeamChange *begin = out;
+    /* The steps are in a ring, so there are up to two pieces */
+    const u8 *old = steps + first, *end = steps + size, *zero = old;
+    if (end > old + count)
+        end = old + count;
+    count = (u8)(count - (u8)(end - old));
+    for (;;) {
+        const u8 *from = old;
+        out = piece_changes(world, &into, width, (u16)step, last, old, end, zero, out);
+        old = end;
+        if (!count)
+            return (u8)(out - begin);
+        zero = steps - (old - from);
+        old = steps;
+        end = steps + count;
+        count = 0;
+    }
+}
+
+void _NGDynLightBeamLevels(const NGDynLightWorld *world, u16 levels[5]) {
+    const NGDynLightBeams *b = &world->beams;
+    for (u8 i = 0; i < 5; i++)
+        levels[i] = NG_DYNLIGHT_LEVEL((b->r * i) >> 2, (b->g * i) >> 2, (b->b * i) >> 2);
+}
+
+/* When a color gets too bright. If only this one stopped at 31, all bright light would turn
+ * white, so the others get darker with it */
+static __attribute__((noinline)) u16 too_bright(u16 a, u16 b) {
+    u16 r = (u16)((a >> 10) + (b >> 10));
+    u16 g = (u16)(((a >> 5) & 31) + ((b >> 5) & 31));
+    u16 blue = (u16)((a & 31) + (b & 31));
+    u16 most = r > g ? r : g;
+    if (blue > most)
+        most = blue;
+    u16 part, rest;
+    NG_DIVU16((31ul << 11) + most - 1, most, part, rest);
+    (void)rest;
+    return NG_DYNLIGHT_LEVEL((u16)(NGMulu16(r, part) >> 11), (u16)(NGMulu16(g, part) >> 11),
+                             (u16)(NGMulu16(blue, part) >> 11));
+}
+
+u16 _NGDynLightAddLevels(u16 a, u16 b) {
+    u16 sum = (u16)(a + b);
+    /* A color that has no room left changes the lowest bit of the next one */
+    return ((a ^ b ^ sum) & 0x8420) ? too_bright(a, b) : sum;
+}
+
+/* All lights that can reach a thing */
+#define LIGHTS (NG_DYNLIGHT_MAX + 1)
+
 typedef struct {
     u16 dx_off; /* +0  (0..32) * 33 into DL_SMUL33 */
     u16 dy_off; /* +2  (0..32) * 33 into DL_SMUL33 */
@@ -258,12 +535,12 @@ typedef struct {
 } PreparedDiffuseLight;
 
 static inline u8 prepare_lights_diffuse(const NGDynLightWorld *world, s16 obj_x, s16 obj_y,
-                                        u8 flip_h, u8 flip_v,
-                                        PreparedDiffuseLight out[NG_DYNLIGHT_MAX]) {
+                                        u8 flip_h, u8 flip_v, PreparedDiffuseLight out[LIGHTS]) {
     u8 count = 0;
 
-    for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
-        const NGDynLight *l = &world->lights[i];
+    NGDynLight beam;
+    const NGDynLight *l;
+    for (u8 i = 0; (l = light_of(world, i, obj_x, obj_y, &beam)) != NULL; i++) {
         if (!l->active) {
             continue;
         }
@@ -383,11 +660,12 @@ static inline u8 prepare_lights_diffuse(const NGDynLightWorld *world, s16 obj_x,
 }
 
 static u8 prepare_lights(const NGDynLightWorld *world, s16 obj_x, s16 obj_y, u8 flip_h, u8 flip_v,
-                         u8 spec_str, PreparedLight out[NG_DYNLIGHT_MAX]) {
+                         u8 spec_str, PreparedLight out[LIGHTS]) {
     u8 count = 0;
 
-    for (u8 i = 0; i < NG_DYNLIGHT_MAX; i++) {
-        const NGDynLight *l = &world->lights[i];
+    NGDynLight beam;
+    const NGDynLight *l;
+    for (u8 i = 0; (l = light_of(world, i, obj_x, obj_y, &beam)) != NULL; i++) {
         if (!l->active) {
             continue;
         }
@@ -991,7 +1269,7 @@ void NGDynLightComputePaletteFlipped(const NGDynLightWorld *world, const NGDynLi
     }
 
     u8 spec_str = mat->specular;
-    PreparedLight pl[NG_DYNLIGHT_MAX];
+    PreparedLight pl[LIGHTS];
     u8 light_count = prepare_lights(world, obj_x, obj_y, flip_h, flip_v, spec_str, pl);
     if (light_count == 0) {
         NGDynLightComputeAmbient(world, mat, out_pal);
@@ -1508,7 +1786,7 @@ static struct {
 static const u16 FLAT_LIGHT[32][64] = {FLAT_ROWS(0),  FLAT_ROWS(4),  FLAT_ROWS(8),  FLAT_ROWS(12),
                                        FLAT_ROWS(16), FLAT_ROWS(20), FLAT_ROWS(24), FLAT_ROWS(28)};
 
-static void prepare_flat(const NGDynLightWorld *world) {
+static __attribute__((noinline)) void prepare_flat(const NGDynLightWorld *world) {
     flat.world = world;
     flat.version = world->version;
     flat.count = 0;
@@ -1550,7 +1828,8 @@ static void prepare_flat(const NGDynLightWorld *world) {
  *   (dx + step)^2 = dx^2 + (2 * dx * step + step^2),
  * and what is in the parentheses grows by 2 * step^2 from one point to the next. So after
  * the first one, two additions are enough. */
-static void add_flat(const FlatLight *f, s16 x, s16 y, s16 step, u8 count, u16 *sum) {
+static __attribute__((noinline)) void add_flat(const FlatLight *f, s16 x, s16 y, s16 step, u8 count,
+                                               u16 *sum) {
     s16 dy = (s16)(f->y - y);
     if (dy < 0)
         dy = (s16)-dy;
@@ -1579,6 +1858,38 @@ static void add_flat(const FlatLight *f, s16 x, s16 y, s16 step, u8 count, u16 *
     s32 faster =
         (s32)(NGMulu16((u16)square_step, part) + (NGMulu16((u16)(square_step >> 16), part) << 16));
     const u16 *r = f->r, *g = f->g, *b = f->b;
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    /* 134 cycles for a point in the light. The compiler needs twice as many */
+    u16 left = (u16)(count - 1), at, color;
+    __asm__ volatile("1:\n\t"
+                     "move.l %[distance], %[at]\n\t"
+                     "swap %[at]\n\t"
+                     "cmp.w #63, %[at]\n\t"
+                     "bhi.s 2f\n\t"
+                     "add.w %[at], %[at]\n\t"
+                     "move.w (%[r], %[at].w), %[color]\n\t"
+                     "add.w %[color], (%[sum])+\n\t"
+                     "move.w (%[g], %[at].w), %[color]\n\t"
+                     "add.w %[color], (%[sum])+\n\t"
+                     "move.w (%[b], %[at].w), %[color]\n\t"
+                     "add.w %[color], (%[sum])+\n\t"
+                     "add.l %[change], %[distance]\n\t"
+                     "add.l %[faster], %[change]\n\t"
+                     "dbra %[left], 1b\n\t"
+                     "bra.s 3f\n\t"
+                     "2:\n\t"
+                     "tst.l %[change]\n\t" /* From here on it only gets further away */
+                     "bgt.s 3f\n\t"
+                     "addq.l #6, %[sum]\n\t"
+                     "add.l %[change], %[distance]\n\t"
+                     "add.l %[faster], %[change]\n\t"
+                     "dbra %[left], 1b\n\t"
+                     "3:"
+                     : [sum] "+a"(sum), [left] "+d"(left), [distance] "+d"(distance),
+                       [change] "+d"(change), [at] "=&d"(at), [color] "=&d"(color)
+                     : [r] "a"(r), [g] "a"(g), [b] "a"(b), [faster] "d"(faster)
+                     : "memory", "cc");
+#else
     do {
         u16 at = (u16)(distance >> 16);
         if (at < 64) {
@@ -1592,21 +1903,71 @@ static void add_flat(const FlatLight *f, s16 x, s16 y, s16 step, u8 count, u16 *
         distance += (u32)change;
         change += faster;
     } while (--count);
+#endif
 }
 
-void NGDynLightLevelRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
-                        u16 *levels) {
-    if (!world || !levels || !count)
-        return;
-    if (count > NG_DYNLIGHT_ROW_MAX)
-        count = NG_DYNLIGHT_ROW_MAX;
+/* The sum of all lights at a point, if one of the colors is brighter than 31. If only this one
+ * stopped there, all bright light would turn white */
+static __attribute__((noinline)) u16 dazzled(u16 r, u16 g, u16 b) {
+    u16 part, rest, most = r > g ? r : g;
+    if (b > most)
+        most = b;
+    NG_DIVU16(0x7FFul << 16, most, part, rest);
+    (void)rest;
+    return NG_DYNLIGHT_LEVEL((u16)(NGMulu16(r, part) >> 22), (u16)(NGMulu16(g, part) >> 22),
+                             (u16)(NGMulu16(b, part) >> 22));
+}
+
+/* The numbers from 0 to 31 are in bits 6 to 10 of the sums */
+static __attribute__((noinline)) void pack_levels(const u16 *sum, u8 count, u16 *levels) {
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    do {
+        u16 r, g, b, all;
+        __asm__("move.w (%[sum])+, %[r]\n\t"
+                "move.w (%[sum])+, %[g]\n\t"
+                "move.w (%[sum])+, %[b]\n\t"
+                "move.w %[r], %[all]\n\t"
+                "or.w %[g], %[all]\n\t"
+                "or.w %[b], %[all]"
+                : [sum] "+a"(sum), [r] "=&d"(r), [g] "=&d"(g), [b] "=&d"(b), [all] "=&d"(all)
+                : "m"(*(const u16(*)[3])sum)
+                : "cc");
+        if (all > 0x7FF) {
+            *levels++ = dazzled(r, g, b);
+            continue;
+        }
+        __asm__("and.w %[mask], %[r]\n\t"
+                "lsl.w #4, %[r]\n\t"
+                "and.w %[mask], %[g]\n\t"
+                "lsr.w #1, %[g]\n\t"
+                "or.w %[g], %[r]\n\t"
+                "lsr.w #6, %[b]\n\t"
+                "or.w %[b], %[r]"
+                : [r] "+d"(r), [g] "+d"(g), [b] "+d"(b)
+                : [mask] "d"((u16)0x7C0)
+                : "cc");
+        *levels++ = r;
+    } while (--count);
+#else
+    for (; count; count--, sum += 3) {
+        u16 r = sum[0], g = sum[1], b = sum[2];
+        *levels++ =
+            ((r | g | b) > 0x7FF) ? dazzled(r, g, b) : NG_DYNLIGHT_LEVEL(r >> 6, g >> 6, b >> 6);
+    }
+#endif
+}
+
+void _NGDynLightPlainRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
+                         u16 *levels) {
     if (flat.version != world->version || flat.world != world)
         prepare_flat(world);
 
+    if (!count)
+        return;
     u16 sums[NG_DYNLIGHT_ROW_MAX * 3];
     u16 *sum = sums;
-    u16 r = flat.r, g = flat.g, b = flat.b;
-    for (u8 i = count; i; i--) {
+    const u16 r = flat.r, g = flat.g, b = flat.b;
+    for (u16 i = count; i; i--) {
         *sum++ = r;
         *sum++ = g;
         *sum++ = b;
@@ -1615,25 +1976,24 @@ void NGDynLightLevelRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8
     for (u8 i = flat.count; i; i--, f++)
         add_flat(f, x, y, step, count, sums);
 
-    /* The numbers from 0 to 31 are in the bits from 6 on */
-    sum = sums;
-    for (; count; count--) {
-        r = *sum++;
-        g = *sum++;
-        b = *sum++;
-        if ((r | g | b) & (u16)~0x7FF) {
-            /* If only the strongest color stopped here, all bright light would turn white */
-            u16 part, rest, most = r > g ? r : g;
-            if (b > most)
-                most = b;
-            NG_DIVU16(0x7FFul << 16, most, part, rest);
-            (void)rest;
-            r = (u16)(NGMulu16(r, part) >> 16);
-            g = (u16)(NGMulu16(g, part) >> 16);
-            b = (u16)(NGMulu16(b, part) >> 16);
-        }
-        *levels++ = (u16)((u16)((r & 0x7C0) << 4) | (u16)((g & 0x7C0) >> 1) | (b >> 6));
-    }
+    pack_levels(sums, count, levels);
+}
+
+void NGDynLightLevelRow(const NGDynLightWorld *world, s16 x, s16 y, s16 step, u8 count,
+                        u16 *levels) {
+    if (!world || !levels || !count)
+        return;
+    if (count > NG_DYNLIGHT_ROW_MAX)
+        count = NG_DYNLIGHT_ROW_MAX;
+    _NGDynLightPlainRow(world, x, y, step, count, levels);
+    if (!world->beams.width)
+        return;
+    u16 beams[5];
+    u8 steps[NG_DYNLIGHT_ROW_MAX];
+    _NGDynLightBeamLevels(world, beams);
+    _NGDynLightBeamRow(world, x, y, step, count, steps);
+    for (u8 i = 0; i < count; i++)
+        levels[i] = _NGDynLightAddLevels(levels[i], beams[steps[i]]);
 }
 
 u16 NGDynLightLevelAt(const NGDynLightWorld *world, s16 x, s16 y) {
@@ -1658,6 +2018,34 @@ void NGDynLightPrepPalette(const NGColor colors[NG_PAL_SIZE], NGDynLightPrepped 
         b->b2 = (u8)(NGColorGetBlue(c) << 1);
         b->_pad = 0;
     }
+}
+
+/* The table has a row of 32 colors for each brightness of red, green and blue, and the place
+ * has the offsets in these rows. */
+void _NGDynLightShadePlace(const u8 *colors, u16 level, NGColor out_pal[NG_PAL_SIZE]) {
+    const u16 *r = &DL_PACK_RGB[(u16)(level >> 5) & 0x3E0u];
+    const u16 *g = &DL_PACK_RGB[2048u + (level & 0x3E0u)];
+    const u16 *b = &DL_PACK_RGB[4096u + ((u16)(level << 5) & 0x3E0u)];
+    *out_pal++ = NG_COLOR_REFERENCE;
+#if defined(__m68k__) && !defined(__CPPCHECK__)
+    u16 at = 0, color;
+    /* 74 cycles for each */
+    __asm__ volatile(".rept 15\n\t"
+                     "move.b (%[in])+, %[at]\n\t"
+                     "move.w (%[r], %[at].w), %[color]\n\t"
+                     "move.b (%[in])+, %[at]\n\t"
+                     "or.w (%[g], %[at].w), %[color]\n\t"
+                     "move.b (%[in])+, %[at]\n\t"
+                     "or.w (%[b], %[at].w), %[color]\n\t"
+                     "move.w %[color], (%[out])+\n\t"
+                     ".endr"
+                     : [in] "+a"(colors), [out] "+a"(out_pal), [at] "+d"(at), [color] "=&d"(color)
+                     : [r] "a"(r), [g] "a"(g), [b] "a"(b)
+                     : "memory", "cc");
+#else
+    for (u8 i = 0; i < 15; i++, colors += 3)
+        *out_pal++ = (NGColor)(r[colors[0] >> 1] | g[colors[1] >> 1] | b[colors[2] >> 1]);
+#endif
 }
 
 void NGDynLightComputeLevel(const NGDynLightPrepped *prep, u16 level,
@@ -1693,7 +2081,7 @@ void NGDynLightComputePreppedFlipped(const NGDynLightWorld *world, const NGDynLi
     out_pal[0] = 0x8000u;
 
     if (spec_str == 0) {
-        PreparedDiffuseLight pl[NG_DYNLIGHT_MAX];
+        PreparedDiffuseLight pl[LIGHTS];
         u8 light_count = prepare_lights_diffuse(world, obj_x, obj_y, flip_h, flip_v, pl);
         if (light_count == 0) {
             compute_prepped_ambient(prep, amb_r, amb_g, amb_b, n, out_pal);
@@ -1741,7 +2129,7 @@ void NGDynLightComputePreppedFlipped(const NGDynLightWorld *world, const NGDynLi
 #endif
         }
     } else {
-        PreparedLight pl[NG_DYNLIGHT_MAX];
+        PreparedLight pl[LIGHTS];
         u8 light_count = prepare_lights(world, obj_x, obj_y, flip_h, flip_v, spec_str, pl);
         if (light_count == 0) {
             compute_prepped_ambient(prep, amb_r, amb_g, amb_b, n, out_pal);

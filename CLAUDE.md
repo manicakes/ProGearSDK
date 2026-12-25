@@ -153,7 +153,9 @@ an arcade board; extend it when a test needs more of the real one.
 with up to four in reach that takes 10 to 40 lines.
 `lit.c` decides at the end of a frame who gets one, by the lines that are left
 (`_NGEngineLinesToDeadline`), turns, priorities, and whether a light that reaches the thing has
-changed. Games register actors and tilemap floors once and only move them and the lights.
+changed. Games register actors, tilemap floors and layers with `mode: lit` once and only move them
+and the lights. Beams (`NGDynLightSetBeams`) are kept apart from other light, so that a beam that
+moves does not make lit.c work out the rest again.
 Put new work that can wait behind the same clock instead of doing it in every frame;
 `_NGCameraZoom()` paces zooms that way.
 
@@ -169,6 +171,7 @@ The 68000 has no FPU. All positions and physics use fixed-point:
 
 Assets are defined in `assets.yaml` and processed by `tools/progear_assets.py`:
 - Visual sprites generate C-ROM data and `progear_assets.h`
+- `mode: lit` makes backgrounds that lights shine on place by place
 - `mode: highcolor` gives each 16x16 tile the best of up to `max_palettes` palettes
 - Audio samples generate V-ROM data, songs (`tools/ngsong.py`) go into the Z80 ROM
 - Terrain (from `tilemaps:` section, Tiled TMX format) generates collision and tile data

@@ -6,12 +6,12 @@
 
 /*
  * What can not wait is done before the engine works out the picture: something new, the end of
- * a flash, and the part of a floor that comes into view. All the rest comes last in a frame,
+ * a flash, and the part of a surface that comes into view. All the rest comes last in a frame,
  * when it is known how much time is left until the VBlank, and how much of the VBlank itself
  * the sprites need.
  *
- * Two kinds of work share this time: things, which are expensive, and zones of floors, which
- * are cheap and many. Each kind goes around in a circle and stops where the time is over. What
+ * Two kinds of work share this time: things, which are expensive, and zones of surfaces, which
+ * are cheap and many. A surface is a floor made of tiles or a picture with bands. Each kind goes around in a circle and stops where the time is over. What
  * did not fit keeps its place at the front. A kind that got nothing in a frame saves a little
  * time instead, its credit, and when that is enough it has its turn, even if the frame comes
  * late because of it.
@@ -20,6 +20,7 @@
 #include <lit.h>
 #include <camera.h>
 #include <engine.h>
+#include <parallax.h>
 #include <ng_palette.h>
 #include <ng_vramq.h>
 #include "sdk_internal.h"
@@ -39,19 +40,21 @@
 #define FIRST_COST 40
 /* Nobody saves more than this, which is enough for the most expensive thing */
 #define CREDIT_MAX 96
-/* Zones of a floor between two looks at the clock, and how often that is before things have
+/* Zones of a surface between two looks at the clock, and how often that is before things have
  * their turn */
 #define SLICE  4
 #define SLICES 2
-/* So many palettes find room in every VBlank, however much sprites need */
+/* So many palettes find room in every VBlank, however much sprites need, and one more for each
+ * band of a picture, because a new column of it can not wait */
 #define PALETTES_KEPT 4
 
 /* Why something gets no light */
 #define PAUSED   1
 #define NO_PLACE 2
 
-#define NO_LEVEL    0xFFFF
-#define FIRST_FLOOR 0x40 /* Index in handles */
+#define NO_LEVEL      0xFFFF
+#define NO_STEP       0xFF
+#define FIRST_SURFACE 0x40 /* Index in handles */
 
 /* What a thing is made of. Many cans are made of the same tin */
 typedef struct {
@@ -76,57 +79,70 @@ typedef struct {
     const NGDynLightWorld *world;
     /* What the palette was made for */
     u8 is_lit, lit_flip;
+    u8 lit_beam;
     u16 lit_version;
     u32 lit_mark;
     s16 lit_x, lit_y;
     NGColor colors[NG_PAL_SIZE]; /* To have them again after a flash */
 } Thing;
 
+/* A floor has two rows of zones at most, and all its zones have the same colors. A picture has
+ * a row for each band, and its own colors in every place. */
 typedef struct {
     u8 active, gen;
     u8 paused;
     u8 brightest;
     u8 cost; /* Lines for a slice */
     NGTilemapHandle tilemap;
+    NGParallaxHandle layer;        /* Of a picture */
+    const NGPictureZones *picture; /* NULL for a floor */
+    u16 picture_columns;
     const NGDynLightWorld *world;
-    NGDynLightPrepped material;
-    s16 y[2];
-    u16 version; /* Of the lights, when this last began to go around */
+    u8 colors[NG_PICTURE_PLACE]; /* Of a floor */
+    s16 y[NG_PICTURE_BANDS];
+    u16 version, beams_version; /* Of the lights, when this last began to go around */
     u32 mark;
-    u8 next, row; /* Zone, counted from the left of the picture */
+    u8 next, row; /* Zone, counted from the left of the screen */
     u8 left;      /* So many columns until it has gone around */
-    u8 half;      /* The upper row of these is too old to count */
+    u8 half;      /* The upper rows of these are too old to count */
     NGTilemapZones zones;
     u8 shown;
-    u8 rows, columns, first_slot; /* In the picture */
+    u8 rows, columns, first_slot; /* On the screen */
     s16 first, last;
     u8 base_pal, count;
-    u16 levels[2][NG_TILEMAP_MAX_ZONES]; /* That the palettes were made for */
-} Floor;
+    /* What the palettes were made for: the light without beams, and the step of the beams */
+    u16 levels[NG_PICTURE_BANDS][NG_TILEMAP_MAX_ZONES];
+    u8 steps[NG_PICTURE_BANDS][NG_TILEMAP_MAX_ZONES];
+    u16 beams[5]; /* The light of each step */
+    u16 beams_look;
+    u8 beam_row, beam_rows; /* The next one to look at, and how many are left */
+    u8 beam_cost;           /* Lines for a row */
+} Surface;
 
 static Material materials[NG_LIT_MATERIALS];
 static Thing things[NG_LIT_MAX];
-static Floor floors[NG_LIT_FLOORS];
+static Surface surfaces[NG_LIT_SURFACES];
 
 static struct {
     u8 used;     /* Things up to the last active one */
-    u8 floors;   /* So many are active */
+    u8 surfaces; /* So many are active */
     u8 next;     /* The thing whose turn it is */
     u8 round;    /* Counts how often everybody had a turn */
     u8 flashing; /* There are some */
     u8 urgent;
     u8 odd; /* Every other frame */
     u8 least, most;
-    u8 thing_credit, floor_credit;
-    u8 thing_waits, floor_waits; /* It got nothing in the last frame */
-    u8 skips;                    /* Frames without time since the last one with */
-    u8 borrowed;                 /* This frame has used a credit */
-    u8 dearest;                  /* The highest cost of a thing lately */
-    u8 room;                     /* For palettes in the next VBlank */
+    u8 thing_credit, surface_credit;
+    u8 thing_waits, surface_waits; /* It got nothing in the last frame */
+    u8 skips;                      /* Frames without time since the last one with */
+    u8 borrowed;                   /* This frame has used a credit */
+    u8 dearest;                    /* The highest cost of a thing lately */
+    u8 kept;                       /* Palettes that find room in every VBlank */
+    u8 room;                       /* For palettes in the next VBlank */
     u16 clock;
     u16 lines, last_lines;
     u16 deadline; /* What g.lines may be before the picture jerks */
-} g = {.least = 16, .most = 160};
+} g = {.least = 16, .most = 160, .kept = PALETTES_KEPT};
 
 /* Each change of a light changes the version of its world, but most of them are too far away
  * to matter for most things. So this has the area of each light, and how many versions ago it
@@ -134,7 +150,7 @@ static struct {
  *
  * The mark of a place says which lights reach it, a bit for each, and when the last one of
  * these changed. As long as it is the same, so is the light there. */
-#define WORLDS 2
+#define WORLDS 4
 typedef struct {
     s16 left, right, top, bottom;
     u16 bit;
@@ -168,11 +184,11 @@ static Thing *resolve(NGLitHandle handle) {
     return &things[i];
 }
 
-static Floor *resolve_floor(NGLitHandle handle) {
-    u8 i = (u8)(NGHandleIndex(handle) - FIRST_FLOOR);
-    if (i >= NG_LIT_FLOORS || !floors[i].active || floors[i].gen != NGHandleGen(handle))
+static Surface *resolve_surface(NGLitHandle handle) {
+    u8 i = (u8)(NGHandleIndex(handle) - FIRST_SURFACE);
+    if (i >= NG_LIT_SURFACES || !surfaces[i].active || surfaces[i].gen != NGHandleGen(handle))
         return NULL;
-    return &floors[i];
+    return &surfaces[i];
 }
 
 /* === Materials === */
@@ -215,9 +231,11 @@ static u8 change_material(Thing *t, const NGDynLightMaterial *source, u8 glow) {
     return 1;
 }
 
-static void forget_levels(Floor *f) {
-    for (u8 i = 0; i < NG_TILEMAP_MAX_ZONES; i++)
-        f->levels[0][i] = f->levels[1][i] = NO_LEVEL;
+static void forget_levels(Surface *f) {
+    for (u8 row = 0; row < NG_PICTURE_BANDS; row++) {
+        for (u8 i = 0; i < NG_TILEMAP_MAX_ZONES; i++)
+            f->levels[row][i] = NO_LEVEL;
+    }
     f->first = 0; /* All of it will come into the picture */
     f->last = -1;
 }
@@ -327,19 +345,21 @@ static void destroy_thing(Thing *t) {
         g.used--;
 }
 
-static void destroy_floor(Floor *f) {
+static void destroy_surface(Surface *f) {
+    if (f->picture)
+        g.kept = (u8)(g.kept - f->rows);
     f->active = 0;
     f->gen = NGHandleNextGen(f->gen);
-    g.floors--;
+    g.surfaces--;
 }
 
 void NGLitDestroy(NGLitHandle lit) {
     Thing *t = resolve(lit);
-    Floor *f = resolve_floor(lit);
+    Surface *f = resolve_surface(lit);
     if (t) {
         destroy_thing(t);
     } else if (f) {
-        destroy_floor(f);
+        destroy_surface(f);
     }
 }
 
@@ -348,9 +368,9 @@ static void clear(void) {
         if (things[i].active)
             destroy_thing(&things[i]);
     }
-    for (u8 i = 0; i < NG_LIT_FLOORS; i++) {
-        if (floors[i].active)
-            destroy_floor(&floors[i]);
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        if (surfaces[i].active)
+            destroy_surface(&surfaces[i]);
     }
 }
 
@@ -408,7 +428,7 @@ void NGLitSetPriority(NGLitHandle lit, NGLitPriority priority) {
 
 void NGLitSetActive(NGLitHandle lit, u8 active) {
     Thing *t = resolve(lit);
-    Floor *f = resolve_floor(lit);
+    Surface *f = resolve_surface(lit);
     if (t)
         t->paused = (u8)((t->paused & NO_PLACE) | (active ? 0 : PAUSED));
     else if (f)
@@ -417,7 +437,7 @@ void NGLitSetActive(NGLitHandle lit, u8 active) {
 
 void NGLitRefresh(NGLitHandle lit) {
     Thing *t = resolve(lit);
-    Floor *f = resolve_floor(lit);
+    Surface *f = resolve_surface(lit);
     if (t)
         hurry(t);
     else if (f)
@@ -475,6 +495,8 @@ static u8 needs_light(Thing *t, s16 x, s16 y, u8 flip) {
     if (!t->is_lit || t->lit_flip != flip || (u16)(x - t->lit_x + 1) > 2 ||
         (u16)(y - t->lit_y + 1) > 2)
         return 1;
+    if (t->world->beams.width && t->lit_beam != NGDynLightBeamAt(t->world, x, y))
+        return 1;
     if (t->lit_version == t->world->version)
         return 0;
     if (t->lit_mark != mark_of(t->world, t->lit_x, t->lit_x, t->lit_y, t->lit_y))
@@ -501,6 +523,7 @@ static u8 light(Thing *t, s16 x, s16 y, u8 flip) {
     t->lit_x = x;
     t->lit_y = y;
     t->lit_flip = flip;
+    t->lit_beam = NGDynLightBeamAt(t->world, x, y);
     t->lit_version = t->world->version;
     t->lit_mark = mark_of(t->world, x, x, y, y);
     return 1;
@@ -643,14 +666,11 @@ static void light_things(u16 spare) {
     g.round = round;
 }
 
-/* === Floors === */
+/* === Surfaces === */
 
-NGLitHandle NGLitCreateFloor(const NGDynLightWorld *world, NGTilemapHandle tilemap,
-                             const NGColor colors[NG_PAL_SIZE], s16 upper_y, s16 lower_y) {
-    if (!world || !colors)
-        return NG_LIT_INVALID;
-    for (u8 i = 0; i < NG_LIT_FLOORS; i++) {
-        Floor *f = &floors[i];
+static Surface *take_surface(const NGDynLightWorld *world) {
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        Surface *f = &surfaces[i];
         if (f->active)
             continue;
         if (!f->gen)
@@ -659,24 +679,77 @@ NGLitHandle NGLitCreateFloor(const NGDynLightWorld *world, NGTilemapHandle tilem
         f->paused = 0;
         f->brightest = 31;
         f->cost = SLICE;
-        f->tilemap = tilemap;
+        f->tilemap = NG_TILEMAP_INVALID;
+        f->layer = NG_PARALLAX_INVALID;
+        f->picture = NULL;
         f->world = world;
-        NGDynLightPrepPalette(colors, &f->material);
-        f->y[0] = upper_y;
-        f->y[1] = lower_y;
         f->count = 0;
         f->version = (u16)(world->version - 1);
+        f->beams_look = (u16)(world->beams_look - 1);
+        f->beam_row = f->beam_rows = 0;
+        f->beam_cost = SLICE;
         f->next = f->row = f->left = f->half = 0;
-        g.floors++;
+        g.surfaces++;
         link_engine();
-        return NGHandleMake((u8)(FIRST_FLOOR + i), f->gen);
+        return f;
     }
-    NG_LOG("no light: there are %d floors already", NG_LIT_FLOORS);
-    return NG_LIT_INVALID;
+    NG_LOG("no light: there are %d floors and pictures already", NG_LIT_SURFACES);
+    return NULL;
 }
 
-void NGLitSetBrightest(NGLitHandle floor, u8 level) {
-    Floor *f = resolve_floor(floor);
+static NGLitHandle handle_of(const Surface *f) {
+    return NGHandleMake((u8)(FIRST_SURFACE + (f - surfaces)), f->gen);
+}
+
+NGLitHandle NGLitCreateFloor(const NGDynLightWorld *world, NGTilemapHandle tilemap,
+                             const NGColor colors[NG_PAL_SIZE], s16 upper_y, s16 lower_y) {
+    Surface *f = world && colors ? take_surface(world) : NULL;
+    if (!f)
+        return NG_LIT_INVALID;
+    f->tilemap = tilemap;
+    u8 *c = f->colors;
+    for (u8 i = 1; i < NG_PAL_SIZE; i++) {
+        *c++ = (u8)(NGColorGetRed(colors[i]) << 1);
+        *c++ = (u8)(NGColorGetGreen(colors[i]) << 1);
+        *c++ = (u8)(NGColorGetBlue(colors[i]) << 1);
+    }
+    f->y[0] = upper_y;
+    f->y[1] = lower_y;
+    return handle_of(f);
+}
+
+NGLitHandle NGLitCreatePicture(const NGDynLightWorld *world, NGParallaxHandle layer) {
+    NGLayerView v;
+    if (!world || !_NGParallaxGetView(layer, &v))
+        return NG_LIT_INVALID;
+    const NGPictureZones *picture = v.asset->zones;
+    NG_ASSERT(picture && "the picture needs `mode: lit` in assets.yaml");
+    if (!picture)
+        return NG_LIT_INVALID;
+    if (v.endless && v.asset->width_tiles % picture->zones)
+        NG_LOG("%s repeats, so its width has to be a multiple of %d columns", v.asset->name,
+               picture->zones);
+    Surface *f = take_surface(world);
+    if (!f)
+        return NG_LIT_INVALID;
+    f->layer = layer;
+    f->picture = picture;
+    f->rows = picture->bands;
+    s16 top = v.world_y;
+    for (u8 i = 0; i < picture->bands; i++) {
+        s16 height = (s16)(picture->rows[i] << 4);
+        f->y[i] = (s16)(top + (height >> 1));
+        top = (s16)(top + height);
+    }
+    g.kept = (u8)(g.kept + f->rows);
+    /* Dark until it has light */
+    for (u16 i = (u16)NGMulu16(picture->bands, picture->zones); i; i--)
+        NGPalClear((u8)(picture->palette + i - 1));
+    return handle_of(f);
+}
+
+void NGLitSetBrightest(NGLitHandle surface, u8 level) {
+    Surface *f = resolve_surface(surface);
     if (!f)
         return;
     f->brightest = (u8)NG_MIN(level, 31);
@@ -693,9 +766,16 @@ static s16 zone_at(s16 pixels, u8 width_tiles) {
     return (s16)(column / (s16)width_tiles);
 }
 
+/* From 0 on, also for what is below 0. `%` would divide 32 bits by 32 bits */
+static u16 remainder_of(s16 value, u16 by) {
+    u16 parts, rest;
+    NG_DIVU16((u32)(u16)(value < 0 ? ~value : value), by, parts, rest);
+    (void)parts;
+    return value < 0 ? (u16)(by - 1 - rest) : rest;
+}
+
 static u8 slot_of(s16 zone, u8 count) {
-    s16 slot = (s16)(zone % (s16)count);
-    return (u8)(slot < 0 ? slot + count : slot);
+    return (u8)remainder_of(zone, count);
 }
 
 static u16 not_brighter(u16 level, u8 most) {
@@ -712,59 +792,196 @@ static u16 not_brighter(u16 level, u8 most) {
                              (u16)(NGMulu16(b, part) >> 16));
 }
 
-/* Zones beside each other. Returns 0 if there is no room for more colors in this frame */
-static u8 light_zones(Floor *f, s16 zone, u8 slot, u8 count, u8 row) {
-    const NGTilemapZones *z = &f->zones;
-    s16 width = (s16)(z->width_tiles << 4);
-    s16 x = (s16)(z->world_x + (s16)NGMuls16(zone, width) + (width >> 1));
-    u16 levels[NG_TILEMAP_MAX_ZONES];
-    NGDynLightLevelRow(f->world, x, f->y[row], width, count, levels);
+/* A walk over zones beside each other, with all that is needed to give them colors */
+typedef struct {
+    const u8 *colors, *end; /* In a picture each zone has its own */
+    u16 to_next, back;
+    u8 slot, palette;
+} Walk;
 
-    u8 base_pal = (u8)(z->base_pal + (row ? z->count : 0));
-    u16 *old = &f->levels[row][slot];
-    for (const u16 *level = levels; count; count--, level++) {
-        if (*level != *old) {
-            /* The old one is what the palette shows, or brighter */
-            NGColor *colors = take_palette((u8)(base_pal + slot));
-            if (!colors)
-                return 0;
-            u16 shown = (f->brightest < 31) ? not_brighter(*level, f->brightest) : *level;
-            NGDynLightComputeLevel(&f->material, shown, colors);
-            *old = *level;
-        }
-        old++;
-        if (++slot == z->count) {
-            slot = 0;
-            old = f->levels[row];
-        }
+static Walk walk_from(const Surface *f, s16 zone, u8 slot, u8 row) {
+    Walk w = {.colors = f->colors,
+              .slot = slot,
+              .palette = (u8)(f->zones.base_pal + NGMulu16(row, f->zones.count))};
+    if (f->picture) {
+        u16 across = f->picture_columns;
+        u16 band = (u16)NGMulu16(row, across);
+        u16 at = remainder_of(zone, across); /* It may repeat, also to the left */
+        w.colors = f->picture->colors[band + at];
+        w.end = f->picture->colors[band + across];
+        w.to_next = NG_PICTURE_PLACE;
+        w.back = (u16)NGMulu16(across, NG_PICTURE_PLACE);
+    }
+    return w;
+}
+
+static inline void walk_on(Walk *w, const Surface *f) {
+    w->colors += w->to_next;
+    if (w->colors == w->end) /* The picture repeats */
+        w->colors -= w->back;
+    if (++w->slot == f->zones.count)
+        w->slot = 0;
+}
+
+/* The same, over several */
+static inline void walk_far(Walk *w, const Surface *f, u16 zones) {
+    w->colors += NGMulu16(zones, w->to_next);
+    if (f->picture && w->colors >= w->end)
+        w->colors -= w->back;
+    u16 slot = (u16)(w->slot + zones);
+    w->slot = (u8)(slot >= f->zones.count ? slot - f->zones.count : slot);
+}
+
+/* Returns 0 if there is no room for more colors in this frame */
+static u8 light_zone(Surface *f, const Walk *w, u8 row, u16 plain, u8 step) {
+    /* The old ones are what the palette shows, or brighter */
+    NGColor *out = take_palette((u8)(w->palette + w->slot));
+    if (!out)
+        return 0;
+    u16 level = step ? _NGDynLightAddLevels(plain, f->beams[step]) : plain;
+    if (f->brightest < 31)
+        level = not_brighter(level, f->brightest);
+    _NGDynLightShadePlace(w->colors, level, out);
+    f->levels[row][w->slot] = plain;
+    f->steps[row][w->slot] = step;
+    return 1;
+}
+
+static s16 middle_of(const Surface *f, s16 zone) {
+    s16 width = (s16)(f->zones.width_tiles << 4);
+    return (s16)(f->zones.world_x + (s16)NGMuls16(zone, width) + (width >> 1));
+}
+
+/* Zones beside each other. Returns 0 if there is no room for more colors in this frame */
+static u8 light_zones(Surface *f, s16 zone, u8 slot, u8 count, u8 row) {
+    u16 levels[NG_TILEMAP_MAX_ZONES];
+    u8 steps[NG_TILEMAP_MAX_ZONES];
+    s16 x = middle_of(f, zone), width = (s16)(f->zones.width_tiles << 4);
+    _NGDynLightPlainRow(f->world, x, f->y[row], width, count, levels);
+    _NGDynLightBeamRow(f->world, x, f->y[row], width, count, steps);
+    Walk w = walk_from(f, zone, slot, row);
+    for (u8 i = 0; i < count; i++) {
+        if ((levels[i] != f->levels[row][w.slot] || steps[i] != f->steps[row][w.slot]) &&
+            !light_zone(f, &w, row, levels[i], steps[i]))
+            return 0;
+        walk_on(&w, f);
+    }
+    return 1;
+}
+
+/* Beams move in most frames, but then only the zones at their edges change. So this looks at
+ * all zones of a row, and only at the steps of the beams */
+static u8 move_beams(Surface *f, u8 row) {
+    _NGBeamChange changes[NG_TILEMAP_MAX_ZONES];
+    u8 count = _NGDynLightBeamChanges(f->world, middle_of(f, f->first), f->y[row],
+                                      (s16)(f->zones.width_tiles << 4), f->columns, f->steps[row],
+                                      f->first_slot, f->zones.count, changes);
+    if (!count)
+        return 1;
+    u8 at = 0;
+    Walk w = walk_from(f, f->first, f->first_slot, row);
+    for (const _NGBeamChange *c = changes; count; count--, c++) {
+        if (c->at != at)
+            walk_far(&w, f, (u16)(c->at - at));
+        at = c->at;
+        u16 plain = f->levels[row][w.slot];
+        if (plain != NO_LEVEL && !light_zone(f, &w, row, plain, c->step))
+            return 0;
     }
     return 1;
 }
 
 /* Which lights reach the part that shows, and how */
-static u32 mark_of_floor(const Floor *f) {
+static u32 mark_of_surface(const Surface *f) {
     const NGTilemapZones *z = &f->zones;
     s16 width = (s16)(z->width_tiles << 4);
     s16 left = (s16)(z->world_x + (s16)NGMuls16(f->first, width));
     s16 right = (s16)(z->world_x + (s16)NGMuls16((s16)(f->last + 1), width));
-    s16 lower = f->rows > 1 ? f->y[1] : f->y[0];
-    return mark_of(f->world, left, right, (s16)NG_MIN(f->y[0], lower), (s16)NG_MAX(f->y[0], lower));
+    s16 upper = f->y[0], lower = f->y[f->rows - 1];
+    return mark_of(f->world, left, right, (s16)NG_MIN(upper, lower), (s16)NG_MAX(upper, lower));
 }
 
 /* Light all of it again, from the place on where it is now */
-static void begin_again(Floor *f) {
+static void begin_again(Surface *f) {
     f->left = f->columns;
     f->half = f->row;
 }
 
-/* Find the zones in the picture, and light those that were not in it before. They have the colors
- * of what left it at the other side */
-static void move_floor(Floor *f) {
+/* The zones of a surface, and the pixels of it at the edges of the screen. Returns 0 if it is
+ * not in the scene */
+static u8 find_zones(Surface *f, s16 *left, s16 *right) {
     NGTilemapZones *z = &f->zones;
-    f->shown = _NGTilemapGetZones(f->tilemap, z);
+    if (!f->picture) {
+        if (!_NGTilemapGetZones(f->tilemap, z))
+            return 0;
+        *left = (s16)(view.left + NEAR_PIXELS - z->world_x);
+        *right = (s16)(view.right - NEAR_PIXELS - 1 - z->world_x);
+        return 1;
+    }
+    NGLayerView v;
+    if (!_NGParallaxGetView(f->layer, &v))
+        return 0;
+    if (!v.endless) {
+        s16 end = (s16)(v.asset->width_pixels - 1);
+        if (v.left > end || v.right < 0)
+            return 0;
+        v.left = (s16)NG_MAX(v.left, 0);
+        v.right = (s16)NG_MIN(v.right, end);
+    }
+    f->picture_columns = v.asset->width_tiles;
+    *z = (NGTilemapZones){.world_x = v.world_x,
+                          .base_pal = f->picture->palette,
+                          .count = f->picture->zones,
+                          .width_tiles = 1};
+    *left = v.left;
+    *right = v.right;
+    return 1;
+}
+
+/* The zones of a picture that enter have other colors than those that left it, so their old
+ * light says nothing */
+static u8 light_new(Surface *f, s16 zone, u8 count, u8 row) {
+    u8 slot = slot_of(zone, f->count);
+    if (f->picture) {
+        u8 at = slot;
+        for (u8 i = count; i; i--) {
+            f->levels[row][at] = NO_LEVEL;
+            if (++at == f->count)
+                at = 0;
+        }
+    }
+    return light_zones(f, zone, slot, count, row);
+}
+
+static void see_beams(Surface *f) {
+    const NGDynLightWorld *world = f->world;
+    if (f->beams_look != world->beams_look) {
+        f->beams_look = world->beams_look;
+        _NGDynLightBeamLevels(world, f->beams);
+        /* Zones that they reach have to change even if their step does not */
+        for (u8 row = 0; row < NG_PICTURE_BANDS; row++) {
+            for (u8 i = 0; i < NG_TILEMAP_MAX_ZONES; i++) {
+                if (f->steps[row][i])
+                    f->steps[row][i] = NO_STEP;
+            }
+        }
+    }
+    if (f->beams_version != world->beams_version) {
+        f->beams_version = world->beams_version;
+        f->beam_rows = f->rows;
+    }
+}
+
+/* Find the zones on the screen, and light those that were not there before. They have the colors
+ * of what left it at the other side */
+static void move_surface(Surface *f) {
+    const NGTilemapZones *z = &f->zones;
+    see_beams(f);
+    s16 left, right;
+    f->shown = find_zones(f, &left, &right);
     if (!f->shown)
         return;
-    u8 rows = z->split_row ? 2 : 1;
+    u8 rows = f->picture ? f->picture->bands : z->split_row ? 2 : 1;
     if (z->base_pal != f->base_pal || z->count != f->count || rows != f->rows) {
         f->rows = rows;
         f->base_pal = z->base_pal;
@@ -772,8 +989,8 @@ static void move_floor(Floor *f) {
         forget_levels(f);
     }
 
-    s16 first = zone_at((s16)(view.left + NEAR_PIXELS - z->world_x), z->width_tiles);
-    s16 last = zone_at((s16)(view.right - NEAR_PIXELS - 1 - z->world_x), z->width_tiles);
+    s16 first = zone_at(left, z->width_tiles);
+    s16 last = zone_at(right, z->width_tiles);
     if (last - first >= z->count)
         last = (s16)(first + z->count - 1);
     if (first == f->first && last == f->last)
@@ -784,15 +1001,13 @@ static void move_floor(Floor *f) {
     u8 done = 1;
     for (u8 row = 0; row < f->rows; row++) {
         if (first > f->last || last < f->first) {
-            done &= light_zones(f, first, f->first_slot, f->columns, row);
+            done &= light_new(f, first, f->columns, row);
             continue;
         }
         if (first < f->first)
-            done &= light_zones(f, first, f->first_slot, (u8)(f->first - first), row);
-        if (last > f->last) {
-            s16 zone = (s16)(f->last + 1);
-            done &= light_zones(f, zone, slot_of(zone, z->count), (u8)(last - f->last), row);
-        }
+            done &= light_new(f, first, (u8)(f->first - first), row);
+        if (last > f->last)
+            done &= light_new(f, (s16)(f->last + 1), (u8)(last - f->last), row);
     }
     /* Zones are counted from the left. Stay with the same one, so that none is left out while
      * the camera moves */
@@ -803,28 +1018,48 @@ static void move_floor(Floor *f) {
     if (f->left || !done)
         begin_again(f);
     if (f->version == f->world->version)
-        f->mark = mark_of_floor(f);
+        f->mark = mark_of_surface(f);
 }
 
 /* Do the lights that reach it still have the same values? */
-static void check_floor(Floor *f) {
+static void check_surface(Surface *f) {
     if (!f->shown || f->version == f->world->version)
         return;
     f->version = f->world->version;
-    u32 mark = mark_of_floor(f);
+    u32 mark = mark_of_surface(f);
     if (mark != f->mark)
         begin_again(f);
     f->mark = mark;
 }
 
+/* Rows of zones that beams move over. Every frame goes on where the last one had to stop */
+static void light_beams(Surface *f, u16 *allowed) {
+    while (f->beam_rows) {
+        if (!has_time(f->beam_cost, *allowed, g.surface_credit)) {
+            g.surface_waits = 1;
+            return;
+        }
+        time_passed();
+        if (f->beam_row >= f->rows)
+            f->beam_row = 0;
+        if (!move_beams(f, f->beam_row))
+            return;
+        f->beam_row++;
+        f->beam_rows--;
+        u16 lines = time_passed();
+        u8 cost = as_cost(lines);
+        f->beam_cost = (u8)NG_MAX(cost, f->beam_cost - 1);
+        g.surface_credit = pay(g.surface_credit, lines);
+        *allowed = less(*allowed, lines);
+    }
+}
+
 /* Go on with the others */
-static void light_floor(Floor *f, u16 *allowed, u8 slices) {
-    if (!f->shown)
-        return;
+static void light_surface(Surface *f, u16 *allowed, u8 slices) {
     u8 lit = 0;
     for (; slices && f->left; slices--) {
-        if (!has_time(f->cost, *allowed, g.floor_credit)) {
-            g.floor_waits = !lit;
+        if (!has_time(f->cost, *allowed, g.surface_credit)) {
+            g.surface_waits = !lit;
             return;
         }
         time_passed();
@@ -854,15 +1089,18 @@ static void light_floor(Floor *f, u16 *allowed, u8 slices) {
         u16 lines = time_passed();
         u8 cost = as_cost(lines);
         f->cost = (u8)NG_MAX(cost, f->cost - 1);
-        g.floor_credit = pay(g.floor_credit, lines);
+        g.surface_credit = pay(g.surface_credit, lines);
         *allowed = less(*allowed, lines);
     }
 }
 
-static void light_floors(u16 allowed, u8 slices) {
-    for (u8 i = 0; i < NG_LIT_FLOORS; i++) {
-        if (floors[i].active && !floors[i].paused)
-            light_floor(&floors[i], &allowed, slices);
+static void light_surfaces(u16 allowed, u8 slices) {
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        Surface *f = &surfaces[i];
+        if (!f->active || f->paused || !f->shown)
+            continue;
+        light_beams(f, &allowed);
+        light_surface(f, &allowed, slices);
     }
 }
 
@@ -870,7 +1108,7 @@ static void light_floors(u16 allowed, u8 slices) {
 
 static void light_first(void) {
     g.lines = 0;
-    if (!g.used && !g.floors)
+    if (!g.used && !g.surfaces)
         return;
     g.clock = _NGEngineLine();
     NGCameraView camera;
@@ -886,16 +1124,16 @@ static void light_first(void) {
         end_flashes();
     if (g.urgent)
         light_urgent();
-    for (u8 i = 0; i < NG_LIT_FLOORS; i++) {
-        if (floors[i].active && !floors[i].paused)
-            move_floor(&floors[i]);
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        if (surfaces[i].active && !surfaces[i].paused)
+            move_surface(&surfaces[i]);
     }
-    NGVramQReserve(PALETTES_KEPT * NG_PALETTE_VBLANK_COST);
+    NGVramQReserve((u16)(g.kept * NG_PALETTE_VBLANK_COST));
     time_passed();
 }
 
 static void light_rest(void) {
-    if (!g.used && !g.floors) {
+    if (!g.used && !g.surfaces) {
         g.last_lines = 0;
         return;
     }
@@ -903,48 +1141,89 @@ static void light_rest(void) {
     u16 spare = less(_NGEngineLinesLeft(g.clock), SPARE_MARGIN);
     if (spare > g.most)
         spare = g.most;
-    u8 for_floors = (u8)(g.least >> 2), for_things = (u8)(g.least - for_floors);
+    u8 for_surfaces = (u8)(g.least >> 2), for_things = (u8)(g.least - for_surfaces);
     u8 enough = g.thing_credit + for_things >= g.dearest && g.dearest;
     u16 deadline = less(_NGEngineLinesToDeadline(g.clock), SPARE_MARGIN);
     g.deadline = (u16)NG_MIN((u32)deadline + g.lines, 0xFFFFu);
     if (deadline < SPARE_MIN || (spare < SPARE_MIN && !enough && g.skips < SKIPS_MOST)) {
         if (g.skips < 0xFF)
             g.skips++;
-        g.floor_credit = save(g.floor_credit, 1, for_floors);
+        g.surface_credit = save(g.surface_credit, 1, for_surfaces);
         g.thing_credit = save(g.thing_credit, 1, for_things);
         g.last_lines = g.lines;
         return;
     }
     if (g.skips)
-        g.floor_waits = g.thing_waits = 1;
+        g.surface_waits = g.thing_waits = 1;
     g.skips = 0;
-    g.floor_credit = save(g.floor_credit, g.floor_waits, for_floors);
+    g.surface_credit = save(g.surface_credit, g.surface_waits, for_surfaces);
     g.thing_credit = save(g.thing_credit, g.thing_waits, for_things);
-    g.floor_waits = g.thing_waits = 0;
+    g.surface_waits = g.thing_waits = 0;
 
-    u16 room = (u16)(NGVramQFree() / NG_PALETTE_VBLANK_COST + PALETTES_KEPT);
+    u16 room = (u16)(NGVramQFree() / NG_PALETTE_VBLANK_COST + g.kept);
     g.room = (u8)NG_MIN(room, 0xFF);
     g.borrowed = 0;
 
     /* Floors get no more than half. What they leave goes to things, and the other way around */
     u16 before = g.lines;
-    if (g.floors) {
-        for (u8 i = 0; i < NG_LIT_FLOORS; i++) {
-            if (floors[i].active && !floors[i].paused)
-                check_floor(&floors[i]);
+    if (g.surfaces) {
+        for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+            if (surfaces[i].active && !surfaces[i].paused)
+                check_surface(&surfaces[i]);
         }
-        light_floors(spare >> 1, SLICES);
+        light_surfaces(spare >> 1, SLICES);
     }
     time_passed();
     if (g.used) {
         light_things(less(spare, (u16)(g.lines - before)));
         time_passed();
     }
-    if (g.floors && !g.thing_waits) {
-        light_floors(less(spare, (u16)(g.lines - before)), 0xFF);
+    if (g.surfaces) {
+        light_surfaces(less(spare, (u16)(g.lines - before)), 0xFF);
         time_passed();
     }
     g.last_lines = g.lines;
+}
+
+/* Everything in lit.c gives up when the queue of palettes is full */
+static void show_now(void) {
+    NGPalFlushVBlank();
+    g.room = 0xFF;
+}
+
+void NGLitLightAll(void) {
+    if (!g.used && !g.surfaces)
+        return;
+    _NGEngineWaitShown();
+    light_first();
+    show_now();
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        Surface *f = &surfaces[i];
+        if (!f->active || f->paused || !f->shown)
+            continue;
+        check_surface(f);
+        while (f->beam_rows || f->left) {
+            u16 allowed = 0xFFFF;
+            light_beams(f, &allowed);
+            light_surface(f, &allowed, SLICES);
+            show_now();
+        }
+    }
+    for (u8 i = 0; i < g.used; i++) {
+        Thing *t = &things[i];
+        s16 x, y;
+        u8 flip;
+        if (t->active && !t->paused && !t->flash && get_place(t, &x, &y, &flip) &&
+            needs_light(t, x, y, flip)) {
+            if (!light(t, x, y, flip)) {
+                show_now();
+                light(t, x, y, flip);
+            }
+            t->urgent = 0;
+        }
+    }
+    show_now();
+    g.surface_waits = g.thing_waits = 0;
 }
 
 void NGLitSetBudget(u8 least, u8 most) {

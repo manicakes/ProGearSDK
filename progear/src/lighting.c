@@ -193,6 +193,8 @@ static void take_new_palettes(void) {
     g_lighting.waiting = 0;
     for (u8 byte = 0; byte < NG_PAL_COUNT / 8; byte++) {
         u8 bits = _ng_lighting_new_palettes[byte];
+        if (!bits)
+            continue;
         _ng_lighting_new_palettes[byte] = 0;
         u8 bit = 1;
         for (u8 palette = (u8)(byte << 3); bit <= bits && bit; bit = (u8)(bit << 1), palette++) {

@@ -4,52 +4,24 @@
  * SPDX-License-Identifier: MIT
  */
 
-/* Ninth Avenue. The houses are far away and move at half the speed of the pavement, and
- * so does everything that belongs to them: the road, trains, neon signs, people on the other side.
- * It is dark, and lights change the colors of everybody, of what stands and drives there, and of
- * the pavement: the street lamps, a burning barrel, headlights, and the shops behind them or the
- * windows of a train. */
+/* What all places have in common, see place.h */
 
 #include "world.h"
-#include "foes.h"
-#include "hero.h"
-#include "things_data.h"
+#include "place.h"
 
-/* The pavement has its own. It takes a few frames to get to all places of it, so nothing may
- * change much faster than that: heavy blows and one window of the train after the other are only
- * seen on people */
-NGDynLightWorld world_light;
-static NGDynLightWorld ground_light;
-
-#define LAMPS 4
-
-enum { LIGHT_LAMPS, LIGHT_FIRE = LAMPS, LIGHT_HOUSES, LIGHT_CAR, LIGHT_FLASH };
-
-/* From the back to the front, in the background... */
-enum {
-    Z_CLOUDS = 0,
-    Z_SKYLINE = 2,
-    Z_SKY_BIRDS = 4,
-    Z_HOUSES = 10,
-    Z_HOTEL = 20,
-    Z_TRAIN = 30,
+static const Place *const places[] = {
+    [PLACE_STREET] = &place_street,
+    [PLACE_PLATFORM] = &place_platform,
+    [PLACE_RIDE] = &place_ride,
 };
-
-/* ... and in the world layer. What comes and goes is in this one: when a car needs sprites next
- * to each other, others may have to move over, and those are small here. To move the houses and
- * the skyline takes more than one VBlank, and until then they are not there */
-enum {
-    Z_NEON = 20,
-    Z_WALKERS = 50,
-    Z_CARS = 60,
-    Z_GROUND = 100,
-};
+static const Place *place;
+static u8 place_now;
 
 /* === Camera === */
 
 static fixed look_x, camera_x;
 static s16 left_limit, right_limit;
-static s16 view_left, view_right, view_top;
+View view;
 
 /* So that it glides on when a fight is over and the way is free */
 #define CAMERA_SPEED FIX(4)
@@ -65,14 +37,14 @@ static void update_camera(void) {
         left = (s16)(right_limit - width);
     if (left < left_limit)
         left = left_limit;
-    if (left > STREET_LENGTH - width)
-        left = (s16)(STREET_LENGTH - width);
+    if (left > place->length - width)
+        left = (s16)(place->length - width);
     if (left != free_left) /* It goes on from where it stands at the limit */
         camera_x = FIX(left + (width >> 1));
-    view_left = left;
-    view_right = (s16)(left + width);
-    view_top = (s16)(VIEW_BOTTOM - height);
-    NGCameraSetPos((fixed)left << 16, (fixed)view_top << 16);
+    view.left = left;
+    view.right = (s16)(left + width);
+    view.top = (s16)(VIEW_BOTTOM - height);
+    NGCameraSetPos((fixed)left << 16, (fixed)view.top << 16);
 }
 
 void WorldLookAt(s16 x, u8 at_once) {
@@ -87,87 +59,37 @@ void WorldSetLimits(s16 left, s16 right) {
 }
 
 void WorldSetZoom(u16 scale, u8 speed) {
+    if (!place->zooms)
+        return;
     NGCameraSetZoomSpeed((fixed)speed << 12);
     NGCameraSetTargetScale(scale);
 }
 
 s16 WorldLeft(void) {
-    return view_left;
+    return view.left;
 }
 
 s16 WorldRight(void) {
-    return view_right;
+    return view.right;
 }
 
 NGPan WorldPan(fixed x) {
-    s16 from_middle = (s16)(FIX_INT(x) - ((view_left + view_right) >> 1));
+    s16 from_middle = (s16)(FIX_INT(x) - ((view.left + view.right) >> 1));
     if (from_middle < -90)
         return NG_PAN_LEFT;
     return from_middle > 90 ? NG_PAN_RIGHT : NG_PAN_CENTER;
 }
 
-/* Where something is that moves with the houses, in the coordinates of the street */
-static fixed at_houses(s16 x) {
-    return FIX(x) + FIX(view_left >> 1);
-}
-
-/* === Layers === */
-
-enum { CLOUDS, SKYLINE, HOUSES, LOT, TRAIN, LAYERS };
-
-typedef struct {
-    const NGVisualAsset *asset;
-    u16 width, height;
-    s16 x, y;
-    u8 z;
-    fixed follow_x, follow_y; /* How much it moves with the camera */
-    fixed zoom;               /* ... and with its zoom. What is far away does not */
-} Layer;
-
-#define LOT_X 992 /* Where the houses end, and the lot at the river begins */
-
-static const Layer layers[LAYERS] = {
-    [CLOUDS] = {&NGVisualAsset_clouds, NG_PARALLAX_WIDTH_INFINITE, 64, 0, -6, Z_CLOUDS, FIX(0.05),
-                FIX(0.23), 0},
-    [SKYLINE] = {&NGVisualAsset_skyline, NG_PARALLAX_WIDTH_INFINITE, 112, 0, -6, Z_SKYLINE,
-                 FIX(0.1), FIX(0.62), 0},
-    [HOUSES] = {&NGVisualAsset_block, LOT_X, 176, 0, 48, Z_HOUSES, FIX(0.5), FIX_ONE, FIX_ONE},
-    [LOT] = {&NGVisualAsset_lot, 320, 96, LOT_X - 1, 128, Z_HOUSES + 1, FIX(0.5), FIX_ONE, FIX_ONE},
-    [TRAIN] = {&NGVisualAsset_train, 800, 39, -2000, 88, Z_TRAIN, FIX(0.5), FIX_ONE, FIX_ONE},
-};
-static NGParallaxHandle layer[LAYERS];
-
-static void create_layers(void) {
-    for (u8 i = 0; i < LAYERS; i++) {
-        const Layer *l = &layers[i];
-        layer[i] = NGParallaxCreate(l->asset, l->width, l->height, l->follow_x, l->follow_y);
-        NGParallaxAddToScene(layer[i], l->x, l->y, l->z);
-        NGParallaxSetZoomScale(layer[i], l->zoom);
-        NGParallaxSetShakeScale(layer[i], l->zoom ? FIX_ONE : 0);
-    }
-    NGParallaxSetAutoScroll(layer[CLOUDS], FIX(0.22), 0);
-
-    /* The skyline is as high as the picture. This is what one sees until it is there */
-    NGPalSetBackdrop(NG_RGB(2, 1, 6));
+/* What is out of the picture for long does not have to follow the camera */
+u8 WorldIsNear(s16 x) {
+    return x > view.left - 100 && x < view.right + 100;
 }
 
 /* === Light === */
 
-/* For people. The street is darker than they are */
-#define AMBIENT_R 13
-#define AMBIENT_G 12
-#define AMBIENT_B 20
-#define GROUND_R  6
-#define GROUND_G  5
-#define GROUND_B  10
+NGDynLightWorld world_light;
 
-/* High-pressure sodium, about 2100 K: in the 80s most of New York had this amber at night */
-#define LAMP_R 31
-#define LAMP_G 19
-#define LAMP_B 4
-/* Of the pool of light on the pavement */
-#define POOL_Y      236
-#define POOL_RADIUS 100
+#define LIGHT_FLASH (NG_DYNLIGHT_MAX - 1)
 
 static u8 flash_frames, flash_r, flash_g, flash_b;
 static s16 flash_x, flash_y;
@@ -181,743 +103,57 @@ void WorldFlash(fixed x, fixed y, u8 r, u8 g, u8 b) {
     flash_frames = 8;
 }
 
-/* === Street lamps, the barrel, steam: a few actors that wait where the camera is === */
-
-#define LAMP_Y   233
-#define BARREL_Y (WALK_TOP - 1) /* Nobody can go there: fire and steam are behind everybody */
-#define STEAM_Y  239
-#define STEAMS   4
-#define BULB_X   52 /* Of the lamp, from its foot */
-/* The fire stands in the opening of the barrel, just behind its front edge */
-#define FIRE_Y     60
-#define NEAR_SPOTS 2
-
-typedef struct {
-    s16 x, y;
-} Spot;
-
-static const Spot lamps[LAMPS] = {{250, LAMP_Y}, {800, LAMP_Y}, {1370, LAMP_Y}, {1930, LAMP_Y}};
-static const Spot barrels[2] = {{905, BARREL_Y}, {1660, BARREL_Y}};
-/* Where the pavement has a grate */
-static const Spot steams[STEAMS] = {
-    {170, STEAM_Y}, {750, STEAM_Y}, {1162, STEAM_Y}, {1742, STEAM_Y}};
-
-static NGActorHandle post_actor, lamp_actor, barrel_actor, fire_actor, steam_actor;
-static u8 lamp_now, barrel_now, steam_now;
-
-/* The one that is closest to the middle of the picture */
-static u8 closest(const Spot *spots, u8 count) {
-    s16 middle = (s16)((view_left + view_right) >> 1);
-    u8 best = 0;
-    s16 distance = 0x7FFF;
-    for (u8 i = 0; i < count; i++) {
-        s16 d = Distance(spots[i].x, middle);
-        if (d < distance) {
-            distance = d;
-            best = i;
-        }
-    }
-    return best;
-}
-
-static NGActorHandle create_prop(const NGVisualAsset *asset, s16 origin_x, s16 origin_y, s16 x,
-                                 s16 y) {
-    NGActorHandle a = NGActorCreate(asset);
-    NGActorSetAnchorPixels(a, origin_x, origin_y);
-    NGActorAddToScene(a, FIX(x), FIX(y), NGSceneGroundZ(y));
-    return a;
-}
-
-static void create_spots(void) {
-    post_actor = create_prop(&NGVisualAsset_post, 20, 108, lamps[0].x, lamps[0].y);
-    lamp_actor = create_prop(&NGVisualAsset_lamp, 20, 156, lamps[0].x, lamps[0].y);
-    barrel_actor = create_prop(&NGVisualAsset_barrel, 24, 77, barrels[0].x, barrels[0].y);
-    fire_actor =
-        create_prop(&NGVisualAsset_fire, 24, 61, barrels[0].x, (s16)(barrels[0].y - FIRE_Y));
-    NGActorSetZ(fire_actor, NGSceneGroundZ(BARREL_Y) + 1);
-    steam_actor = create_prop(&NGVisualAsset_steam, 32, 95, steams[0].x, steams[0].y);
-    NGActorSetZ(steam_actor, NGSceneGroundZ(BARREL_Y));
-    lamp_now = barrel_now = steam_now = 0;
-}
-
-static void update_spots(void) {
-    u8 i = closest(lamps, LAMPS);
-    if (i != lamp_now) {
-        lamp_now = i;
-        NGActorSetPos(post_actor, FIX(lamps[i].x), FIX(lamps[i].y));
-        NGActorSetPos(lamp_actor, FIX(lamps[i].x), FIX(lamps[i].y));
-    }
-    i = closest(barrels, 2);
-    if (i != barrel_now) {
-        barrel_now = i;
-        NGActorSetPos(barrel_actor, FIX(barrels[i].x), FIX(barrels[i].y));
-        NGActorSetPos(fire_actor, FIX(barrels[i].x), FIX(barrels[i].y - FIRE_Y));
-    }
-    i = closest(steams, STEAMS);
-    if (i != steam_now) {
-        steam_now = i;
-        NGActorSetPos(steam_actor, FIX(steams[i].x), FIX(steams[i].y));
-    }
-}
-
-/* === Furniture. It hops when a train goes by === */
-
-/* Two of the same kind are never in the picture, so there is one palette for each kind */
-enum { HYDRANT, MAILBOX, BOOTH, SACKS, FURNITURE_KINDS };
-
-typedef struct {
-    const NGVisualAsset *asset;
-    const NGDynLightMaterial *material;
-    s16 origin_x, origin_y;
-    u8 palette;
-} FurnitureKind;
-
-static const FurnitureKind kinds[FURNITURE_KINDS] = {
-    [HYDRANT] = {&NGVisualAsset_hydrant, &hydrant_material, 24, 61, NGPAL_HYDRANT},
-    [MAILBOX] = {&NGVisualAsset_mailbox, &mailbox_material, 24, 77, NGPAL_MAILBOX},
-    [BOOTH] = {&NGVisualAsset_booth, &booth_material, 40, 157, NGPAL_BOOTH},
-    [SACKS] = {&NGVisualAsset_sacks, &sacks_material, 40, 61, NGPAL_SACKS},
-};
-
-typedef struct {
-    u8 kind;
-    s16 x;
-} Furniture;
-
-#define FURNITURE   9
-#define FURNITURE_Y 234
-
-static const Furniture furniture[FURNITURE] = {
-    {HYDRANT, 132}, {MAILBOX, 372}, {BOOTH, 590},    {SACKS, 760},  {HYDRANT, 1090},
-    {BOOTH, 1230},  {SACKS, 1310},  {MAILBOX, 1500}, {SACKS, 1860},
-};
-static NGActorHandle furniture_actor[FURNITURE];
-
-/* What is out of the picture for long does not have to follow the camera */
-u8 WorldIsNear(s16 x) {
-    return x > view_left - 100 && x < view_right + 100;
-}
-
-static void update_furniture(void) {
-    u8 next = game.frame & 15;
-    if (next < FURNITURE)
-        NGActorSetVisible(furniture_actor[next], WorldIsNear(furniture[next].x));
-    static u8 was_rumbling;
-    u8 rumbling = WorldIsRumbling();
-    if (!rumbling && !was_rumbling)
-        return;
-    was_rumbling = rumbling;
-    /* Those with an even number go up when the others come down */
-    for (u8 i = 0; i < FURNITURE; i++) {
-        if (!WorldIsNear(furniture[i].x))
-            continue;
-        s16 up = rumbling && ((game.frame + i * 3) & 3) == 0;
-        NGActorSetPos(furniture_actor[i], FIX(furniture[i].x), FIX(FURNITURE_Y - up));
-    }
-}
-
-/* === The train === */
-
-#define TRAIN_LENGTH 800
-#define TRAIN_SPEED  FIX(9)
-
-enum { TRAIN_AWAY, TRAIN_COMES, TRAIN_PASSES, TRAIN_BRAKES, TRAIN_WAITS };
-
-static struct {
-    u8 state;
-    u8 stops;
-    fixed x, speed;
-    u16 wait;
-} train;
-
-void WorldSendTrain(u8 stops) {
-    if (train.state != TRAIN_AWAY && !stops)
-        return;
-    train.state = TRAIN_COMES;
-    train.stops = stops;
-    train.wait = 50;
-    NGSfxPlayPriority(NGSFX_TRAIN, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
-}
-
-u8 WorldTrainHasStopped(void) {
-    return train.state == TRAIN_WAITS;
-}
-
-void WorldTrainLeave(void) {
-    train.state = TRAIN_PASSES;
-    train.speed = 0;
-    NGSfxPlayPriority(NGSFX_TRAIN, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
-}
-
-u8 WorldIsRumbling(void) {
-    return train.state == TRAIN_PASSES || train.state == TRAIN_BRAKES ||
-           (train.state == TRAIN_COMES && train.wait < 30);
-}
-
-static void update_train(void) {
-    s16 near_edge = (s16)(view_left >> 1); /* The left edge of the picture, at the houses */
-    switch (train.state) {
-        case TRAIN_AWAY:
-            /* Not behind the logo or the panel, there would be too many sprites side by side */
-            if (game.act != ACT_TITLE && game.act != ACT_TUTORIAL && !--train.wait)
-                WorldSendTrain(0);
-            return;
-        case TRAIN_COMES:
-            if (train.wait == 30)
-                NGCameraShake(1, 40);
-            if (--train.wait)
-                return;
-            train.state = train.stops ? TRAIN_BRAKES : TRAIN_PASSES;
-            train.speed = TRAIN_SPEED;
-            train.x = FIX(near_edge - TRAIN_LENGTH);
-            break;
-        case TRAIN_PASSES:
-            if (train.speed < TRAIN_SPEED)
-                train.speed += FIX(0.08);
-            break;
-        case TRAIN_BRAKES: {
-            /* The head stops at the right edge of the picture */
-            fixed rest = FIX(near_edge + 330 - TRAIN_LENGTH) - train.x;
-            train.speed = rest >> 4;
-            if (train.speed > TRAIN_SPEED)
-                train.speed = TRAIN_SPEED;
-            if (train.speed < FIX(0.15)) {
-                train.state = TRAIN_WAITS;
-                train.speed = 0;
-            }
-            break;
-        }
-        default:
-            break;
-    }
-    /* Two axles over a joint of the rails, and then the next two */
-    static u8 beat;
-    if (train.speed > FIX(5)) {
-        beat = (u8)(beat < 35 ? beat + 1 : 0);
-        if ((beat == 0 || beat == 10) && !NGCameraIsShaking())
-            NGCameraShake(2, beat ? 5 : 6);
-    }
-    train.x += train.speed;
-    s16 x = FIX_INT(train.x);
-    if (x > near_edge + 420) {
-        train.state = TRAIN_AWAY;
-        train.wait = (u16)RandomBetween(700, 1100);
-        x = -2000;
-    }
-    NGParallaxSetOffset(layer[TRAIN], x, layers[TRAIN].y);
-}
-
-/* === Cars === */
-
-typedef struct {
-    NGActorHandle actor;
-    fixed x, speed;
-    u8 kind;
-    u8 lane; /* 0 is far away and goes to the left */
-    u16 wait;
-} Car;
-
-enum { CAR_CAB, CAR_SEDAN, CAR_VAN, CAR_KINDS };
-
-static const NGVisualAsset *const car_assets[CAR_KINDS] = {&NGVisualAsset_cab, &NGVisualAsset_sedan,
-                                                           &NGVisualAsset_van};
-static const NGDynLightMaterial *const car_materials[CAR_KINDS] = {&cab_material, &sedan_material,
-                                                                   &van_material};
-static const u8 car_palettes[CAR_KINDS] = {NGPAL_CAB, NGPAL_SEDAN, NGPAL_VAN};
-/* The headlights */
-static const u8 car_glows[CAR_KINDS] = {CAB_SHINES, SEDAN_SHINES, VAN_SHINES};
-static NGLitHandle car_lit[CAR_KINDS];
-
-#define CARS 2
-static Car cars[CARS];
-
-static void send_car(Car *c) {
-    /* One is enough while many people fight in front of it */
-    if ((boss || FoesCount() > 1) &&
-        (cars[0].actor != NG_ACTOR_INVALID || cars[1].actor != NG_ACTOR_INVALID)) {
-        c->wait = 60;
-        return;
-    }
-    /* The van has something written on it, which would be mirrored in the other lane */
-    c->kind = (u8)(c->lane ? NGMulu16(Random(), CAR_KINDS) >> 16 : Random() & 1);
-    /* Two of the same kind would have the same light */
-    const Car *other = &cars[!c->lane];
-    if (other->actor != NG_ACTOR_INVALID && other->kind == c->kind)
-        c->kind = !c->kind;
-    const NGVisualAsset *asset = car_assets[c->kind];
-    c->actor = NGActorCreate(asset);
-    NGActorSetLayer(c->actor, NG_GRAPHIC_LAYER_WORLD);
-    NGActorSetAnchorPixels(c->actor, 80, (s16)(asset->height_pixels - 3));
-    NGActorSetHFlip(c->actor, !c->lane);
-    fixed speed = FIX(3) + ((fixed)Random() << 1);
-    if (c->lane) {
-        c->x = FIX(view_left - 90);
-        c->speed = speed;
-    } else {
-        c->x = FIX(view_right + 90);
-        c->speed = -speed;
-    }
-    NGActorAddToScene(c->actor, c->x, FIX(c->lane ? 213 : 203), (u8)(Z_CARS + c->lane));
-    NGLitFollow(car_lit[c->kind], c->actor, 0, -28);
-    if ((Random() & 7) == 0)
-        NGSfxPlayPriority(NGSFX_HONK, NG_PAN_CENTER, NG_SFX_PRIORITY_LOW);
-}
-
-static void update_cars(s16 moved) {
-    u8 headlights = 0;
-    for (u8 i = 0; i < CARS; i++) {
-        Car *c = &cars[i];
-        if (c->actor == NG_ACTOR_INVALID) {
-            if (!--c->wait)
-                send_car(c);
-            continue;
-        }
-        c->x += c->speed + (FIX(moved) >> 1); /* The road belongs to the houses */
-        s16 x = FIX_INT(c->x);
-        NGActorSetPos(c->actor, c->x, FIX(c->lane ? 213 : 203));
-        NGActorSetFrame(c->actor, (game.frame >> 1) & 3);
-        if (x < view_left - 100 || x > view_right + 100) {
-            NGActorDestroy(c->actor);
-            c->actor = NG_ACTOR_INVALID;
-            c->wait = (u16)RandomBetween(40, 260);
-            continue;
-        }
-        if (c->lane) {
-            NGDynLightSetPoint(&world_light, LIGHT_CAR, (s16)(x + 95), 200, 40, 31, 29, 18, 150);
-            NGDynLightSetPoint(&ground_light, LIGHT_CAR, (s16)(x + 95), 200, 0, 23, 21, 13, 256);
-            headlights = 1;
-        }
-    }
-    NGDynLightSetEnabled(&world_light, LIGHT_CAR, headlights);
-    NGDynLightSetEnabled(&ground_light, LIGHT_CAR, headlights);
-}
-
-/* === People on the other side === */
-
-typedef struct {
-    NGActorHandle actor;
-    fixed x; /* At the houses */
-    u8 who;
-} Walker;
-
-#define WALKERS   3
-#define WALKERS_Y 198
-static Walker walkers[WALKERS];
-
-static void update_walkers(void) {
-    /* One of them in each frame */
-    Walker *w = &walkers[game.frame & 3];
-    if ((game.frame & 3) >= WALKERS)
-        return;
-    u8 left = w->who & 1;
-    w->x += left ? FIX(-1.6) : FIX(1.4);
-    s16 on_screen = (s16)(FIX_INT(w->x) - (view_left >> 1));
-    if (on_screen < -40)
-        w->x += FIX(480);
-    else if (on_screen > 440)
-        w->x -= FIX(480);
-    NGActorSetFrame(w->actor, (u8)(((game.frame >> 3) + w->who * 3) & 7));
-}
-
-static void place_walkers(u8 moved) {
-    for (u8 i = 0; i < WALKERS; i++) {
-        if (!moved && i != (game.frame & 3))
-            continue;
-        Walker *w = &walkers[i];
-        NGActorSetPos(w->actor, at_houses(FIX_INT(w->x)), FIX(WALKERS_Y));
-    }
-}
-
-/* === Neon signs === */
-
-#define SIGNS 4
-
-static const Spot signs[SIGNS] = {{496, 56}, {255, 122}, {676, 122}, {772, 122}};
-static NGActorHandle sign_actor[SIGNS];
-static u8 sign_dark[SIGNS];
-
-static void update_signs(u8 moved) {
-    for (u8 i = 0; moved && i < SIGNS; i++)
-        NGActorSetPos(sign_actor[i], at_houses(signs[i].x), FIX(signs[i].y));
-    u8 i = game.frame & 3;
-    if (sign_dark[i]) {
-        sign_dark[i]--;
-    } else if ((Random() & 63) == 0) {
-        sign_dark[i] = (u8)RandomBetween(1, 8);
-    }
-    NGActorSetPalette(sign_actor[i], (sign_dark[i] & 3) ? NGPAL_NEON_OFF : NGPAL_NEON);
-}
-
-/* === Birds === */
-
-#define BIRDS     3
-#define SPOTS     6
-#define SKY_BIRDS 3
-
-typedef struct {
-    NGActorHandle actor;
-    fixed x, y, h, vx, vh;
-    u8 phase;
-} Bird;
-
-static Bird birds[BIRDS], sky_birds[SKY_BIRDS];
-static u8 flock_flies;
-static u16 flock_wait, sky_wait;
-static const Spot flocks[SPOTS] = {{215, 262},  {560, 286},  {980, 250},
-                                   {1330, 284}, {1600, 262}, {1950, 250}};
-
-static void land_flock(void) {
-    /* On the next spot that is out of sight, to the right */
-    for (u8 i = 0; i < SPOTS; i++) {
-        if (flocks[i].x < view_right + 40)
-            continue;
-        for (u8 b = 0; b < BIRDS; b++) {
-            Bird *bird = &birds[b];
-            bird->x = FIX(flocks[i].x + b * 22 - 22);
-            bird->y = FIX(flocks[i].y + (b & 1) * 9 - 4);
-            bird->h = 0;
-            NGActorSetHFlip(bird->actor, b == 1);
-            NGActorSetPos(bird->actor, bird->x, bird->y);
-            NGActorSetZ(bird->actor, NGSceneGroundZ(FIX_INT(bird->y)));
-            NGActorSetVisible(bird->actor, 1);
-        }
-        flock_flies = 0;
-        return;
-    }
-    flock_wait = 60;
-}
-
-static void scare_flock(void) {
-    flock_flies = 1;
-    NGSfxPlayPan(NGSFX_FLUTTER, WorldPan(birds[0].x));
-    for (u8 b = 0; b < BIRDS; b++) {
-        Bird *bird = &birds[b];
-        bird->vx = (fixed)RandomBetween(-190, 190) << 10;
-        bird->vh = FIX(1.4) + ((fixed)Random() << 0);
-        NGActorSetHFlip(bird->actor, bird->vx < 0);
-        NGActorSetZ(bird->actor, Z_EFFECT - 4);
-    }
-}
-
-static void update_flock(void) {
-    if (flock_wait) {
-        if (!--flock_wait)
-            land_flock();
-        return;
-    }
-    s16 x = FIX_INT(birds[0].x), y = FIX_INT(birds[0].y);
-    if (!flock_flies) {
-        /* Dinner */
-        Bird *bird = &birds[game.frame % BIRDS];
-        u8 frame = (u8)(((game.frame >> 3) + bird->phase) & 7);
-        NGActorSetFrame(bird->actor, frame == 2 || frame == 4 ? 1 : (frame == 6) << 1);
-        if (Distance(x, FighterX(&hero.f)) < 74 && Distance(y, FighterY(&hero.f)) < 40)
-            scare_flock();
-        else if (FoesFrighten(x))
-            scare_flock();
-        else if (x < view_left - 60)
-            flock_wait = 30;
-        return;
-    }
-    u8 gone = 1;
-    for (u8 b = 0; b < BIRDS; b++) {
-        Bird *bird = &birds[b];
-        bird->x += bird->vx;
-        bird->h += bird->vh;
-        bird->vh += FIX(0.04);
-        NGActorSetPos(bird->actor, bird->x, bird->y - bird->h);
-        NGActorSetFrame(bird->actor, (u8)(3 + (((game.frame >> 1) + b * 3) & 7)));
-        if (FIX_INT(bird->y - bird->h) > view_top - 20)
-            gone = 0;
-    }
-    if (gone) {
-        for (u8 b = 0; b < BIRDS; b++)
-            NGActorSetVisible(birds[b].actor, 0);
-        flock_wait = 200;
-    }
-}
-
-/* A few cross the sky now and then */
-static void update_sky_birds(void) {
-    if (sky_wait) {
-        if (--sky_wait == 0) {
-            for (u8 i = 0; i < SKY_BIRDS; i++) {
-                sky_birds[i].x = FIX(330 + i * 17);
-                sky_birds[i].y = FIX(14 + ((i * 11) & 15));
-                NGActorSetVisible(sky_birds[i].actor, 1);
-            }
-        }
-        return;
-    }
-    for (u8 i = 0; i < SKY_BIRDS; i++) {
-        Bird *b = &sky_birds[i];
-        b->x -= FIX(1.1);
-        NGActorSetPos(b->actor, b->x, b->y + (NGSin((angle_t)(game.frame + i * 60)) << 2));
-        NGActorSetFrame(b->actor, (u8)(3 + (((game.frame >> 2) + i * 3) & 7)));
-    }
-    if (sky_birds[SKY_BIRDS - 1].x < FIX(-20)) {
-        sky_wait = (u16)RandomBetween(200, 500);
-        for (u8 i = 0; i < SKY_BIRDS; i++)
-            NGActorSetVisible(sky_birds[i].actor, 0);
-    }
-}
-
-/* === A newspaper in the wind, and somebody small who is in a hurry === */
-
-static struct {
-    NGActorHandle actor;
-    fixed x;
-    s16 y;
-    u16 wait;
-} paper, rat;
-
-static void update_litter(void) {
-    if (paper.wait) {
-        if (--paper.wait == 0) {
-            paper.x = FIX(view_right + 20);
-            paper.y = RandomBetween(WALK_TOP + 4, WALK_BOTTOM - 8);
-            NGActorSetZ(paper.actor, NGSceneGroundZ(paper.y));
-            NGActorSetVisible(paper.actor, 1);
-        }
-    } else {
-        paper.x -= FIX(1.7);
-        fixed jump = NGSin((angle_t)(game.frame * 3));
-        if (jump < 0)
-            jump = -jump;
-        NGActorSetPos(paper.actor, paper.x, FIX(paper.y) - (jump << 4) - FIX(12));
-        NGActorSetFrame(paper.actor, (u8)(2 + (game.frame >> 3) % 7));
-        if (FIX_INT(paper.x) < view_left - 20) {
-            NGActorSetVisible(paper.actor, 0);
-            paper.wait = (u16)RandomBetween(100, 500);
-        }
-    }
-
-    if (rat.wait) {
-        if (--rat.wait == 0) {
-            rat.x = FIX(view_left - 16);
-            NGActorSetVisible(rat.actor, 1);
-        }
-    } else {
-        rat.x += FIX(2.6);
-        NGActorSetPos(rat.actor, rat.x, FIX(WALK_TOP));
-        NGActorSetFrame(rat.actor, (u8)((game.frame >> 2) & 1));
-        if (FIX_INT(rat.x) > view_right + 20) {
-            NGActorSetVisible(rat.actor, 0);
-            rat.wait = (u16)RandomBetween(500, 1500);
-        }
-    }
-}
-
-/* === Light === */
-
-#define ZONES 28
-
-static void create_ground(void) {
-    NGTilemapHandle ground = NGTilemapCreate(&NGTilemapAsset_ground);
-    NGTilemapSetZonePalettes(ground, NGPalAlloc(ZONES * 2), ZONES, 1);
-    NGTilemapSetZoneSplit(ground, 2);
-    NGTilemapAddToScene(ground, 0, FIX(224), Z_GROUND);
-    NGDynLightWorldInit(&ground_light, GROUND_R, GROUND_G, GROUND_B);
-    NGLitHandle lit = NGLitCreateFloor(&ground_light, ground, NGPal_ground, 236, 266);
-    NGLitSetBrightest(lit, 30); /* Brighter than this one does not see the cracks */
-}
-
-/* Behind everybody there is always a shop, and its signs have a color. On the way from one to the
- * next this changes slowly */
-typedef struct {
-    s16 x;
-    u8 r, g, b;
-} Shop;
-
-#define SHOPS 14
-
-static const Shop shops[SHOPS] = {
-    {-100, 10, 26, 14}, {40, 10, 26, 14},  {157, 28, 21, 8},   {239, 30, 8, 20},  {320, 6, 23, 30},
-    {448, 9, 9, 14},    {549, 31, 7, 10},  {652, 30, 18, 8},   {747, 8, 15, 31},  {837, 26, 13, 7},
-    {925, 31, 14, 7},   {1040, 28, 13, 5}, {1150, 16, 10, 26}, {2000, 6, 20, 26},
-};
-
-static void light_from_shops(void) {
-    static u8 next = 1;
-    s16 middle = (s16)((view_left + view_right) >> 1);
-    s16 x = (s16)(middle - (view_left - (view_left >> 1))); /* At the houses */
-    while (next < SHOPS - 1 && shops[next].x < x)
-        next++;
-    while (next > 1 && shops[next - 1].x > x)
-        next--;
-    const Shop *a = &shops[next - 1], *b = &shops[next];
-    s16 t = (s16)((s16)((x - a->x) << 5) / (s16)(b->x - a->x));
-    u8 red = (u8)(a->r + (NGMuls16((s16)(b->r - a->r), t) >> 5));
-    u8 green = (u8)(a->g + (NGMuls16((s16)(b->g - a->g), t) >> 5));
-    u8 blue = (u8)(a->b + (NGMuls16((s16)(b->b - a->b), t) >> 5));
-    NGDynLightSetPoint(&world_light, LIGHT_HOUSES, middle, 170, 46, red, green, blue, 220);
-    /* Colors are stronger when they are not bright */
-    NGDynLightSetPoint(&ground_light, LIGHT_HOUSES, middle, 170, 0, (u8)((red * 3) >> 3),
-                       (u8)((green * 3) >> 3), (u8)((blue * 3) >> 3), 256);
-}
-
-static void light_lamps(void) {
-    for (u8 i = 0; i < LAMPS; i++) {
-        s16 x = (s16)(lamps[i].x + BULB_X);
-        NGDynLightSetPoint(&world_light, LIGHT_LAMPS + i, x, 150, 40, LAMP_R, LAMP_G, LAMP_B, 190);
-        NGDynLightSetPoint(&ground_light, LIGHT_LAMPS + i, x, POOL_Y, 0, LAMP_R - 6, LAMP_G - 3, 0,
-                           POOL_RADIUS);
-    }
-}
-
-static void update_light(void) {
-    s16 flicker =
-        (s16)((NGSin((angle_t)(game.frame * 11)) + NGSin((angle_t)(game.frame * 29))) >> 14);
-    s16 x = barrels[barrel_now].x, y = BARREL_Y - 70;
-    u8 red = (u8)(28 + (flicker >> 1)), green = (u8)(15 + (flicker >> 1));
-    NGDynLightSetPoint(&world_light, LIGHT_FIRE, x, y, 44, red, green, 4, 200);
-    NGDynLightSetPoint(&ground_light, LIGHT_FIRE, x, y, 44, red, green, 4, 256);
-
-    if (flash_frames && --flash_frames)
-        NGDynLightSetPoint(&world_light, LIGHT_FLASH, flash_x, flash_y, 50,
-                           (u8)(flash_r * flash_frames >> 3), (u8)(flash_g * flash_frames >> 3),
-                           (u8)(flash_b * flash_frames >> 3), 230);
-    else
+static void update_flash(void) {
+    if (!flash_frames || !--flash_frames) {
         NGDynLightSetEnabled(&world_light, LIGHT_FLASH, 0);
-
-    /* The windows of the train throw one patch of light after the other */
-    s16 head = (s16)(FIX_INT(train.x) + (view_left - (view_left >> 1)));
-    s16 middle = (s16)((view_left + view_right) >> 1);
-    if (train.state < TRAIN_PASSES || head > middle + 60 || head + TRAIN_LENGTH < middle - 60) {
-        light_from_shops();
         return;
     }
-    u8 bright = ((FIX_INT(train.x) & 63) < 40) ? 30 : 8;
-    x = (s16)(middle - 60 + (FIX_INT(train.x) & 127));
-    NGDynLightSetPoint(&world_light, LIGHT_HOUSES, x, 130, 50, bright, (u8)(bright - 3),
-                       (u8)(bright >> 1), 260);
-    NGDynLightSetPoint(&ground_light, LIGHT_HOUSES, middle, 130, 50, 13, 12, 8, 256);
-}
-
-/* What stands around does not move, and so its light may be late */
-static void light_things(void) {
-    NGLitHandle lit;
-    for (u8 i = 0; i < FURNITURE; i++) {
-        const FurnitureKind *k = &kinds[furniture[i].kind];
-        lit = NGLitCreate(&world_light, k->material, k->palette);
-        NGLitFollow(lit, furniture_actor[i], 0, -40);
-        NGLitSetPriority(lit, NG_LIT_LOW);
-    }
-    lit = NGLitCreate(&world_light, &barrel_material, NGPAL_BARREL);
-    NGLitFollow(lit, barrel_actor, 0, -30);
-    NGLitSetGlow(lit, BARREL_SHINES);
-    for (u8 i = 0; i < CAR_KINDS; i++) {
-        car_lit[i] = NGLitCreate(&world_light, car_materials[i], car_palettes[i]);
-        NGLitSetGlow(car_lit[i], car_glows[i]);
-    }
+    /* In three steps. To light a whole floor takes about two frames */
+    u8 fades = flash_frames > 5 ? 0 : flash_frames > 2 ? 1 : 2;
+    NGDynLightSetPoint(&world_light, LIGHT_FLASH, flash_x, flash_y, 50, flash_r >> fades,
+                       flash_g >> fades, flash_b >> fades, 230);
 }
 
 /* === All of it === */
 
-static NGActorHandle create_far(const NGVisualAsset *asset, u8 z) {
-    NGActorHandle a = NGActorCreate(asset);
-    NGActorSetLayer(a, NG_GRAPHIC_LAYER_WORLD);
-    NGActorAddToScene(a, FIX(-300), 0, z);
-    return a;
-}
-
-static NGActorHandle create_small(const NGVisualAsset *asset) {
-    NGActorHandle a = NGActorCreate(asset);
-    NGActorSetAnchorPixels(a, 16, 30);
-    NGActorAddToScene(a, FIX(-300), 0, 0);
-    NGActorSetVisible(a, 0);
-    return a;
-}
-
-void WorldInit(void) {
+void WorldEnter(u8 new_place) {
+    place_now = new_place;
+    place = places[new_place];
+    NGLevelLoad(place->level);
     NGCameraSetScale(NG_CAM_SCALE_100);
+    NGCameraSetTargetScale(NG_CAM_SCALE_100);
     /* All layers have the sprites for the widest view from the beginning. To load all of them
      * again in the middle of a fight takes more than one VBlank */
-    NGCameraPlanScale(ZOOM_FAR);
-    WorldSetLimits(0, STREET_LENGTH);
+    NGCameraPlanScale(place->zooms ? ZOOM_FAR : NG_CAM_SCALE_100);
+    WorldSetLimits(0, place->length);
     WorldLookAt(160, 1);
     update_camera();
-    create_layers();
-
-    create_ground();
-    NGDynLightWorldInit(&world_light, AMBIENT_R, AMBIENT_G, AMBIENT_B);
-
-    create_spots();
-    for (u8 i = 0; i < FURNITURE; i++) {
-        const FurnitureKind *k = &kinds[furniture[i].kind];
-        furniture_actor[i] =
-            create_prop(k->asset, k->origin_x, k->origin_y, furniture[i].x, FURNITURE_Y);
-    }
-    light_lamps();
-    light_things();
-    for (u8 i = 0; i < CARS; i++) {
-        cars[i].actor = NG_ACTOR_INVALID;
-        cars[i].lane = i;
-        cars[i].wait = (u16)(30 + i * 70);
-    }
-    static const NGVisualAsset *const people[WALKERS] = {
-        &NGVisualAsset_walker_a, &NGVisualAsset_walker_b, &NGVisualAsset_walker_c};
-    for (u8 i = 0; i < WALKERS; i++) {
-        Walker *w = &walkers[i];
-        w->actor = create_far(people[i], (u8)(Z_WALKERS + i));
-        NGActorSetAnchorPixels(w->actor, 24, 62);
-        w->who = i;
-        NGActorSetHFlip(w->actor, i & 1);
-        w->x = FIX(60 + i * 150);
-    }
-    for (u8 i = 0; i < SIGNS; i++) {
-        sign_actor[i] = create_far(&NGVisualAsset_neon, Z_NEON);
-        NGActorSetFrame(sign_actor[i], i);
-        sign_dark[i] = 0;
-    }
-    /* The one of the hotel is higher up, behind the train */
-    NGActorSetLayer(sign_actor[0], NG_GRAPHIC_LAYER_BACKGROUND);
-    NGActorSetZ(sign_actor[0], Z_HOTEL);
-    for (u8 i = 0; i < BIRDS; i++) {
-        birds[i].actor = create_small(&NGVisualAsset_birds);
-        birds[i].phase = (u8)(i * 3);
-    }
-    for (u8 i = 0; i < SKY_BIRDS; i++) {
-        NGActorHandle a = sky_birds[i].actor = create_small(&NGVisualAsset_birds);
-        NGActorSetLayer(a, NG_GRAPHIC_LAYER_BACKGROUND);
-        NGActorSetZ(a, Z_SKY_BIRDS);
-        NGActorSetScreenSpace(a, 1);
-        NGActorSetScale(a, 144, 144);
-        NGActorSetHFlip(a, 1);
-    }
-    paper.actor = create_small(&NGVisualAsset_litter);
-    rat.actor = create_small(&NGVisualAsset_litter);
-    NGActorSetZ(rat.actor, NGSceneGroundZ(WALK_TOP));
-    paper.wait = 90;
-    rat.wait = 700;
-    flock_flies = 0;
-    flock_wait = 1;
-    sky_wait = 200;
-    train.state = TRAIN_AWAY;
-    train.wait = 400;
     flash_frames = 0;
+    place->init();
+    place->update();
+    NGLitLightAll();
+}
 
-    update_light();
+u8 WorldSong(void) {
+    return place->song;
+}
+
+u8 WorldPlace(void) {
+    return place_now;
 }
 
 void WorldShake(u8 pixels, u8 frames) {
     NGCameraShake(pixels, frames);
-    if (pixels >= 3 && !flock_flies && !flock_wait && FIX_INT(birds[0].x) < view_right)
-        scare_flock();
+    if (place->shaken)
+        place->shaken(pixels);
+}
+
+u8 WorldIsRumbling(void) {
+    return place->is_rumbling && place->is_rumbling();
 }
 
 void WorldUpdate(void) {
-    s16 last = view_left;
     update_camera();
-    update_train();
-    update_cars((s16)(view_left - last));
-    update_spots();
-    update_furniture();
-    update_walkers();
-    place_walkers(view_left != last);
-    update_signs(view_left != last || game.act_frames < 2);
-    update_flock();
-    update_sky_birds();
-    update_litter();
-    update_light();
+    place->update();
+    update_flash();
 }

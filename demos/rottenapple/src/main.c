@@ -101,6 +101,13 @@ void GameSetAct(u8 act) {
             NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE);
             NGArcadeAcceptStart(NG_ARCADE_P1);
             break;
+        case ACT_VISIT:
+            HudShowTitle(0);
+            HeroReset(WorldPlace() == PLACE_RIDE ? 128 : 84); /* He came through this door */
+            NGSongPlay(WorldSong());
+            NGArcadeSetMode(NG_ARCADE_GAME);
+            NGArcadeAcceptStart(0);
+            break;
         default:
             break;
     }
@@ -262,6 +269,8 @@ static void update_act(void) {
         case ACT_CLEAR:
             update_clear();
             break;
+        case ACT_VISIT:
+            break;
         default:
             update_game_over();
             break;
@@ -272,7 +281,7 @@ static void update_act(void) {
 
 static void look_at_fight(void) {
     s16 x = FighterX(&hero.f);
-    if (game.act == ACT_TITLE || game.act == ACT_INTRO) {
+    if (game.act == ACT_TITLE || game.act == ACT_INTRO || game.act == ACT_VISIT) {
         WorldLookAt(x, 0);
         return;
     }
@@ -333,12 +342,49 @@ static void look_at_fight(void) {
     WorldSetZoom(scale, 1);
 }
 
+/* === From place to place === */
+
+#define DARK_FRAMES 14
+
+static u8 next_place, dark; /* It gets dark for so many frames, then he is there */
+
+void GameGoTo(u8 place) {
+    if (dark)
+        return;
+    next_place = place;
+    dark = DARK_FRAMES;
+    NGPalSetShadow(1);
+}
+
+/* Everything is new: the pictures, their palettes, and what they need of the RAM */
+static void enter(u8 place) {
+    NGSceneReset();
+    NGArenaReset(&ng_arena_state);
+    NGSceneSetGround(GROUND_TOP, Z_STREET, 3);
+    HeroInit();
+    FoesInit();
+    WorldEnter(place);
+    EffectsInit();
+    HudInit();
+    StageInit();
+    if (place == PLACE_STREET)
+        TutorialInit();
+}
+
+static void update_way(void) {
+    if (!dark || --dark)
+        return;
+    enter(next_place);
+    NGPalSetShadow(0);
+    GameSetAct(next_place == PLACE_STREET ? ACT_TITLE : ACT_VISIT);
+}
+
 /* === All of it === */
 
 enum { ZONE_WORLD, ZONE_ACTION, ZONE_HUD };
 
 static void update_action(void) {
-    hero.controlled = GameIsAction();
+    hero.controlled = GameIsAction() && !dark;
     HeroReadButtons();
     if (game.freeze) {
         game.freeze--;
@@ -373,9 +419,9 @@ static void update_game(void) {
 }
 
 int main(void) {
-    /* A whole game has at most 63 and 79 at once. With more room for them, PERF=1 leaves no RAM
-     * for the large letters */
-    static const NGEngineLimits limits = {.actors = 72, .graphics = 90, .frames_ahead = PERF};
+    /* A whole game has at most 63 and 79 at once. With more room for them there is not enough RAM
+     * to work ahead with PERF=1 */
+    static const NGEngineLimits limits = {.actors = 66, .graphics = 82, .frames_ahead = PERF};
     NGEngineInitWith(&limits);
     /* Everything lives as long as the game, in one arena */
     NGArenaSystemConfigure(0, 512);
@@ -390,21 +436,17 @@ int main(void) {
         .ui = 32,
     };
     NGGraphicSetBands(&bands);
-    NGSceneSetGround(GROUND_TOP, Z_STREET, 3);
 
     game.difficulty = (u8)NGSoftDipGet(NG_SOFT_DIP_DIFFICULTY);
-    HeroInit();
-    FoesInit();
-    WorldInit();
-    EffectsInit();
-    HudInit();
-    StageInit();
-    TutorialInit();
-    GameSetAct(ACT_TITLE);
+    enter(START);
+    GameSetAct(START == PLACE_STREET ? ACT_TITLE : ACT_VISIT);
 
     for (;;) {
         NGEngineFrameStart();
-        if (NGInputPressed(NG_PLAYER_1, NG_BTN_START) && GameIsAction()) {
+        u8 start = NGInputPressed(NG_PLAYER_1, NG_BTN_START) && GameIsAction();
+        if (start && game.act == ACT_VISIT) {
+            GameGoTo(WorldPlace() == PLACE_PLATFORM ? PLACE_RIDE : PLACE_PLATFORM);
+        } else if (start) {
             if (NGEngineIsPaused()) {
                 NGEngineResume();
                 NGMusicResume();
@@ -415,8 +457,10 @@ int main(void) {
                 HudHint("PAUSE");
             }
         }
-        if (!NGEngineIsPaused())
+        if (!NGEngineIsPaused()) {
+            update_way();
             update_game();
+        }
         NGEngineFrameEnd();
     }
 }

@@ -1,0 +1,116 @@
+# "Bucket Blues" - what one hears on the platform: a saxophone, somebody with three plastic
+# buckets, and a bass that belongs to nobody.
+#
+# E minor, 92 BPM, 16 bars.
+
+name: buckets
+tempo: 92
+ticks_per_beat: 24
+
+instruments:
+  sax:
+    alg: 4
+    fb: 6
+    ops:
+      - {mul: 1, tl: 25, ar: 20, dr: 5, sr: 1, sl: 2, rr: 8}
+      - {mul: 1, tl: 2, ar: 18, dr: 4, sr: 1, sl: 1, rr: 9}
+      - {mul: 3, tl: 40, ar: 18, dr: 5, sr: 1, sl: 2, rr: 8, dt: 1}
+      - {mul: 1, tl: 10, ar: 17, dr: 4, sr: 1, sl: 1, rr: 9, dt: 5}
+  upright:
+    alg: 4
+    fb: 3
+    ops:
+      - {mul: 1, tl: 34, ar: 31, dr: 14, sr: 6, sl: 5, rr: 9}
+      - {mul: 1, tl: 0, ar: 28, dr: 9, sr: 6, sl: 3, rr: 9}
+      - {mul: 2, tl: 44, ar: 31, dr: 18, sr: 8, sl: 8, rr: 9}
+      - {mul: 1, tl: 8, ar: 28, dr: 10, sr: 6, sl: 4, rr: 9}
+  vibes:
+    alg: 4
+    fb: 1
+    ops:
+      - {mul: 4, tl: 40, ar: 31, dr: 12, sr: 6, sl: 6, rr: 7}
+      - {mul: 1, tl: 4, ar: 31, dr: 8, sr: 5, sl: 3, rr: 7}
+      - {mul: 1, tl: 50, ar: 31, dr: 12, sr: 6, sl: 6, rr: 7}
+      - {mul: 2, tl: 18, ar: 31, dr: 10, sr: 6, sl: 4, rr: 7}
+
+drums:
+  b: bucket
+  t: bucket_rim
+  u: bucket_slap
+
+tracks:
+  - name: sax
+    channel: fm0
+    instrument: sax
+    volume: 12
+    octave: 4
+    mml: |
+      r4 b8 >d8 e4. d8<
+      b8 a8 g8 a8 b2
+      r8 >c8 <b8 a8 >c4 <a4
+      g8 e8 r4 r2
+      r4 >e8 g8 e4 <b4
+      a8 b8 a8 f+8 d+2
+      e8 g8 b8 >d8 c+8 d8 <b4
+      a+16 a16 g8 e4 r2
+      >e8 r8 e8 d8 e4 g4<
+      >e4. d8 <b4 g4
+      a8 >c8 e8 g8 f+4 e4<
+      b2 r2
+      >g4 e8 c8 <b4 g4
+      f+8 a8 b8 >d+8 f+4 d+4<
+      >e2 <b4 g4
+      e2 r2
+
+  - name: bass
+    channel: fm1
+    instrument: upright
+    volume: 10
+    octave: 2
+    mml: |
+      [
+        e4 g4 a4 b4
+        e8 r8 e8 g8 a8 a+8 b4
+        a4 >c4 d4 e4<
+        e4 b4 >d4 <b4
+        >c4 e4 g4 e4<
+        b4 >d+4 f+4 d+4<
+        e4 g4 b4 >d4<
+        b4 a4 g4 f+4
+      ]2
+
+  - name: vibes
+    channel: fm2
+    instrument: vibes
+    volume: 20
+    octave: 4
+    pan: right
+    mml: |
+      [
+        r4 g8 r8 r8 b8 r4
+        r4 g8 r8 r8 >d8 <r4
+        r4 g8 r8 r8 >c8 <r4
+        r4 g8 r8 r8 b8 r4
+        r4 e8 r8 r8 b8 r4
+        r4 f+8 r8 r8 a8 r4
+        r4 g8 r8 r8 b8 r4
+        r4 f+8 r8 a8 b8 >d+8 <r8
+      ]2
+
+  - name: bucket
+    channel: drum0
+    volume: 27
+    mml: |
+      [
+        [b8 r16 b16 r8 b16 r16 b8 b8 r8 b8]3
+        b8 r16 b16 r8 b8 b16 b16 r16 b16 r16 b16 b8
+      ]4
+
+  - name: rim
+    channel: drum1
+    volume: 23
+    mml: |
+      [
+        [t16 t16 r16 t16 u8 t16 t16 t16 r16 t16 t16 u8 t16 t16]3
+        t16 t16 r16 t16 u8 t16 t16 u16 u16 t16 u16 u16 t16 u16 u16
+      ]4
