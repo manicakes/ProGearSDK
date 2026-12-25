@@ -34,8 +34,10 @@ static struct {
         u8 intensity;
         u8 duration;
         u8 timer;
-        s8 offset_x;
+        s8 offset_x; /* With the sway */
         s8 offset_y;
+        s8 sway_x;
+        s8 sway_y;
     } shake;
     struct {
         NGActorHandle actor;
@@ -88,6 +90,8 @@ void NGCameraInit(void) {
     camera.shake.timer = 0;
     camera.shake.offset_x = 0;
     camera.shake.offset_y = 0;
+    camera.shake.sway_x = 0;
+    camera.shake.sway_y = 0;
     camera.track.actor = NG_ACTOR_INVALID;
     camera.track.actor_b = NG_ACTOR_INVALID;
     camera.track.min_auto_scale = NG_CAM_SCALE_50;
@@ -334,8 +338,15 @@ u8 NGCameraIsShaking(void) {
 
 void NGCameraShakeStop(void) {
     camera.shake.timer = 0;
-    camera.shake.offset_x = 0;
-    camera.shake.offset_y = 0;
+    camera.shake.offset_x = camera.shake.sway_x;
+    camera.shake.offset_y = camera.shake.sway_y;
+}
+
+void NGCameraSetSway(s8 x, s8 y) {
+    camera.shake.offset_x = (s8)(camera.shake.offset_x + x - camera.shake.sway_x);
+    camera.shake.offset_y = (s8)(camera.shake.offset_y + y - camera.shake.sway_y);
+    camera.shake.sway_x = x;
+    camera.shake.sway_y = y;
 }
 
 static void update_shake(void) {
@@ -354,11 +365,11 @@ static void update_shake(void) {
             current_intensity = 1;
 
         s16 bound = (s16)current_intensity;
-        camera.shake.offset_x = (s8)NGRandRange((s16)-bound, bound);
-        camera.shake.offset_y = (s8)NGRandRange((s16)-bound, bound);
+        camera.shake.offset_x = (s8)(NGRandRange((s16)-bound, bound) + camera.shake.sway_x);
+        camera.shake.offset_y = (s8)(NGRandRange((s16)-bound, bound) + camera.shake.sway_y);
     } else {
-        camera.shake.offset_x = 0;
-        camera.shake.offset_y = 0;
+        camera.shake.offset_x = camera.shake.sway_x;
+        camera.shake.offset_y = camera.shake.sway_y;
     }
 }
 

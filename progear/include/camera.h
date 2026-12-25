@@ -102,6 +102,21 @@ void NGCameraUpdate(void);
 void NGCameraShake(u8 intensity, u8 duration);
 u8 NGCameraIsShaking(void);
 void NGCameraShakeStop(void);
+
+/**
+ * Push the picture aside by some pixels, until the next call. This is for motion with a rhythm:
+ * a train on its rails, a ship, a walk. It adds to a shake, the position of the camera stays as
+ * it is, and nothing beyond the edge of the world comes into the picture.
+ *
+ * @code
+ * // A ship that rolls. The angle grows by 1 in each frame
+ * NGCameraSetSway(0, (s8)(NGSin(angle) >> 15)); // -2 to 2
+ * @endcode
+ *
+ * @param x Pixels to the right that the camera looks (0 for none)
+ * @param y Pixels down
+ */
+void NGCameraSetSway(s8 x, s8 y);
 /** @} */
 
 /** @name Utilities */

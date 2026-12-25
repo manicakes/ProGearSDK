@@ -15,6 +15,7 @@
 #include "world.h"
 #include "foes.h"
 #include "hero.h"
+#include "loose.h"
 #include "things_data.h"
 
 /* The pavement has its own. It takes a few frames to get to all places of it, so nothing may
@@ -746,6 +747,13 @@ static NGActorHandle create_small(const NGVisualAsset *asset) {
     return a;
 }
 
+/* Not many, or nobody would be surprised. They lie where there is no fight, so that one has the
+ * time to see it. There are two more in trash cans, see stage.c */
+static const Loose loose[2] = {
+    {LOOSE_CAN, {{238, 277}, {1025, 264}, {1905, 284}}},
+    {LOOSE_BOTTLE, {{492, 250}, {1545, 248}}},
+};
+
 static void init(void) {
     create_layers();
 
@@ -806,10 +814,13 @@ static void init(void) {
     train.state = TRAIN_AWAY;
     train.wait = 400;
 
+    LooseCreate(loose, 2, STREET_LENGTH, 1);
     update_light();
 }
 
 static void shaken(u8 pixels) {
+    if (pixels >= 4)
+        LooseShake();
     if (pixels >= 3 && !flock_flies && !flock_wait && FIX_INT(birds[0].x) < view.right)
         scare_flock();
 }
@@ -828,6 +839,9 @@ static void update(void) {
     update_flock();
     update_sky_birds();
     update_litter();
+    if (WorldIsRumbling())
+        LooseTremble();
+    LooseUpdate(0, 0, 0);
     update_light();
 }
 

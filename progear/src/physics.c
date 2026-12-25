@@ -5,6 +5,7 @@
  */
 
 #include <physics.h>
+#include <stddef.h>
 
 // Fast path for axis-aligned normals (AABB collisions produce ±1,0 or 0,±1)
 static inline fixed mul_by_normal_component(fixed value, fixed normal_comp) {
@@ -28,22 +29,36 @@ static inline fixed dot_with_normal(fixed vx, fixed vy, NGVec2 *normal) {
 
 static NGPhysWorld g_world;
 
-void NGPhysWorldInit(NGPhysWorldHandle world) {
-    if (!world)
-        return;
-
+static void init_world(NGPhysWorldHandle world, u8 bodies) {
     world->active = 1;
+    world->body_max = bodies;
     world->gravity.x = 0;
     world->gravity.y = 0;
     world->bounds_enabled = 0;
     world->tilemap = NG_TILEMAP_INVALID;
 
-    for (u8 j = 0; j < NG_PHYS_MAX_BODIES; j++) {
+    for (u8 j = 0; j < bodies; j++) {
         world->bodies[j].active = 0;
         world->bodies[j].serial++;
         world->order[j] = j;
     }
     world->body_end = 0;
+}
+
+void NGPhysWorldInit(NGPhysWorldHandle world) {
+    if (world)
+        init_world(world, NG_PHYS_MAX_BODIES);
+}
+
+NGPhysWorldHandle NGPhysWorldCreateIn(NGArena *arena, u8 bodies) {
+    if (bodies > NG_PHYS_MAX_BODIES)
+        bodies = NG_PHYS_MAX_BODIES;
+    /* It ends after the last body that it has room for */
+    NGPhysWorldHandle world =
+        NGArenaAlloc(arena, offsetof(NGPhysWorld, bodies) + NGMulu16(bodies, sizeof(NGBody)));
+    if (world)
+        init_world(world, bodies);
+    return world;
 }
 
 NGPhysWorldHandle NGPhysWorldCreate(void) {
@@ -80,6 +95,8 @@ void NGPhysWorldSetBounds(NGPhysWorldHandle world, fixed left, fixed right, fixe
     world->bounds_top = top;
     world->bounds_bottom = bottom;
     world->bounds_enabled = 1;
+    for (u8 i = 0; i < world->body_end; i++)
+        world->bodies[i].awake = 1;
 }
 
 void NGPhysWorldDisableBounds(NGPhysWorldHandle world) {
@@ -98,7 +115,7 @@ void NGPhysWorldReset(NGPhysWorldHandle world) {
     if (!world)
         return;
 
-    for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
+    for (u8 i = 0; i < world->body_max; i++) {
         world->bodies[i].active = 0;
     }
     world->body_end = 0;
@@ -383,21 +400,25 @@ static void handle_bounds(NGPhysWorld *world, NGBody *body) {
 
     if (left < world->bounds_left) {
         body->pos.x += world->bounds_left - left;
+        body->awake = 1;
         if (body->vel.x < 0)
             bounce_velocity(&body->vel.x, body->restitution);
     }
     if (right > world->bounds_right) {
         body->pos.x -= right - world->bounds_right;
+        body->awake = 1;
         if (body->vel.x > 0)
             bounce_velocity(&body->vel.x, body->restitution);
     }
     if (top < world->bounds_top) {
         body->pos.y += world->bounds_top - top;
+        body->awake = 1;
         if (body->vel.y < 0)
             bounce_velocity(&body->vel.y, body->restitution);
     }
     if (bottom > world->bounds_bottom) {
         body->pos.y -= bottom - world->bounds_bottom;
+        body->awake = 1;
         if (body->vel.y > 0)
             bounce_velocity(&body->vel.y, body->restitution);
     }
@@ -482,11 +503,32 @@ static void collide_bodies(NGPhysWorld *world, u8 active, NGCollisionCallback ca
             NGCollision col;
             if (!NGPhysTestCollision(swap ? b->body : a->body, swap ? a->body : b->body, &col))
                 continue;
+            col.body_a->awake = col.body_b->awake = 1;
             resolve_collision(&col);
             if (callback)
                 callback(&col, callback_data);
         }
     }
+}
+
+/* Nothing moves, and the last step found nothing that touches: the next one would find the same */
+static u8 is_still(const NGPhysWorld *world) {
+    if ((world->gravity.x | world->gravity.y) || world->tilemap != NG_TILEMAP_INVALID)
+        return 0;
+    const NGBody *end = &world->bodies[world->body_end];
+    for (const NGBody *body = world->bodies; body != end; body++) {
+        if (body->active &&
+            (body->awake || (body->vel.x | body->vel.y | body->accel.x | body->accel.y)))
+            return 0;
+    }
+    return 1;
+}
+
+/* A body with damping that nothing pushes stops at this speed */
+#define REST_SPEED (FIX_ONE >> 6)
+
+static u8 is_slow(fixed speed) {
+    return speed < REST_SPEED && speed > -REST_SPEED;
 }
 
 void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, void *callback_data) {
@@ -495,6 +537,8 @@ void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, vo
 
     while (world->body_end && !world->bodies[world->body_end - 1].active)
         world->body_end--;
+    if (is_still(world))
+        return;
 
     u8 active = 0;
     NGBody *end = &world->bodies[world->body_end];
@@ -502,16 +546,23 @@ void NGPhysWorldUpdate(NGPhysWorldHandle world, NGCollisionCallback callback, vo
         if (!body->active)
             continue;
         active++;
+        body->awake = 0;
         if (body->flags & NG_BODY_STATIC)
             continue;
 
+        NGVec2 push = body->accel;
         if (!(body->flags & NG_BODY_NO_GRAVITY)) {
-            body->vel.x += world->gravity.x;
-            body->vel.y += world->gravity.y;
+            push.x += world->gravity.x;
+            push.y += world->gravity.y;
         }
-
-        body->vel.x += body->accel.x;
-        body->vel.y += body->accel.y;
+        body->vel.x += push.x;
+        body->vel.y += push.y;
+        if (body->damping) {
+            body->vel.x -= FIX_MUL(body->vel.x, body->damping);
+            body->vel.y -= FIX_MUL(body->vel.y, body->damping);
+            if (!(push.x | push.y) && is_slow(body->vel.x) && is_slow(body->vel.y))
+                body->vel.x = body->vel.y = 0;
+        }
 
         if (world->tilemap != NG_TILEMAP_INVALID && !(body->flags & NG_BODY_TRIGGER)) {
             fixed half_w, half_h;
@@ -551,10 +602,11 @@ static NGBody *alloc_body(NGPhysWorldHandle world) {
     if (!world)
         return 0;
 
-    for (int i = 0; i < NG_PHYS_MAX_BODIES; i++) {
+    for (int i = 0; i < world->body_max; i++) {
         if (!world->bodies[i].active) {
             NGBody *body = &world->bodies[i];
             body->active = 1;
+            body->awake = 1;
             if (i >= world->body_end)
                 world->body_end = (u8)(i + 1);
             body->flags = 0;
@@ -564,6 +616,7 @@ static NGBody *alloc_body(NGPhysWorldHandle world) {
             body->mass = FIX_ONE;
             body->inv_mass = FIX_ONE;
             body->restitution = FIX_ONE;
+            body->damping = 0;
             body->collision_layer = 0x01;
             body->collision_mask = 0xFF;
             body->user_data = 0;
@@ -609,10 +662,19 @@ void NGPhysBodyDestroy(NGBodyHandle body) {
 }
 
 void NGPhysBodySetPos(NGBodyHandle body, fixed x, fixed y) {
-    if (!body)
+    if (!body || (body->pos.x == x && body->pos.y == y))
         return;
     body->pos.x = x;
     body->pos.y = y;
+    body->awake = 1;
+}
+
+void NGPhysBodyMoveTo(NGBodyHandle body, fixed x, fixed y) {
+    if (!body)
+        return;
+    body->vel.x = x - body->pos.x;
+    body->vel.y = y - body->pos.y;
+    NGPhysBodySetPos(body, x, y);
 }
 
 NGVec2 NGPhysBodyGetPos(NGBodyHandle body) {
@@ -654,10 +716,17 @@ void NGPhysBodySetRestitution(NGBodyHandle body, fixed restitution) {
     body->restitution = restitution;
 }
 
+void NGPhysBodySetDamping(NGBodyHandle body, fixed damping) {
+    if (!body)
+        return;
+    body->damping = damping;
+}
+
 void NGPhysBodySetFlags(NGBodyHandle body, u8 flags) {
     if (!body)
         return;
     body->flags = flags;
+    body->awake = 1;
 }
 
 void NGPhysBodySetStatic(NGBodyHandle body, u8 is_static) {
@@ -675,6 +744,7 @@ void NGPhysBodySetLayer(NGBodyHandle body, u8 layer, u8 mask) {
         return;
     body->collision_layer = layer;
     body->collision_mask = mask;
+    body->awake = 1;
 }
 
 void NGPhysBodySetUserData(NGBodyHandle body, void *data) {

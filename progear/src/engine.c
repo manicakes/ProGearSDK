@@ -250,6 +250,13 @@ u16 _NGEngineLinesToDeadline(u16 line) {
     return (u16)(NG_FRAME_LINES - line + (g_sealed ? NG_FRAME_LINES : 0));
 }
 
+u16 NGEngineLinesLeft(void) {
+    u16 line = _NGEngineLine();
+    if (g_ahead)
+        return _NGEngineLinesToDeadline(line);
+    return _NGEngineElapsedVBlanks() < g_frame_interval ? _NGEngineLinesLeft(line) : 0;
+}
+
 /* Reading palettes disturbs the picture, but some can wait for ever */
 static void capture_in_vblank(void) {
     static u8 waited;

@@ -49,6 +49,8 @@ extern const Look look_tools;
 extern const Look look_lantern;
 extern const Look look_strap;
 extern const Look look_soda_can;
+extern const Look look_blue_can;
+extern const Look look_bottle;
 extern const Look look_sign;
 extern const Look look_rats;
 

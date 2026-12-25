@@ -42,7 +42,8 @@ LIMITS = {
 # Who and what is in the subway
 SUBWAY = '''sax drummer reader beggar office bags police girl walk_suit walk_coat walk_boy walk_nurse
     welder granddad column bench soda barricade basket phone tools lantern sign rats sleeper student
-    nun punk clerk shopper kid skater holder_a holder_b holder_c veteran strap soda_can'''
+    nun punk clerk shopper kid skater holder_a holder_b holder_c veteran strap soda_can
+    blue_can bottle'''
 LIMITS |= {name: (1.0, 15) for name in SUBWAY.split()}
 
 # Percent of an edge that may be white: some sneakers, buckets and shirts are. Not

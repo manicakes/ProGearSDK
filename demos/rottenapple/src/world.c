@@ -125,6 +125,8 @@ void WorldEnter(u8 new_place) {
     /* All layers have the sprites for the widest view from the beginning. To load all of them
      * again in the middle of a fight takes more than one VBlank */
     NGCameraPlanScale(place->zooms ? ZOOM_FAR : NG_CAM_SCALE_100);
+    NGCameraSetBounds((u16)place->length, 0);
+    NGCameraSetSway(0, 0);
     WorldSetLimits(0, place->length);
     WorldLookAt(160, 1);
     update_camera();

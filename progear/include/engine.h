@@ -109,6 +109,14 @@ void NGEngineSetFrameInterval(u8 vblanks);
 
 /** @return VBlanks per frame */
 u8 NGEngineGetFrameInterval(void);
+
+/**
+ * How much time does this frame still have? For work that may as well be done one frame later, such
+ * as things that roll about in the background. Do not put it off for more than a few frames.
+ * @return Lines until the frame has to be finished. A line is 768 cycles. A picture has 264 lines,
+ *         and with NGEngineLimits::frames_ahead there can be 528 at the start of a frame
+ */
+u16 NGEngineLinesLeft(void);
 /** @} */
 
 /** @name Pause */

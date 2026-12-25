@@ -11,6 +11,7 @@
 #include "effects.h"
 #include "game_hud.h"
 #include "hero.h"
+#include "loose.h"
 #include "things_data.h"
 #include "street.h"
 #include "world.h"
@@ -194,7 +195,7 @@ void StageCallHelp(void) {
 
 typedef struct {
     s16 x, y;
-    u8 food; /* What is in it: 1-3, or 0 */
+    u8 food; /* What is in it: 1-3, or 0 for something that rolls away, see loose.h */
 } Can;
 
 #define CANS 9
@@ -298,6 +299,8 @@ void StageStrike(s16 x, s16 y, s16 reach) {
         HudAddScore(50);
         if (c->food)
             drop_food(c->food, c->x, c->y);
+        else /* Somebody has been there before, and left what he has drunk */
+            LooseThrow(Random() & 1, c->x, c->y, cans[i].vx);
     }
 }
 
@@ -366,6 +369,7 @@ void StageReset(void) {
     fight = wave = fighting = 0;
     go_frames = 0;
     HudShowGo(0);
+    LooseReset();
     for (u8 i = 0; i < CANS; i++) {
         cans[i].state = CAN_WHOLE;
         cans[i].hops = 0;

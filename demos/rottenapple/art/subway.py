@@ -9,6 +9,7 @@ import numpy as np
 
 from drawings import find_colors, parts, put, spread, to_colors, whole, without_specks
 from pixels import Palette, save
+from rolling import BLUE, RED, bottle, can
 from street import load, picture, seam
 from things import dimmed, flat, lit, shining, write_looks
 
@@ -257,7 +258,7 @@ def outside():
     c = in_the_tunnel(load('subway'))[35:83]
     c = c[:, CAR[0]:CAR[1]].copy()
     c = np.concatenate([c, np.full((48, GAP, 4), (14, 13, 18, 255), np.uint8)], 1)
-    flat('alongside', [c])
+    rushing(c, 26, 15, 'alongside')
 
 
 # === People ===
@@ -421,21 +422,6 @@ def strap(swing):
     return a
 
 
-def soda_can(turn):
-    """Somebody has emptied it, and now it rolls over the floor. `turn` is 0 to 3"""
-    a = np.zeros((16, 16, 4), np.uint8)
-    red = (92, 16, 24), (150, 26, 34), (206, 44, 44), (236, 104, 84), (206, 44, 44), (120, 20, 28)
-    tin = (70, 74, 84), (120, 126, 138), (190, 196, 206), (228, 232, 238), (168, 172, 182), (92, 96, 106)
-    for y in range(6):
-        a[5 + y, 1:15, :3], a[5 + y, 1:15, 3] = tin[y], 255
-        a[5 + y, 3:13, :3] = red[y]
-        if (y + turn * 2) % 8 in (2, 3):    # The label
-            a[5 + y, 5:11, :3] = (240, 232, 212) if 1 < y < 5 else (168, 156, 140)
-    a[4, 2:14], a[11, 2:14] = (24, 18, 20, 255), (24, 18, 20, 255)
-    a[5:11, 0], a[5:11, 15] = (24, 18, 20, 255), (24, 18, 20, 255)
-    return a
-
-
 def furniture():
     def thing(x, y, w, h, **more):
         return cut('station_things', x, y, w, h, **more)
@@ -453,7 +439,9 @@ def furniture():
     lit('lantern', [framed(thing(196, 192, 28, 50, holes=True), (32, 64))],
         lambda a: shining(a, (240, 200, 110), (256, 256, 256)), 2)
     lit('strap', [strap(k) for k in (-7, -4, 0, 4, 7)])
-    lit('soda_can', [soda_can(i) for i in range(4)])
+    lit('soda_can', can(RED))
+    lit('blue_can', can(BLUE))
+    lit('bottle', bottle())
     lit('sign', [put(thing(68, 0, 152, 46), (160, 48), 4, 0)],
         lambda a: a[..., :3].min(-1) > 150, 1)
     tube = put(thing(228, 0, 122, 30), (128, 32), 3, 0)

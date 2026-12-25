@@ -65,8 +65,8 @@ static void create_layers(void) {
     NGParallaxAddToScene(floor_layer, 0, EDGE, Z_FLOOR);
     NGPalSetBackdrop(NG_RGB(1, 1, 2));
 
-    NGDynLightWorldInit(&world_light, 6, 7, 9);
-    NGDynLightWorldInit(&wall_light, 5, 6, 8);
+    NGDynLightWorldInit(&world_light, 6, 6, 8);
+    NGDynLightWorldInit(&wall_light, 4, 5, 6);
     NGLitCreatePicture(&world_light, floor_layer); /* It is closer, so it comes first */
     NGLitCreatePicture(&wall_light, wall);
 }
@@ -76,14 +76,14 @@ static void create_layers(void) {
 #define TUBES  5
 #define BROKEN 2
 /* Greenish, as they are when they get old */
-#define TUBE(x) {x, TOP + 60, 60, 24, 30, 23, 230}
+#define TUBE(x) {x, TOP + 60, 60, 20, 25, 19, 215}
 static const NGDynLamp tubes[TUBES] = {TUBE(200), TUBE(450), TUBE(690), TUBE(930), TUBE(1160)};
 static u8 tube_bright[TUBES];
 static NGActorHandle tube_actor[TUBES];
 
 /* Those across the tracks are in the picture, see FAR_TUBES in art/subway.py */
 #define FAR_TUBES 6
-#define FAR(x)    {x, TOP + 34, 40, 26, 31, 26, 170}
+#define FAR(x)    {x, TOP + 34, 40, 21, 25, 21, 165}
 static const NGDynLamp far_tubes[FAR_TUBES] = {FAR(40),  FAR(216), FAR(392),
                                                FAR(568), FAR(744), FAR(920)};
 static u8 far_bright[FAR_TUBES];
@@ -359,14 +359,14 @@ static struct {
 static NGActorHandle door_actor[DOORS], spark_actor;
 
 static const NGDynLightBeams windows = {.every = CAR / 2,
-                                        .width = 144,
+                                        .width = 128,
                                         .edge = 15,
                                         .lean = 5,
                                         .top = 100,
                                         .bottom = 320,
-                                        .r = 17,
-                                        .g = 14,
-                                        .b = 7,
+                                        .r = 14,
+                                        .g = 11,
+                                        .b = 6,
                                         .from_x = -20,
                                         .from_y = -30,
                                         .from_z = 70};

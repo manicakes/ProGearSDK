@@ -235,6 +235,15 @@ def subway():
                       after(0.38, tones(0.2, (180, 0.8, 22), (420, 0.4, 28)))), 0.55)
 
 
+def rolling():
+    """A can and a bottle that hit something"""
+    save('tin', mix(tones(0.16, (1240, 0.6, 34), (2010, 0.5, 40), (3370, 0.35, 48)),
+                    after(0.07, tones(0.1, (1330, 0.3, 40), (2150, 0.25, 46))),
+                    0.5 * decay(hiss(0.03, 0.3, 1), 130)), 0.42)
+    save('glass', mix(tones(0.3, (2480, 0.6, 16), (3920, 0.4, 20), (5310, 0.25, 26)),
+                      after(0.09, tones(0.2, (2560, 0.3, 20), (4040, 0.2, 26)))), 0.34)
+
+
 def make():
     ASSETS.mkdir(exist_ok=True)
     drums()
@@ -242,6 +251,7 @@ def make():
     voices()
     street()
     subway()
+    rolling()                           # New ones at the end: the noise of the others stays
 
 
 if __name__ == '__main__':

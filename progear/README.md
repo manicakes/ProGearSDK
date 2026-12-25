@@ -149,6 +149,15 @@ takes 6.6 KB of RAM, and what a controller does is seen one frame (17 ms) later.
 the game stays the same. In [Rotten Apple](../demos/rottenapple/) it is the difference between
 one late frame in nineteen and one in 800.
 
+Work that nobody misses for a moment can wait until there is time for it:
+
+```c
+if (NGEngineLinesLeft() >= 300 || ++waited == 3) {      // Lines of 768 cycles, 264 for each picture
+    waited = 0;
+    NGPhysWorldUpdate(floor, on_collision, user_data);
+}
+```
+
 The tables for actors and graphics take RAM as well. If there is not enough left for this, or for
 what a game allocates later, a debug build says so in its log. Ask for as many as the game needs.
 
@@ -218,6 +227,7 @@ NGCameraSetLookAhead(40, 0, FIX(0.1));
 NGCameraSetBounds(world_width, world_height);       // 0 is unlimited
 
 NGCameraShake(intensity, duration);
+NGCameraSetSway(x, y);                              // Aside by some pixels, for a train or a ship
 NGCameraWorldToScreen(wx, wy, &sx, &sy);
 ```
 
@@ -271,6 +281,23 @@ NGPhysBodySetRestitution(body, FIX(0.8));
 
 NGPhysWorldUpdate(world, on_collision, user_data);  // Once per frame
 ```
+
+The plane can also be a floor seen from above, where gravity is what makes things roll. A can on
+the floor of a train, and the feet of the hero, who kicks it away when he walks into it:
+
+```c
+NGPhysWorldHandle floor = NGPhysWorldCreateIn(&ng_arena_state, 5);  // 5 bodies, 0.4 KB
+NGPhysBodySetDamping(can, FIX(0.01));       // It slows down by itself
+NGPhysBodySetStatic(feet, 1);
+NGActorAttachBody(can_actor, can, 0, 0);
+
+NGPhysWorldSetGravity(floor, push_x, push_y);       // What the train does in this frame
+NGPhysBodyMoveTo(feet, NGActorGetX(hero), NGActorGetY(hero));
+NGPhysWorldUpdate(floor, on_collision, user_data);
+```
+
+A world from `NGPhysWorldCreate()` has room for 32 bodies and takes 2 KB of RAM. A world in which nothing
+moves or touches costs next to nothing, so things may lie around until somebody kicks them.
 
 ### hitbox.h - Combat
 

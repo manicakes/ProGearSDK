@@ -26,6 +26,7 @@
 
 #include <ng_types.h>
 #include <ng_math.h>
+#include <ng_arena.h>
 #include <tilemap.h>
 
 /**
@@ -73,6 +74,7 @@ typedef struct NGBody {
     u8 active; /**< Body is active */
     u8 flags;  /**< Body flags */
     u8 serial; /**< Changes when the body is destroyed (internal) */
+    u8 awake;  /**< It was put somewhere, or touched something (internal) */
 
     NGVec2 pos;   /**< Center position */
     NGVec2 vel;   /**< Velocity */
@@ -81,6 +83,7 @@ typedef struct NGBody {
     fixed mass;        /**< Mass (FIX_ONE = 1.0) */
     fixed inv_mass;    /**< Cached 1/mass */
     fixed restitution; /**< Bounciness (FIX_ONE = perfect) */
+    fixed damping;     /**< Part of its speed that it loses in a frame */
 
     NGShape shape;      /**< Collision shape */
     u8 collision_mask;  /**< Layers this body collides with */
@@ -118,9 +121,10 @@ typedef struct NGPhysWorld {
 
     NGTilemapHandle tilemap; /**< Optional tilemap for automatic body-vs-tile collision */
 
-    NGBody bodies[NG_PHYS_MAX_BODIES]; /**< Body pool */
-    u8 order[NG_PHYS_MAX_BODIES];      /**< Body indices from left to right (internal) */
+    u8 body_max;                       /**< It has room for so many (internal) */
     u8 body_end;                       /**< No body from this index on is in use (internal) */
+    u8 order[NG_PHYS_MAX_BODIES];      /**< Body indices from left to right (internal) */
+    NGBody bodies[NG_PHYS_MAX_BODIES]; /**< Body pool. The last field, see NGPhysWorldCreateIn() */
 } NGPhysWorld;
 
 /** World handle */
@@ -173,6 +177,22 @@ NGPhysWorldHandle NGPhysWorldCreate(void);
  * @param world World to initialize (clears gravity, bounds, and all bodies)
  */
 void NGPhysWorldInit(NGPhysWorldHandle world);
+
+/**
+ * Make a world for a few bodies.
+ *
+ * A world with room for NG_PHYS_MAX_BODIES takes about 2 KB of the 64 KB of RAM. This one takes
+ * 66 bytes for each body and about 80 for itself.
+ *
+ * @code
+ * NGPhysWorldHandle floor = NGPhysWorldCreateIn(&ng_arena_state, 5);
+ * @endcode
+ *
+ * @param arena  Where its memory comes from. The world is gone when the arena is reset
+ * @param bodies How many it has room for, 1 to NG_PHYS_MAX_BODIES
+ * @return World handle, or NULL if the arena is full
+ */
+NGPhysWorldHandle NGPhysWorldCreateIn(NGArena *arena, u8 bodies);
 
 /**
  * Destroy a physics world.
@@ -279,6 +299,26 @@ void NGPhysBodyDestroy(NGBodyHandle body);
 void NGPhysBodySetPos(NGBodyHandle body, fixed x, fixed y);
 
 /**
+ * Move a static body that the game itself controls: the feet of a hero, a lift, a door.
+ *
+ * NGPhysBodySetPos() puts it to another place, and what it touches there only gets out of the
+ * way. This also tells the world how fast it moves, so it pushes others and kicks them away.
+ *
+ * @code
+ * NGBodyHandle feet = NGPhysBodyCreateAABB(world, x, y, FIX(14), FIX(4));
+ * NGPhysBodySetStatic(feet, 1);
+ *
+ * // Every frame, before NGPhysWorldUpdate(), also when the hero stands still
+ * NGPhysBodyMoveTo(feet, NGActorGetX(hero), NGActorGetY(hero));
+ * @endcode
+ *
+ * @param body Body handle
+ * @param x X position (fixed)
+ * @param y Y position (fixed)
+ */
+void NGPhysBodyMoveTo(NGBodyHandle body, fixed x, fixed y);
+
+/**
  * Get body position.
  * @param body Body handle
  * @return Position vector
@@ -321,6 +361,16 @@ void NGPhysBodySetMass(NGBodyHandle body, fixed mass);
  * @param restitution Restitution (0 to FIX_ONE)
  */
 void NGPhysBodySetRestitution(NGBodyHandle body, fixed restitution);
+
+/**
+ * Let a body slow down by itself, as anything does that rolls over a floor or flies through air.
+ * Below 1/64 pixel per frame it stops, unless gravity or an acceleration pushes it. A world in which
+ * nothing moves costs next to nothing.
+ * @param body Body handle
+ * @param damping Part of its speed that it loses in each frame: 0 for nothing (default),
+ *                FIX(0.01) for a can that rolls, FIX(0.1) for a box that is pushed
+ */
+void NGPhysBodySetDamping(NGBodyHandle body, fixed damping);
 
 /**
  * Set body flags.

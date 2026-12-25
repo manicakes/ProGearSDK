@@ -372,6 +372,21 @@ static void test_camera(void) {
     }
     RT_CHECK_EQ(outside, 0);
 
+    rt_case("sway pushes the picture aside, but not out of the world");
+    NGCameraShakeStop();
+    NGCameraSetPos(FIX(100), FIX(0));
+    NGCameraSetSway(2, -1);
+    rt_frames(2);
+    fixed left, top;
+    NGCameraScreenToWorld(0, 0, &left, &top);
+    RT_CHECK_EQ(FIX_INT(left), 102);
+    RT_CHECK_EQ(FIX_INT(top), 0);
+    RT_CHECK_EQ(FIX_INT(NGCameraGetX()), 100);
+    NGCameraSetSway(0, 0);
+    rt_frames(1);
+    NGCameraScreenToWorld(0, 0, &left, &top);
+    RT_CHECK_EQ(FIX_INT(left), 100);
+
     rt_case("bounds on one axis only");
     NGCameraInit();
     NGCameraSetBounds(1024, 0);

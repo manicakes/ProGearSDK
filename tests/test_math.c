@@ -248,6 +248,26 @@ static void test_broadphase_finds_every_pair(void) {
     ASSERT_TRUE(log.count > 100, "the test has pairs to find");
 }
 
+static void test_small_world(void) {
+    static u8 memory[600];
+    memset(memory, 0x5A, sizeof(memory));
+    NGArena arena;
+    NGArenaInit(&arena, memory, sizeof(memory));
+    NGPhysWorldHandle world = NGPhysWorldCreateIn(&arena, 3);
+    u32 end = sizeof(memory) - NGArenaRemaining(&arena);
+    ASSERT_TRUE(world != 0, "a world in an arena");
+    for (int i = 0; i < 3; i++)
+        ASSERT_TRUE(NGPhysBodyCreateCircle(world, FIX(i * 10), 0, FIX(6)) != 0, "it has room");
+    ASSERT_TRUE(NGPhysBodyCreateCircle(world, 0, 0, FIX(6)) == 0, "and no more than that");
+    NGPhysWorldUpdate(world, 0, 0);
+    NGPhysWorldReset(world);
+    int written = 0;
+    for (u32 i = end; i < sizeof(memory); i++)
+        written += memory[i] != 0x5A;
+    ASSERT_TRUE(written == 0, "it leaves the memory after it alone");
+    ASSERT_TRUE(NGPhysWorldCreateIn(&arena, 32) == 0, "no world if there is no room");
+}
+
 int main(void) {
     test_fix_mul();
     test_fix_div();
@@ -256,6 +276,7 @@ int main(void) {
     test_distances();
     test_far_apart_circles_do_not_collide();
     test_broadphase_finds_every_pair();
+    test_small_world();
 
     if (g_failures > 0) {
         fprintf(stderr, "FAILED: %d assertion(s) failed\n", g_failures);

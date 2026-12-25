@@ -64,6 +64,81 @@ int main(void) {
     RT_CHECK(NGPhysBodyGetVel(a).x < 0);
     RT_CHECK(NGPhysBodyGetVel(b).x > 0);
 
+    rt_case("a body that the game moves kicks others away, and they slow down");
+    NGPhysWorldInit(&world);
+    NGBodyHandle foot = NGPhysBodyCreateAABB(&world, 0, 0, FIX(10), FIX(4));
+    NGBodyHandle can = NGPhysBodyCreateCircle(&world, FIX(16), 0, FIX(4));
+    NGPhysBodySetStatic(foot, 1);
+    NGPhysBodySetRestitution(can, FIX(0.5));
+    NGPhysBodySetDamping(can, FIX(0.05));
+    for (u8 i = 1; i <= 4; i++) {
+        NGPhysBodyMoveTo(foot, FIX(i), 0);
+        NGPhysWorldUpdate(&world, NULL, NULL);
+    }
+    fixed fast = NGPhysBodyGetVel(can).x;
+    RT_CHECK(fast > FIX(1) && fast <= FIX(1.5));
+    RT_CHECK_EQ(NGPhysBodyGetPos(foot).x, FIX(4));
+    for (u8 i = 0; i < 40; i++) {
+        NGPhysBodyMoveTo(foot, FIX(4), 0);
+        NGPhysWorldUpdate(&world, NULL, NULL);
+    }
+    RT_CHECK_EQ(NGPhysBodyGetVel(foot).x, 0);
+    fixed slow = NGPhysBodyGetVel(can).x;
+    RT_CHECK(slow > 0 && slow < fast >> 2);
+    RT_CHECK(NGPhysBodyGetPos(can).x > FIX(30));
+
+    rt_case("a world for a few bodies takes little memory");
+    NGArenaMark mark = NGArenaSave(&ng_arena_state);
+    u32 before = NGArenaRemaining(&ng_arena_state);
+    NGPhysWorldHandle few = NGPhysWorldCreateIn(&ng_arena_state, 3);
+    u32 taken = before - NGArenaRemaining(&ng_arena_state);
+    RT_CHECK(few != NULL && taken < 3 * 66 + 90);
+    u8 *next = NGArenaAlloc(&ng_arena_state, 4);
+    next[0] = 77;
+    for (u8 i = 0; i < 3; i++)
+        RT_CHECK(NGPhysBodyCreateCircle(few, FIX(i * 10), 0, FIX(6)) != NULL);
+    RT_CHECK(NGPhysBodyCreateCircle(few, 0, 0, FIX(6)) == NULL);
+    hits = 0;
+    NGPhysWorldUpdate(few, count_hit, NULL);
+    RT_CHECK_EQ(hits, 2);
+    RT_CHECK_EQ(next[0], 77);
+    NGArenaRestore(&ng_arena_state, mark);
+
+    rt_case("a world in which nothing moves rests, until something does");
+    NGPhysWorldInit(&world);
+    a = NGPhysBodyCreateCircle(&world, 0, 0, FIX(6));
+    b = NGPhysBodyCreateCircle(&world, FIX(40), 0, FIX(6));
+    foot = NGPhysBodyCreateAABB(&world, FIX(100), 0, FIX(10), FIX(4));
+    NGPhysBodySetStatic(foot, 1);
+    NGPhysBodySetDamping(a, FIX(0.05));
+    NGPhysBodySetVel(a, FIX(1), 0);
+    for (u8 i = 0; i < 120; i++)
+        NGPhysWorldUpdate(&world, NULL, NULL);
+    RT_CHECK_EQ(NGPhysBodyGetVel(a).x, 0); /* It has stopped, and does not creep */
+    RT_CHECK(NGPhysBodyGetPos(a).x > FIX(15) && NGPhysBodyGetPos(a).x < FIX(20));
+    RT_TIME("3 bodies at rest", 1500, NGPhysWorldUpdate(&world, NULL, NULL));
+    hits = 0;
+    NGPhysBodyMoveTo(foot, FIX(100), 0); /* It stands where it stood */
+    NGPhysWorldUpdate(&world, count_hit, NULL);
+    RT_CHECK_EQ(hits, 0);
+    NGPhysBodySetPos(foot, FIX(50), 0);
+    NGPhysWorldUpdate(&world, count_hit, NULL);
+    RT_CHECK_EQ(hits, 1);
+    RT_CHECK(NGPhysBodyGetPos(b).x < FIX(40));
+    NGPhysWorldUpdate(&world, NULL, NULL);
+    NGPhysWorldUpdate(&world, NULL, NULL);
+    NGPhysBodySetVel(b, FIX(-1), 0);
+    fixed was = NGPhysBodyGetPos(b).x;
+    NGPhysWorldUpdate(&world, NULL, NULL);
+    RT_CHECK_EQ(NGPhysBodyGetPos(b).x, was - FIX(1));
+    NGPhysWorldSetBounds(&world, FIX(30), FIX(400), FIX(-50), FIX(50));
+    NGPhysWorldUpdate(&world, NULL, NULL);
+    RT_CHECK_EQ(NGPhysBodyGetPos(a).x, FIX(36));
+    NGPhysWorldSetGravity(&world, 0, FIX(0.001)); /* Less than what it stops at */
+    for (u8 i = 0; i < 20; i++)
+        NGPhysWorldUpdate(&world, NULL, NULL);
+    RT_CHECK(NGPhysBodyGetVel(a).y > FIX(0.01));
+
     rt_case("vector length and direction");
     NGVec2 dir;
     RT_CHECK_EQ(NGVec2Split((NGVec2){FIX(300), FIX(-400)}, &dir), FIX(500));

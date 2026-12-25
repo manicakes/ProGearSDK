@@ -110,6 +110,23 @@ static void test_order(void) {
     RT_CHECK(seen >= 40);
 }
 
+static void test_time_left(void) {
+    rt_case("how much time is left");
+    rt_reset();
+    settle();
+    rt_frames(3);
+    NGEngineFrameStart();
+    u16 left = NGEngineLinesLeft();
+    RT_CHECK(left > 264 && left <= 528);
+    work(100);
+    u16 less = NGEngineLinesLeft();
+    RT_CHECK(less < left - 80 && less > left - 140);
+    work(400);
+    RT_CHECK(NGEngineLinesLeft() < 264); /* The finished frame was shown meanwhile */
+    NGEngineFrameEnd();
+    settle();
+}
+
 /* More than one VBlank can load, in a frame of its own */
 static void test_overflow(void) {
     rt_case("a frame that writes more than fits into the queue");
@@ -233,6 +250,7 @@ int main(void) {
     static const NGEngineLimits limits = {.frames_ahead = 1};
     NGEngineInitWith(&limits);
     test_order();
+    test_time_left();
     test_overflow();
     test_effects();
     test_crowd();

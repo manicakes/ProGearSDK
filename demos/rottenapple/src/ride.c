@@ -6,11 +6,14 @@
 
 /* In the downtown train. What moves is outside: the tunnel, another train and a station run past
  * the windows, and their light moves through the car as beams of dynlight.h. As long as the tubes
- * shine one hardly sees it. Then they go out. */
+ * shine one hardly sees it. Then they go out.
+ *
+ * We go to the right. So everything outside goes to the left, or it would look as if we turned
+ * around. */
 
 #include "decor.h"
 #include "effects.h"
-#include "hero.h"
+#include "loose.h"
 #include "place.h"
 #include "subway_data.h"
 #include "world.h"
@@ -23,10 +26,12 @@
 #define BAR_Y    (TOP + 43)
 #define STANDING (TOP + 159)
 
-enum { Z_TUNNEL, Z_OUTSIDE = 5, Z_ARC = 8, Z_CAR = 10, Z_FLOOR = 20 };
+enum { Z_TUNNEL, Z_OUTSIDE = 5, Z_CAR = 10, Z_FLOOR = 20 };
 enum { LIGHT_TUBES, LIGHT_TUBES_END = 4 };
 
 static NGParallaxHandle tunnel;
+
+static fixed speed, wanted_speed; /* Of the train, in pixels per frame */
 
 /* === Who is there === */
 
@@ -50,16 +55,9 @@ static NGActorHandle straps[STRAPS];
 #define STRAP_COLORS 3
 static NGLitHandle strap_light[STRAP_COLORS];
 
-/* A can that rolls over the floor when the train rocks */
-static struct {
-    NGActorHandle actor;
-    fixed y, speed;
-} can;
-
 static const Look *const passengers[2] = {&look_walk_boy, &look_walk_coat};
 static Passer passer;
 static NGActorHandle rat;
-#define CAN_X 480
 #define RAT_Y 262
 static fixed rat_x;
 static u8 rat_runs;
@@ -74,16 +72,24 @@ static s8 lean_of(u8 later) {
     return (s8)((far + 128 + 2 * 256) / 256 - 2);
 }
 
-static void roll_can(void) {
-    can.speed += NGMuls16(lean_of(20), 700);
-    can.speed -= can.speed >> 6;
-    can.y += can.speed;
-    if (can.y < FIX(242) || can.y > FIX(286)) { /* A seat, or somebody who is not in the picture */
-        can.y = can.y < FIX(242) ? FIX(242) : FIX(286);
-        can.speed = -can.speed >> 1;
-    }
-    NGActorSetPos(can.actor, FIX(CAN_X) + (can.y >> 1), can.y);
-    NGActorSetFrame(can.actor, (u8)((can.y >> 17) & 3));
+static void make_jolt(void) {
+    jolt = 40;
+    NGCameraShake(1, 14);
+}
+
+/* It rocks slowly, and at each joint of the rails it hops twice, for the wheels at both ends */
+#define JOINTS  FIX(700)
+#define WHEELS  140
+#define ONE_HOP 40
+static fixed rail;
+
+static void sway(void) {
+    rail += speed;
+    if (rail >= JOINTS)
+        rail -= JOINTS;
+    s16 at = FIX_INT(rail);
+    u8 hops = at < ONE_HOP || (u16)(at - WHEELS) < ONE_HOP;
+    NGCameraSetSway((s8)((NGSin(rocks) + FIX(0.5)) >> 16), (s8)-hops);
 }
 
 static void update_riders(void) {
@@ -92,8 +98,7 @@ static void update_riders(void) {
     if (jolt) {
         jolt--;
     } else if ((Random() & 255) == 0) {
-        jolt = 40;
-        NGCameraShake(1, 14);
+        make_jolt();
     }
     /* One in each frame */
     u8 i = (u8)(game.frame & 15);
@@ -116,7 +121,6 @@ static void update_riders(void) {
     if (WorldIsNear(strap_x[i]))
         NGLitSetPos(strap_light[(i >> 1) % STRAP_COLORS], strap_x[i & ~1], BAR_Y + 20);
     PasserUpdate(&passer, passer.who, 200, 700);
-    roll_can();
 }
 
 /* It has the floor for itself when the light is off, and sits still while a lamp goes by */
@@ -128,13 +132,16 @@ static void update_rat(void) {
         rat_x -= FIX(2.2);
     NGActorSetFrame(rat, seen);
     NGActorSetPos(rat, rat_x, FIX(RAT_Y - (!seen && (game.frame & 4))));
-    if (FIX_INT(rat_x) < view.left - 30)
+    if (FIX_INT(rat_x) < view.left - 30) {
         rat_runs = 0;
+        NGActorSetVisible(rat, 0);
+    }
 }
 
 static void send_rat(void) {
     NGSfxPlayPan(NGSFX_SQUEAK, NG_PAN_RIGHT);
     rat_runs = 1;
+    NGActorSetVisible(rat, 1);
     rat_x = FIX(view.right + 24);
 }
 
@@ -152,22 +159,23 @@ static void create_riders(void) {
         strap_light[i] = NGLitCreate(&world_light, look_strap.material,
                                      (u8)(i ? NGPAL_STRAP_COLORS + i - 1 : NGPAL_STRAP));
     NGLitHandle light;
-    can.actor = LookCreate(&look_soda_can, CAN_X, 250, 0, &light);
-    NGActorSetDepthFromY(can.actor, 1);
-    can.y = FIX(250);
-    can.speed = 0;
     rat = LookCreate(&look_rats, -100, RAT_Y, 0, &light);
     NGActorSetHFlip(rat, 1);
     rat_runs = 0;
     PasserInit(&passer, passengers, 2, 247, 300);
     rocks = jolt = 0;
+    rail = 0;
 }
 
 /* === Outside === */
 
 #define TUNNEL 512 /* It repeats, with a lamp in the middle */
 #define LAMP   256
+/* Lou has 100 pixels, so 13 in a frame are about 30 miles per hour. What comes toward us goes as
+ * fast, so it passes at twice that */
 #define SPEED  FIX(13)
+#define COMING FIX(26)
+#define SLOW   FIX(8) /* Without power */
 
 /* Something that passes by, in front of the wall of the tunnel */
 static struct {
@@ -175,9 +183,7 @@ static struct {
     fixed x, speed;
     s16 length;
 } outside;
-static fixed tunnel_x, speed;
-static NGActorHandle arc_actor;
-static u8 arc_frames;
+static fixed tunnel_x;
 
 static void send_outside(const NGVisualAsset *asset, u8 times, s16 x, fixed its_speed) {
     if (outside.layer != NG_PARALLAX_INVALID)
@@ -194,46 +200,32 @@ static void update_outside(void) {
     if (tunnel_x < FIX(-TUNNEL * 40))
         tunnel_x += FIX(TUNNEL * 40);
     NGParallaxSetOffset(tunnel, FIX_INT(tunnel_x), WINDOWS);
-    /* A line has room for 96 sprites, and who sits there needs most of them. It is so dark
-     * between a train and the wall that nobody misses the wall */
-    u8 covered = 0;
-    if (outside.layer != NG_PARALLAX_INVALID) {
-        outside.x += outside.speed;
-        s16 x = FIX_INT(outside.x), end = (s16)(x + outside.length);
-        NGParallaxSetOffset(outside.layer, x, WINDOWS);
-        covered = x < view.right && end > view.left;
-        if ((outside.speed < 0 && end < -40) || (outside.speed > 0 && x > LENGTH + 40)) {
-            NGParallaxDestroy(outside.layer);
-            outside.layer = NG_PARALLAX_INVALID;
-        }
-    }
-    NGParallaxSetVisible(tunnel, !covered);
-
-    if (arc_frames && --arc_frames == 0)
-        NGActorSetVisible(arc_actor, 0);
-    else if (arc_frames)
-        NGActorSetFrame(arc_actor, (arc_frames >> 1) & 3);
-}
-
-/* A spark at the third rail: for a moment everything is blue */
-static void make_arc(void) {
-    static const s16 window_x[4] = {24, 246, 505, 744};
-    u8 i = Random() & 3;
-    if (arc_frames || !WorldIsNear(window_x[i]))
+    if (outside.layer == NG_PARALLAX_INVALID)
         return;
-    arc_frames = (u8)RandomBetween(7, 11);
-    NGActorSetPos(arc_actor, FIX(window_x[i] + RandomBetween(-20, 20)), FIX(WINDOWS + 34));
-    NGActorSetVisible(arc_actor, 1);
-    NGSfxPlayPan(NGSFX_ARC_BUZZ, WorldPan(FIX(window_x[i])));
-    WorldFlash(FIX(window_x[i]), FIX(WINDOWS + 60), 12, 21, 31);
+    outside.x -= outside.speed;
+    s16 x = FIX_INT(outside.x), end = (s16)(x + outside.length);
+    NGParallaxSetOffset(outside.layer, x, WINDOWS);
+    /* A line has room for 96 sprites, and who sits there needs most of them. So there is no wall
+     * where something is in front of it */
+    if (x > view.left)
+        NGParallaxSetWindow(tunnel, 0, (s16)(x - view.left + 8));
+    else
+        NGParallaxSetWindow(tunnel, (s16)NG_MAX(end - view.left - 8, 0), SCREEN_WIDTH);
+    if (end < view.left - 40) {
+        NGParallaxDestroy(outside.layer);
+        outside.layer = NG_PARALLAX_INVALID;
+        NGParallaxSetWindow(tunnel, 0, SCREEN_WIDTH);
+    }
 }
 
 /* === Light === */
 
 #define TUBES   7
-#define TUBE(x) {x, TOP + 12, 60, 13, 13, 13, 240}
+#define TUBE(x) {x, TOP + 12, 60, 14, 15, 13, 230}
 static const NGDynLamp tubes[TUBES] = {TUBE(10),  TUBE(120), TUBE(255), TUBE(391),
                                        TUBE(511), TUBE(633), TUBE(760)};
+/* Without power a battery keeps two of them on a little */
+static const u8 without_power[TUBES] = {0, 5, 0, 0, 0, 5, 0};
 static u8 tube_bright[TUBES];
 static BrokenTube broken;
 #define BROKEN 4
@@ -253,85 +245,100 @@ static BrokenTube broken;
      .from_y = -30,                                    \
      .from_z = 40}
 static const NGDynLightBeams lamps_faint = BEAMS(TUNNEL, 90, 4, 8, 6, 4);
-static const NGDynLightBeams lamps_bright = BEAMS(TUNNEL, 110, 4, 27, 16, 4);
-static const NGDynLightBeams other_train = BEAMS(224, 100, 3, 8, 7, 4);
+static const NGDynLightBeams lamps_bright = BEAMS(TUNNEL, 130, 4, 18, 11, 3);
+/* One window after the other would flicker seven times in a second */
+static const NGDynLightBeams other_train = BEAMS(0, 10 * 448, 3, 9, 8, 4);
 static const NGDynLightBeams station = BEAMS(176, 100, 4, 13, 14, 12);
 
 enum { CALM, OTHER_TRAIN, TROUBLE, DARK, RETURN, STATION, PHASES };
-static const u16 phase_frames[PHASES] = {420, 400, 150, 620, 190, 260};
+static const u16 phase_frames[PHASES] = {420, 330, 190, 620, 190, 260};
 static u8 phase;
 static u16 frames; /* In this phase */
 static u8 start[TUBES];
+
+/* Not brighter than it has to be, so that one sees where the lamps are */
+#define AMBIENT      11, 11, 12
+#define AMBIENT_HALF 10, 10, 12
+#define AMBIENT_DARK 8, 8, 13
 
 static void set_phase(u8 new_phase) {
     phase = new_phase;
     frames = 0;
     switch (phase) {
-        case OTHER_TRAIN: /* It overtakes */
-            send_outside(&NGVisualAsset_alongside, 3, -3 * 448 - 20, FIX(6));
-            NGSfxPlayPriority(NGSFX_TRAIN, NG_PAN_LEFT, NG_SFX_PRIORITY_HIGH);
-            NGDynLightSetBeams(&world_light, &other_train);
+        case OTHER_TRAIN:
+            send_outside(&NGVisualAsset_alongside, 10, (s16)(view.right + 500), COMING);
+            NGSfxPlayPriority(NGSFX_TRAIN_HORN, NG_PAN_RIGHT, NG_SFX_PRIORITY_HIGH);
             break;
-        case DARK:
-            for (u8 i = 0; i < TUBES; i++)
-                tube_bright[i] = 0;
-            NGPalSetShadow(0);
-            NGDynLightSetAmbient(&world_light, 3, 3, 6);
-            NGDynLightSetBeams(&world_light, &lamps_bright);
-            break;
+        case TROUBLE:
+            NGDynLightSetBeams(&world_light, &lamps_faint);
+            // fall through
         case RETURN: /* Each tube when it wants to */
             for (u8 i = 0; i < TUBES; i++)
                 start[i] = (u8)RandomBetween(12, 150);
             break;
+        case DARK:
+            NGDynLightSetAmbient(&world_light, AMBIENT_DARK);
+            NGDynLightSetBeams(&world_light, &lamps_bright);
+            wanted_speed = SLOW;
+            break;
         case STATION:
-            send_outside(&NGVisualAsset_passing, 6, LENGTH + 20, -SPEED);
+            send_outside(&NGVisualAsset_passing, 6, (s16)(view.right + 100), SPEED);
             NGSfxPlayPriority(NGSFX_TRAIN_HORN, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
             NGDynLightSetBeams(&world_light, &station);
             break;
         default:
-            NGDynLightSetAmbient(&world_light, 18, 18, 18);
+            NGDynLightSetAmbient(&world_light, AMBIENT);
             NGDynLightSetBeams(&world_light, &lamps_faint);
             break;
     }
 }
 
+/* One tube after the other stutters, and goes out or comes back */
+static void switch_tubes(u8 on) {
+    for (u8 i = 0; i < TUBES; i++) {
+        u16 at = start[i];
+        if (frames == at || frames == at + 9)
+            tube_bright[i] = 9;
+        else if (frames == at + 3 || frames == at + 13)
+            tube_bright[i] = on ? without_power[i] : 4;
+        else if (frames == at + 22)
+            tube_bright[i] = on ? 16 : without_power[i];
+        if (frames == at || frames == at + 22)
+            NGSfxPlayPan(NGSFX_TINK, WorldPan(FIX(tubes[i].x)));
+    }
+    if (frames == 100)
+        NGDynLightSetAmbient(&world_light, AMBIENT_HALF);
+}
+
 static void update_phase(void) {
     if (++frames >= phase_frames[phase])
         set_phase((u8)(phase + 1 == PHASES ? CALM : phase + 1));
+    if (frames == 2) /* Like the ceiling: one sees a line of it above that when the train hops */
+        NGPalSetBackdrop(phase == DARK ? NG_RGB(3, 3, 4) : NG_RGB(9, 9, 7));
     switch (phase) {
-        case TROUBLE: {
-            /* The whole car flickers: the hardware can show all colors darker at once */
-            u8 off = (Random() & 7) < 2 && frames > 20;
-            if ((frames & 3) == 0)
-                NGPalSetShadow(off);
-            if ((Random() & 31) == 0)
-                make_arc();
+        case OTHER_TRAIN: {
+            /* The air between the two trains hits us like a wall */
+            static u8 is_here;
+            u8 now = outside.layer != NG_PARALLAX_INVALID && FIX_INT(outside.x) < view.right;
+            if (now && !is_here) {
+                NGSfxPlayPriority(NGSFX_TRAIN, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
+                NGDynLightSetBeams(&world_light, &other_train);
+                make_jolt();
+            }
+            is_here = now;
             break;
         }
+        case TROUBLE:
+            switch_tubes(0);
+            break;
         case DARK:
             if (frames == 90)
                 send_rat();
-            if ((Random() & 127) == 0)
-                make_arc();
             break;
         case RETURN:
-            for (u8 i = 0; i < TUBES; i++) {
-                u16 at = start[i];
-                if (frames == at || frames == at + 9)
-                    tube_bright[i] = 9;
-                else if (frames == at + 3 || frames == at + 11)
-                    tube_bright[i] = 1;
-                else if (frames == at + 22)
-                    tube_bright[i] = 16;
-                if (frames == at || frames == at + 22)
-                    NGSfxPlayPan(NGSFX_TINK, WorldPan(FIX(tubes[i].x)));
-            }
+            switch_tubes(1);
             if (frames == 60)
-                NGDynLightSetAmbient(&world_light, 9, 9, 10);
-            if (frames == 120) {
-                NGDynLightSetAmbient(&world_light, 18, 18, 18);
-                NGDynLightSetBeams(&world_light, &lamps_faint);
-            }
+                wanted_speed = SPEED;
             break;
         default:
             tube_bright[BROKEN] = BrokenTubeUpdate(&broken, tube_bright[BROKEN]);
@@ -360,14 +367,13 @@ static void init(void) {
         NGParallaxCreate(&NGVisualAsset_car_floor, LENGTH, 64, FIX_ONE, FIX_ONE);
     NGParallaxAddToScene(floor_layer, 0, FLOOR, Z_FLOOR);
 
-    NGDynLightWorldInit(&world_light, 18, 18, 18);
+    NGDynLightWorldInit(&world_light, AMBIENT);
     NGLitCreatePicture(&world_light, floor_layer);
     NGLitCreatePicture(&world_light, car);
     create_riders();
-    arc_actor = PlainCreate(&NGVisualAsset_arc, 1, Z_ARC);
-    NGActorSetLayer(arc_actor, NG_GRAPHIC_LAYER_BACKGROUND);
-    NGActorSetVisible(arc_actor, 0);
-    arc_frames = 0;
+    static const Loose loose[3] = {
+        {LOOSE_CAN, {{470, 262}}}, {LOOSE_BOTTLE, {{250, 276}}}, {LOOSE_BLUE_CAN, {{610, 254}}}};
+    LooseCreate(loose, 3, LENGTH, 0);
     for (u8 i = 0; i < TUBES; i++)
         tube_bright[i] = 16;
     broken.wait = 100;
@@ -376,19 +382,27 @@ static void init(void) {
     /* It leaves the station */
     tunnel_x = 0;
     speed = FIX(3);
+    wanted_speed = SPEED;
     outside.layer = NG_PARALLAX_INVALID;
-    send_outside(&NGVisualAsset_passing, 6, -600, -speed);
+    send_outside(&NGVisualAsset_passing, 6, -600, speed);
     set_phase(CALM);
 }
 
 static void update(void) {
-    if (speed < SPEED) {
+    fixed push = speed; /* What the train does is felt the other way around */
+    if (speed < wanted_speed) {
         speed += FIX(0.05);
-        outside.speed = -speed;
+        if (phase == CALM)
+            outside.speed = speed; /* The station that it leaves */
+    } else if (speed > wanted_speed + FIX(0.05)) {
+        speed -= FIX(0.05);
     }
+    push = (push - speed) >> 2;
     update_phase();
     update_outside();
     update_riders();
+    LooseUpdate(push + NGMuls16(lean_of(60), 500), NGMuls16(lean_of(20), 700), &passer);
+    sway();
     update_rat();
     DecorUpdate();
 }

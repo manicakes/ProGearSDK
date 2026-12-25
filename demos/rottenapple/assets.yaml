@@ -173,6 +173,8 @@ visual_assets:
   - { name: lantern, source: assets/lantern.png, frame_size: [32, 64], palette: lantern, trim: true }
   - { name: strap, source: assets/strap.png, frame_size: [32, 48], palette: strap, trim: true }
   - { name: soda_can, source: assets/soda_can.png, frame_size: [16, 16], palette: soda_can }
+  - { name: blue_can, source: assets/blue_can.png, frame_size: [16, 16], palette: blue_can }
+  - { name: bottle, source: assets/bottle.png, frame_size: [32, 32], palette: bottle, trim: true }
   - { name: sign, source: assets/sign.png, frame_size: [160, 48], palette: sign, trim: true }
   - { name: tube, source: assets/tube.png, frame_size: [128, 32], palette: tube, trim: true }
   - { name: rats, source: assets/rats.png, frame_size: [48, 32], palette: rats, trim: true }
@@ -240,15 +242,15 @@ palettes:
 levels:
   street: [block, lot, train, skyline, clouds, ground, ground_zones, neon, neon_off, cab, sedan, van,
            walker_a, walker_b, walker_c, birds, litter, steam, fire, hydrant, can, can_colors, barrel,
-           booth, mailbox, sacks, post, lamp, food, razor, razor2, slick, slick2, tank, tank2, lord,
+           booth, mailbox, sacks, post, lamp, food, soda_can, bottle, razor, razor2, slick, slick2, tank, tank2, lord,
            panel, stick]
   platform: [station, platform, subway, doorway, sax, drummer, reader, beggar, office, bags, police,
              girl, walk_suit, walk_coat, walk_boy, walk_nurse, welder, granddad, column, bench, soda,
              barricade, basket, phone, tools, lantern, columns, toolbox, sign, tube, tube_off, rats, arc, litter, paper,
              walker_a, walker_b, walker_c]
   ride: [car, car_floor, tunnel, passing, alongside, sleeper, student, nun, punk, granddad, clerk,
-         shopper, kid, skater, holder_a, holder_b, holder_c, veteran, strap, strap_colors, soda_can, arc, rats, walk_boy,
-         walk_coat]
+         shopper, kid, skater, holder_a, holder_b, holder_c, veteran, strap, strap_colors, soda_can,
+         blue_can, bottle, rats, walk_boy, walk_coat]
 
 tilemaps:
   - { name: ground, source: assets/ground.tmx, layer: "ground", tileset: ground }
@@ -308,6 +310,8 @@ sound_effects:
   - { name: train_horn, source: assets/train_horn.wav }
   - { name: tink, source: assets/tink.wav }
   - { name: squeak, source: assets/squeak.wav }
+  - { name: tin, source: assets/tin.wav }
+  - { name: glass, source: assets/glass.wav }
   - { name: doors, source: assets/doors.wav }
 
 songs:

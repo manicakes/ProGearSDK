@@ -60,7 +60,8 @@ an A on the way down from a jump is an elbow drop.
 
 All of this works on the Landlord too. He only has to be dazed or on the ground first.
 
-Trash cans break, and may have dinner in them. Who is thrown hits everybody on the way.
+Trash cans break, and may have dinner in them, or only what somebody drank. Who is thrown hits
+everybody on the way.
 
 ## What to look at
 
@@ -92,8 +93,10 @@ walk up into one of its open doors.
 An express does not stop here. First comes its wind, and papers fly. Then it roars through, and its
 windows throw light on everybody. The local comes after it.
 
-In the train, the lights fail after a while. Then there is only what comes in from outside: lamps
-in the tunnel, another train, a station that it does not stop at.
+In the train, an express comes toward it on the next track, and later the lights fail. Then there is
+only what comes in from outside, the lamps of the tunnel, and two tubes that glow on a battery. The
+train goes to the right all the time, so whatever is outside goes to the left: the tunnel with the
+13 pixels per frame that are 30 miles per hour for somebody of Lou's size, and the express with 26.
 
 | On screen | How |
 |---|---|
@@ -104,12 +107,13 @@ in the tunnel, another train, a station that it does not stop at.
 | The tubes come back one by one, and stutter | `NGDynLightSetLamps` again: the car has seven of them, and those near the camera share four lights |
 | A rat runs in the dark, and stops while light falls on it | `NGDynLightBeamAt` says whether a beam is on it |
 | Up to 96 sprites on a line, which is all there are, and a train as wide as the picture | `NGParallaxSetWindow`: where the train is, the wall behind it takes no sprites |
-| Straps, people and a soda can sway and roll with the train | One number for the whole car |
+| Straps and people sway with the train, and the picture hops at the joints of the rails | One number for the whole car, and `NGCameraSetSway` |
+| Cans and a bottle roll around, bump into each other, and fly away when somebody kicks them | `physics.h`, with the floor as a world of its own. The train is its gravity. A few lie on the street too, and there `NGEngineLinesLeft` lets them wait when a fight needs the time |
 | The place is complete when the picture appears | `NGLitLightAll` lights everything that the camera shows at the end of the init function |
 
 ## The budget
 
-In a fight about one frame in twenty comes late. With `PERF=1` it is one in 440, or one in seven
+In a fight about one frame in twenty comes late. With `PERF=1` it is one in 300, or one in five
 seconds: the engine works one frame ahead (`NGEngineLimits.frames_ahead`), so a frame may take
 long when its neighbours do not. Nothing looks different, but what you do appears one frame
 (17 ms) later.
@@ -152,6 +156,7 @@ rottenapple/
 │   ├── street.c     # Ninth Avenue: light, trains, cars, birds, steam, neon
 │   ├── platform.c   # The subway station: express, local, building site, commuters
 │   ├── ride.c       # The train: what passes outside, and the blackout
+│   ├── loose.c      # Cans and bottles that roll around in it, and a few on the street
 │   ├── decor.c      # People and things that are only there
 │   ├── fighter.c    # What everybody has in common: falling, lying, being lit
 │   ├── hero.c       # Lou: hits, parry, roll, jumps
@@ -198,6 +203,7 @@ is no sprite yet. These scripts make one of it:
 | `grips.py` | Where Lou's hands are in every picture of a grip |
 | `light.py` | Guesses from place and brightness where each of the 15 colors faces, for `dynlight.h` |
 | `street.py` | Joins three drawings to one street, and makes the houses above the railway dark, except for their windows |
+| `rolling.py` | Cans and a bottle in 16 positions, turned as on a lathe |
 | `subway.py` | The station, the car, the trains, and everybody in them. Dark places are gray in the drawing, so that the light alone gives them a color |
 | `panel.py` | Puts the control panel of the tutorial together, with all buttons up and all of them down |
 | `letters.py` | The shapes of the large letters, pixel by pixel. Their colors are from a drawing |
