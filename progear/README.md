@@ -443,6 +443,9 @@ NGDynLightSetBeams(&train, &lamps);
 NGDynLightMoveBeams(&train, tunnel_x);               // Every frame
 ```
 
+Patches that pass a place more than about twice in a second look like a flicker, most of all on a
+floor. For something that fast use one patch as long as the whole thing, with `.every = 0`.
+
 And a level can have more lamps than the eight lights of a world. The closest ones shine:
 
 ```c

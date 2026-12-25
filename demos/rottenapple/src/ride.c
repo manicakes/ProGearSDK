@@ -182,15 +182,19 @@ static struct {
     NGParallaxHandle layer; /* Or NG_PARALLAX_INVALID */
     fixed x, speed;
     s16 length;
+    u8 shines;
+    const NGDynLightBeams *light;
 } outside;
 static fixed tunnel_x;
 
-static void send_outside(const NGVisualAsset *asset, u8 times, s16 x, fixed its_speed) {
+static void send_outside(const NGVisualAsset *asset, u8 times, s16 x, fixed its_speed,
+                         const NGDynLightBeams *light) {
     if (outside.layer != NG_PARALLAX_INVALID)
         NGParallaxDestroy(outside.layer);
     outside.length = (s16)(asset->width_pixels * times);
     outside.x = FIX(x);
     outside.speed = its_speed;
+    outside.light = light;
     outside.layer = NGParallaxCreate(asset, (u16)outside.length, 48, FIX_ONE, FIX_ONE);
     NGParallaxAddToScene(outside.layer, x, WINDOWS, Z_OUTSIDE);
 }
@@ -211,7 +215,7 @@ static void update_outside(void) {
         NGParallaxSetWindow(tunnel, 0, (s16)(x - view.left + 8));
     else
         NGParallaxSetWindow(tunnel, (s16)NG_MAX(end - view.left - 8, 0), SCREEN_WIDTH);
-    if (end < view.left - 40) {
+    if (end < view.left - 60) { /* Its light leans to the right */
         NGParallaxDestroy(outside.layer);
         outside.layer = NG_PARALLAX_INVALID;
         NGParallaxSetWindow(tunnel, 0, SCREEN_WIDTH);
@@ -231,24 +235,48 @@ static BrokenTube broken;
 #define BROKEN 4
 
 /* What moves through the car */
-#define BEAMS(distance, wide, slope, red, green, blue) \
-    {.every = distance,                                \
-     .width = wide,                                    \
-     .edge = 15,                                       \
-     .lean = slope,                                    \
-     .top = TOP,                                       \
-     .bottom = 320,                                    \
-     .r = red,                                         \
-     .g = green,                                       \
-     .b = blue,                                        \
-     .from_x = 60,                                     \
-     .from_y = -30,                                    \
+#define BEAMS(distance, wide, slope, to, red, green, blue) \
+    {.every = distance,                                    \
+     .width = wide,                                        \
+     .edge = 15,                                           \
+     .lean = slope,                                        \
+     .top = TOP,                                           \
+     .bottom = to,                                         \
+     .r = red,                                             \
+     .g = green,                                           \
+     .b = blue,                                            \
+     .from_x = 60,                                         \
+     .from_y = -30,                                        \
      .from_z = 40}
-static const NGDynLightBeams lamps_faint = BEAMS(TUNNEL, 90, 4, 8, 6, 4);
-static const NGDynLightBeams lamps_bright = BEAMS(TUNNEL, 130, 4, 18, 11, 3);
-/* One window after the other would flicker seven times in a second */
-static const NGDynLightBeams other_train = BEAMS(0, 10 * 448, 3, 9, 8, 4);
-static const NGDynLightBeams station = BEAMS(176, 100, 4, 13, 14, 12);
+/* The lamps of the tunnel. As long as the tubes shine, the floor stays as it is: there one would
+ * only see that something flickers */
+static const NGDynLightBeams lamps_calm = BEAMS(TUNNEL, 90, 4, FLOOR, 8, 6, 4);
+static const NGDynLightBeams lamps_faint = BEAMS(TUNNEL, 90, 4, 320, 8, 6, 4);
+static const NGDynLightBeams lamps_bright = BEAMS(TUNNEL, 130, 4, 320, 18, 11, 3);
+static const NGDynLightBeams *lamps;
+/* One window after the other would flicker many times in a second, and everywhere. So what rushes
+ * past has one long light */
+static const NGDynLightBeams other_train = BEAMS(0, 10 * 448, 3, 320, 9, 8, 4);
+static const NGDynLightBeams station = BEAMS(0, 6 * 352, 3, 320, 8, 9, 8);
+
+static void set_lamps(const NGDynLightBeams *beams) {
+    lamps = beams;
+    if (!outside.shines)
+        NGDynLightSetBeams(&world_light, lamps);
+}
+
+/* The light moves with what makes it. Returns 1 when something outside arrives */
+static u8 move_beams(void) {
+    s16 x = FIX_INT(outside.x);
+    u8 shines = outside.layer != NG_PARALLAX_INVALID && x < view.right + 40;
+    u8 changes = shines != outside.shines;
+    if (changes) {
+        outside.shines = shines;
+        NGDynLightSetBeams(&world_light, shines ? outside.light : lamps);
+    }
+    NGDynLightMoveBeams(&world_light, shines ? x : (s16)(FIX_INT(tunnel_x) + LAMP - 45));
+    return changes && shines;
+}
 
 enum { CALM, OTHER_TRAIN, TROUBLE, DARK, RETURN, STATION, PHASES };
 static const u16 phase_frames[PHASES] = {420, 330, 190, 620, 190, 260};
@@ -266,11 +294,12 @@ static void set_phase(u8 new_phase) {
     frames = 0;
     switch (phase) {
         case OTHER_TRAIN:
-            send_outside(&NGVisualAsset_alongside, 10, (s16)(view.right + 500), COMING);
+            send_outside(&NGVisualAsset_alongside, 10, (s16)(view.right + 500), COMING,
+                         &other_train);
             NGSfxPlayPriority(NGSFX_TRAIN_HORN, NG_PAN_RIGHT, NG_SFX_PRIORITY_HIGH);
             break;
         case TROUBLE:
-            NGDynLightSetBeams(&world_light, &lamps_faint);
+            set_lamps(&lamps_faint);
             // fall through
         case RETURN: /* Each tube when it wants to */
             for (u8 i = 0; i < TUBES; i++)
@@ -278,17 +307,17 @@ static void set_phase(u8 new_phase) {
             break;
         case DARK:
             NGDynLightSetAmbient(&world_light, AMBIENT_DARK);
-            NGDynLightSetBeams(&world_light, &lamps_bright);
+            set_lamps(&lamps_bright);
             wanted_speed = SLOW;
             break;
         case STATION:
-            send_outside(&NGVisualAsset_passing, 6, (s16)(view.right + 100), SPEED);
+            send_outside(&NGVisualAsset_passing, 6, (s16)(view.right + 100), SPEED, &station);
             NGSfxPlayPriority(NGSFX_TRAIN_HORN, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
-            NGDynLightSetBeams(&world_light, &station);
+            set_lamps(&lamps_calm);
             break;
         default:
             NGDynLightSetAmbient(&world_light, AMBIENT);
-            NGDynLightSetBeams(&world_light, &lamps_faint);
+            set_lamps(&lamps_calm);
             break;
     }
 }
@@ -315,19 +344,14 @@ static void update_phase(void) {
         set_phase((u8)(phase + 1 == PHASES ? CALM : phase + 1));
     if (frames == 2) /* Like the ceiling: one sees a line of it above that when the train hops */
         NGPalSetBackdrop(phase == DARK ? NG_RGB(3, 3, 4) : NG_RGB(9, 9, 7));
+    u8 arrives = move_beams();
     switch (phase) {
-        case OTHER_TRAIN: {
-            /* The air between the two trains hits us like a wall */
-            static u8 is_here;
-            u8 now = outside.layer != NG_PARALLAX_INVALID && FIX_INT(outside.x) < view.right;
-            if (now && !is_here) {
+        case OTHER_TRAIN:
+            if (arrives) { /* The air between the two trains hits us like a wall */
                 NGSfxPlayPriority(NGSFX_TRAIN, NG_PAN_CENTER, NG_SFX_PRIORITY_HIGH);
-                NGDynLightSetBeams(&world_light, &other_train);
                 make_jolt();
             }
-            is_here = now;
             break;
-        }
         case TROUBLE:
             switch_tubes(0);
             break;
@@ -340,18 +364,14 @@ static void update_phase(void) {
             if (frames == 60)
                 wanted_speed = SPEED;
             break;
+        case STATION: /* This is enough light that changes */
+            break;
         default:
             tube_bright[BROKEN] = BrokenTubeUpdate(&broken, tube_bright[BROKEN]);
             break;
     }
     NGDynLightSetLamps(&world_light, LIGHT_TUBES, LIGHT_TUBES_END, tubes, tube_bright, TUBES,
                        (s16)((view.left + view.right) >> 1));
-
-    /* The beams move with what makes them */
-    s16 x = (s16)(FIX_INT(tunnel_x) + LAMP - 45);
-    if ((phase == OTHER_TRAIN || phase == STATION) && outside.layer != NG_PARALLAX_INVALID)
-        x = FIX_INT(outside.x);
-    NGDynLightMoveBeams(&world_light, x);
 }
 
 /* === All of it === */
@@ -384,8 +404,10 @@ static void init(void) {
     speed = FIX(3);
     wanted_speed = SPEED;
     outside.layer = NG_PARALLAX_INVALID;
-    send_outside(&NGVisualAsset_passing, 6, -600, speed);
+    outside.shines = 0;
+    send_outside(&NGVisualAsset_passing, 6, -600, speed, &station);
     set_phase(CALM);
+    move_beams();
 }
 
 static void update(void) {

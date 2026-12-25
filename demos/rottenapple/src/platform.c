@@ -248,18 +248,21 @@ static void update_beacon(void) {
     NGDynLightMoveBeams(&wall_light, (s16)(x & ~3));
 }
 
-static void update_welder(void) {
-    if (--arc.frames == 0) {
-        arc.burns = !arc.burns;
-        arc.frames = (u8)RandomBetween(30, 120);
-        if (arc.burns && WorldIsNear(ARC_X))
-            NGSfxPlayPan(NGSFX_ARC_BUZZ, WorldPan(FIX(ARC_X)));
-        if (!arc.burns) {
-            NGActorSetVisible(arc_actor, 0);
-            NGDynLightSetEnabled(&world_light, LIGHT_WELDER, 0);
-            NGDynLightSetEnabled(&wall_light, WALL_WELDER, 0);
-        }
+static void switch_arc(u8 burns) {
+    arc.burns = burns;
+    arc.frames = (u8)RandomBetween(30, 120);
+    if (burns && WorldIsNear(ARC_X))
+        NGSfxPlayPan(NGSFX_ARC_BUZZ, WorldPan(FIX(ARC_X)));
+    if (!burns) {
+        NGActorSetVisible(arc_actor, 0);
+        NGDynLightSetEnabled(&world_light, LIGHT_WELDER, 0);
+        NGDynLightSetEnabled(&wall_light, WALL_WELDER, 0);
     }
+}
+
+static void update_welder(void) {
+    if (--arc.frames == 0)
+        switch_arc(!arc.burns);
     if (!arc.burns || !WorldIsNear(ARC_X))
         return;
     u8 frame = Random() & 3;
@@ -349,6 +352,7 @@ enum { AWAY, COMES, PASSES, BRAKES, OPENS, STANDS, CLOSES, LEAVES };
 static struct {
     u8 state;
     u8 local;
+    u8 light; /* NO_LIGHT, WINDOWS, BLUR */
     u8 doors; /* 0 is closed, 4 is open */
     u8 spark;
     u16 heard; /* In this frame its sound began */
@@ -358,18 +362,35 @@ static struct {
 } train;
 static NGActorHandle door_actor[DOORS], spark_actor;
 
-static const NGDynLightBeams windows = {.every = CAR / 2,
-                                        .width = 128,
-                                        .edge = 15,
-                                        .lean = 5,
-                                        .top = 100,
-                                        .bottom = 320,
-                                        .r = 14,
-                                        .g = 11,
-                                        .b = 6,
-                                        .from_x = -20,
-                                        .from_y = -30,
-                                        .from_z = 70};
+/* What falls out of its windows. When the train is slow they pass one by one. When it is fast that
+ * would be a flicker, up to four times in a second and everywhere. So then they are a blur: one
+ * long light that comes with its head and goes with its end. */
+#define SHINES(distance, wide, soft, red, green, blue) \
+    {.every = distance,                                \
+     .width = wide,                                    \
+     .edge = soft,                                     \
+     .lean = 5,                                        \
+     .top = 100,                                       \
+     .bottom = 320,                                    \
+     .r = red,                                         \
+     .g = green,                                       \
+     .b = blue,                                        \
+     .from_x = -20,                                    \
+     .from_y = -30,                                    \
+     .from_z = 70}
+enum { NO_LIGHT, WINDOWS, BLUR };
+static const NGDynLightBeams windows = SHINES(CAR / 2, 128, 15, 14, 11, 6);
+static const NGDynLightBeams blur[2] = {SHINES(0, CARS *CAR, 47, 9, 7, 4),
+                                        SHINES(0, 3 * CAR, 47, 9, 7, 4)};
+
+static void update_train_light(s16 x) {
+    u8 light = train.speed > FIX(5) ? BLUR : WINDOWS;
+    if (train.light != light) {
+        train.light = light;
+        NGDynLightSetBeams(&world_light, light == BLUR ? &blur[train.local] : &windows);
+    }
+    NGDynLightMoveBeams(&world_light, light == BLUR ? x : (s16)(x + 60));
+}
 
 static u8 is_rumbling(void) {
     return train.state == PASSES || (train.state == COMES && train.wait < 50);
@@ -427,7 +448,7 @@ static void update_spark(void) {
         NGActorSetVisible(spark_actor, train.spark != 0);
         return;
     }
-    if (train.speed < FIX(5) || (Random() & 31))
+    if (train.speed < FIX(5) || (Random() & 127))
         return;
     s16 x = RandomBetween((s16)(view.left + 20), (s16)(view.right - 20));
     train.spark = (u8)RandomBetween(4, 9);
@@ -464,7 +485,6 @@ static void update_train(void) {
                 train.state = train.local ? BRAKES : PASSES;
                 train.speed = train.local ? FIX(9) : EXPRESS;
                 train.x = FIX(view.left - 60 - train.length);
-                NGDynLightSetBeams(&world_light, &windows);
                 train.heard = (u16)(game.frame - 200);
                 if (!train.local)
                     NGSfxPlayPriority(NGSFX_TRAIN_HORN, NG_PAN_LEFT, NG_SFX_PRIORITY_HIGH);
@@ -527,7 +547,7 @@ static void update_train(void) {
         x = -8000;
         train.x = FIX(x);
         NGDynLightSetBeams(&world_light, NULL);
-        NGDynLightSetEnabled(&world_light, LIGHT_TRAIN, 0);
+        train.light = NO_LIGHT;
     }
     head = (s16)(x + train.length);
     /* The layer has as many cars as an express. Those that a local does not have are out of sight:
@@ -535,8 +555,8 @@ static void update_train(void) {
     NGParallaxSetOffset(train_layer, head < view.right + CAR ? (s16)(head - CARS * CAR) : x,
                         TRAIN_Y);
     hide_wall(x, head);
-    if (train.speed)
-        NGDynLightMoveBeams(&world_light, (s16)(x + 60));
+    if (train.state != AWAY)
+        update_train_light(x);
     /* White lights at its head, and red ones at its end */
     if (head < view.right + 200)
         NGDynLightSetPoint(&world_light, LIGHT_TRAIN, (s16)(head + 60), 190, 60, 31, 30, 24, 260);
@@ -656,6 +676,7 @@ static void init(void) {
     wind = 0;
     train.state = AWAY;
     train.local = 1;
+    train.light = NO_LIGHT;
     train.doors = train.spark = 0;
     train.speed = 0;
     train.wait = 420;
@@ -673,7 +694,10 @@ static void update(void) {
         NGDynLightSetLamps(&world_light, LIGHT_SMALL, 1, small, 0, 2,
                            (s16)((view.left + view.right) >> 1));
     update_beacon();
-    update_welder();
+    if (train.state != PASSES)
+        update_welder();
+    else if (arc.burns) /* He waits until the express has passed */
+        switch_arc(0);
     update_commuters();
     update_far_walkers();
     update_rats();

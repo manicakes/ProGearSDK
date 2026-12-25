@@ -90,8 +90,9 @@ everybody on the way.
 Lou can walk around in them, and START goes from one to the other. The local also gets him there:
 walk up into one of its open doors.
 
-An express does not stop here. First comes its wind, and papers fly. Then it roars through, and its
-windows throw light on everybody. The local comes after it.
+An express does not stop here. First comes its wind, and papers fly. Then it roars through in
+one long light. The local comes after it. When it is slow enough, its windows throw their light on
+everybody one by one.
 
 In the train, an express comes toward it on the next track, and later the lights fail. Then there is
 only what comes in from outside, the lamps of the tunnel, and two tubes that glow on a battery. The
@@ -103,7 +104,7 @@ train goes to the right all the time, so whatever is outside goes to the left: t
 | The tiled wall, the platform, and the inside of the car change with the light, place by place | `mode: lit` in `assets.yaml` gives every 16 or 32 pixels palettes of their own, and `NGLitCreatePicture` keeps them up to date |
 | A tube that is about to fail, a red lantern, the yellow beacon of the building site | `NGDynLightSetLamps` and a few numbers per frame |
 | Somebody welds behind the barricade. Sparks at the third rail light the tunnel blue | Lights that jump between dark and very bright. The wall across the tracks has lights of its own, because it moves more slowly |
-| Windows of trains, and lamps of the tunnel, sweep over people, seats and walls | Beams, `NGDynLightSetBeams`: a row of lights that costs hardly more than one. The engine works out only the places that an edge of a beam has reached |
+| Windows of trains, and lamps of the tunnel, sweep over people, seats and walls | Beams, `NGDynLightSetBeams`: a row of lights that costs hardly more than one. The engine works out only the places that an edge of a beam has reached. What rushes past has one long beam: single windows would only flicker |
 | The tubes come back one by one, and stutter | `NGDynLightSetLamps` again: the car has seven of them, and those near the camera share four lights |
 | A rat runs in the dark, and stops while light falls on it | `NGDynLightBeamAt` says whether a beam is on it |
 | Up to 96 sprites on a line, which is all there are, and a train as wide as the picture | `NGParallaxSetWindow`: where the train is, the wall behind it takes no sprites |
