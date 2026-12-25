@@ -90,9 +90,9 @@ everybody on the way.
 Lou can walk around in them, and START goes from one to the other. The local also gets him there:
 walk up into one of its open doors.
 
-An express does not stop here. First comes its wind, and papers fly. Then it roars through in
-one long light. The local comes after it. When it is slow enough, its windows throw their light on
-everybody one by one.
+An express does not stop here. First comes its wind, and papers fly up from the tracks. Then it
+roars through in one long light. The local comes after it. When it is slow enough, its windows throw
+their light on everybody one by one.
 
 In the train, an express comes toward it on the next track, and later the lights fail. Then there is
 only what comes in from outside, the lamps of the tunnel, and two tubes that glow on a battery. The

@@ -34,6 +34,7 @@ enum {
     Z_RATS = 20,
     Z_TRAIN = 30,
     Z_DOORS = 40,
+    Z_PAPERS = 45,
     Z_ARC = 50,
     Z_FLOOR = 60
 };
@@ -282,42 +283,42 @@ static void update_welder(void) {
 /* === Wind: 0 to 16 === */
 
 #define PAPERS 5
+#define PIT    (EDGE + 26) /* Down there the platform hides them */
 
 static u8 wind;
 static struct {
     NGActorHandle actor;
     fixed x, h, vx, vh;
-    s16 y;
     u8 flies;
 } papers[PAPERS];
 
 static void create_papers(void) {
     for (u8 i = 0; i < PAPERS; i++) {
-        papers[i].actor = PlainCreate(&NGVisualAsset_litter, 0, 0);
+        papers[i].actor = PlainCreate(&NGVisualAsset_litter, 0, Z_PAPERS);
         papers[i].flies = 0;
+        NGActorSetLayer(papers[i].actor, NG_GRAPHIC_LAYER_BACKGROUND);
         NGActorSetPalette(papers[i].actor, NGPAL_PAPER);
-        NGActorSetDepthFromY(papers[i].actor, 1);
-        papers[i].x = FIX(120 + i * 230);
-        papers[i].y = (s16)(244 + ((i * 17) & 31));
-        papers[i].h = 0;
-        NGActorSetFrame(papers[i].actor, (u8)(2 + i));
-        NGActorSetPos(papers[i].actor, papers[i].x, FIX(papers[i].y));
+        NGActorSetVisible(papers[i].actor, 0);
     }
 }
 
-/* They lie on the ground until a train pushes the air through the station */
+/* They lie between the rails, where one does not see them, until a train pushes the air through
+ * the station. Then they fly over the tracks, and fall down there again */
 static void update_papers(void) {
     for (u8 i = 0; i < PAPERS; i++) {
         if (!papers[i].flies) {
             if (wind < 6 || (Random() & 15))
                 continue;
             papers[i].flies = 1;
+            papers[i].x = FIX(RandomBetween((s16)(view.left - 40), (s16)(view.right - 60)));
+            papers[i].h = 0;
             papers[i].vx = FIX(2) + ((fixed)(Random() & 127) << 9);
-            papers[i].vh = FIX(1.6) + ((fixed)(Random() & 63) << 9);
+            papers[i].vh = FIX(2.1) + ((fixed)(Random() & 63) << 9);
+            NGActorSetVisible(papers[i].actor, 1);
         }
         if (wind > 4) {
             papers[i].vx += FIX(0.03);
-            if (papers[i].vh < FIX(-0.6))
+            if (papers[i].vh < FIX(-0.6) && papers[i].h < FIX(60 + i * 13))
                 papers[i].vh = FIX(0.8) + ((fixed)(Random() & 63) << 9);
         } else {
             papers[i].vx -= papers[i].vx >> 5;
@@ -328,13 +329,13 @@ static void update_papers(void) {
         papers[i].x += papers[i].vx;
         papers[i].h += papers[i].vh;
         if (papers[i].h <= 0) {
-            papers[i].h = 0;
-            if (wind <= 4)
-                papers[i].flies = 0;
+            papers[i].flies = 0;
+            NGActorSetVisible(papers[i].actor, 0);
+            continue;
         }
         if (FIX_INT(papers[i].x) > view.right + 30) /* The next one comes from the tunnel */
             papers[i].x = FIX(view.left - 30);
-        NGActorSetPos(papers[i].actor, papers[i].x, FIX(papers[i].y) - papers[i].h);
+        NGActorSetPos(papers[i].actor, papers[i].x, FIX(PIT) - papers[i].h);
         NGActorSetFrame(papers[i].actor, (u8)(2 + ((game.frame >> 3) + i * 3) % 7));
     }
 }
