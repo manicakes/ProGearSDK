@@ -694,6 +694,9 @@ static const NGVisualAsset picture_asset = {.name = "wall",
                                             .height_tiles = 5,
                                             .zones = &picture};
 
+/* In frames, for each palette: how long it has not had the light that is there */
+static u16 wrong_for[256];
+
 static u16 wrong_places(void) {
     u16 wrong = 0;
     s16 left = (s16)(camera_x - layer_view.world_x);
@@ -707,8 +710,10 @@ static u16 wrong_places(void) {
             NGDynLightLevelRow(&world, (s16)(layer_view.world_x + x + 8), y, 16, 1, &level);
             NGColor right[NG_PAL_SIZE];
             _NGDynLightShadePlace(picture_colors[band * COLUMNS + column], level, right);
-            wrong +=
-                memcmp(right, colors_of[80 + band * ZONES + column % ZONES], sizeof(right)) != 0;
+            u8 palette = (u8)(80 + band * ZONES + column % ZONES);
+            u8 is_wrong = memcmp(right, colors_of[palette], sizeof(right)) != 0;
+            wrong_for[palette] = (u16)(is_wrong ? wrong_for[palette] + 1 : 0);
+            wrong = (u16)(wrong + is_wrong);
         }
     }
     return wrong;
@@ -773,6 +778,41 @@ static void test_picture(void) {
     NGLitDestroy(wall);
 }
 
+/* Beams move over a floor and a wall, and all of them change once, so that this takes long. Then
+ * there is less time than all of it needs. Nothing may wait for good: a place that has no turn
+ * keeps the light of a beam that has long passed */
+static void test_beams_share(void) {
+    begin();
+    lit_cost = 2;
+    zones = (NGTilemapZones){.base_pal = 150, .count = 28, .width_tiles = 1, .split_row = 3};
+    layer_view = (NGLayerView){.asset = &picture_asset, .world_y = 60, .endless = 1};
+    NGDynLightBeams beams = {
+        .every = 160, .width = 70, .edge = 15, .lean = 4, .bottom = 300, .r = 20, .g = 9, .b = 3};
+    NGDynLightSetBeams(&world, &beams);
+    NGLitCreateFloor(&world, 1, pavement, 236, 266);
+    NGLitCreatePicture(&world, 1);
+    for (u8 i = 0; i < 6; i++)
+        thing(&world, &stone, (u8)(20 + i));
+    for (u8 i = 0; i < 40; i++)
+        frame(20, 20);
+    ASSERT_EQ(wrong_places(), 0, "all of it with enough time");
+
+    beams.r = 24;
+    NGDynLightSetBeams(&world, &beams);
+    memset(wrong_for, 0, sizeof(wrong_for));
+    u16 longest = 0;
+    for (u16 i = 0; i < 300; i++) {
+        NGDynLightMoveBeams(&world, (s16)(i * 13));
+        NGDynLightSetPoint(&world, 0, 0, 0, 40, (u8)(10 + (i & 7)), 9, 9, 30); /* On the things */
+        camera_x = (s16)(400 - i);
+        frame(i < 4 ? 20 : 200, 20);
+        wrong_places();
+        for (u16 p = 80; p < 80 + 2 * ZONES; p++)
+            longest = NG_MAX(longest, wrong_for[p]);
+    }
+    ASSERT_EQ(longest < 16, 1, "no place keeps old light");
+}
+
 /* A new scene has all of its light before the first frame, however long that takes */
 static void test_all(void) {
     begin();
@@ -830,6 +870,7 @@ int main(void) {
     test_floor_at_random();
     test_share();
     test_picture();
+    test_beams_share();
     test_all();
     if (g_failures) {
         fprintf(stderr, "test_lit: %d failure(s)\n", g_failures);

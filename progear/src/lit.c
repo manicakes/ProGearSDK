@@ -11,10 +11,15 @@
  * the sprites need.
  *
  * Two kinds of work share this time: things, which are expensive, and zones of surfaces, which
- * are cheap and many. A surface is a floor made of tiles or a picture with bands. Each kind goes around in a circle and stops where the time is over. What
- * did not fit keeps its place at the front. A kind that got nothing in a frame saves a little
- * time instead, its credit, and when that is enough it has its turn, even if the frame comes
- * late because of it.
+ * are cheap and many. A surface is a floor made of tiles or a picture with bands. Each kind goes
+ * around in a circle and stops where the time is over. What did not fit keeps its place at the
+ * front. A kind that got nothing in a frame saves a little time instead, its credit, and when
+ * that is enough it has its turn, even if the frame comes late because of it.
+ *
+ * The light of a surface may change in every frame, so it is never done with it. It gives its
+ * place to the next one as soon as it got something. And nothing may pass what waits at the
+ * front, even if it is cheaper and would still fit: it would spend the credit in every frame, and
+ * what waits would keep its old light for good.
  */
 
 #include <lit.h>
@@ -40,7 +45,7 @@
 #define FIRST_COST 40
 /* Nobody saves more than this, which is enough for the most expensive thing */
 #define CREDIT_MAX 96
-/* Zones of a surface between two looks at the clock, and how often that is before things have
+/* Zones of a surface between two looks at the clock, and how often that is before others have
  * their turn */
 #define SLICE  4
 #define SLICES 2
@@ -116,7 +121,8 @@ typedef struct {
     u16 beams[5]; /* The light of each step */
     u16 beams_look;
     u8 beam_row, beam_rows; /* The next one to look at, and how many are left */
-    u8 beam_cost;           /* Lines for a row */
+    u8 beam_zone;           /* Where it goes on in this row, counted from the left of the screen */
+    u8 beam_cost;           /* Lines to look at a row, and to light one zone */
 } Surface;
 
 static Material materials[NG_LIT_MATERIALS];
@@ -124,11 +130,12 @@ static Thing things[NG_LIT_MAX];
 static Surface surfaces[NG_LIT_SURFACES];
 
 static struct {
-    u8 used;     /* Things up to the last active one */
-    u8 surfaces; /* So many are active */
-    u8 next;     /* The thing whose turn it is */
-    u8 round;    /* Counts how often everybody had a turn */
-    u8 flashing; /* There are some */
+    u8 used;         /* Things up to the last active one */
+    u8 surfaces;     /* So many are active */
+    u8 next;         /* The thing whose turn it is */
+    u8 surface_turn; /* The same for surfaces, each of which has two: beams, and other light */
+    u8 round;        /* Counts how often everybody had a turn */
+    u8 flashing;     /* There are some */
     u8 urgent;
     u8 odd; /* Every other frame */
     u8 least, most;
@@ -485,8 +492,7 @@ static void copy_palette(NGColor *to, const NGColor *from) {
 
 static NGColor *take_palette(u8 palette) {
     NGColor *colors = g.room ? NGPalQueueAlloc(palette) : NULL;
-    if (colors)
-        g.room--;
+    g.room = (u8)(colors ? g.room - 1 : 0); /* The queue may be full before the VBlank is */
     return colors;
 }
 
@@ -686,7 +692,7 @@ static Surface *take_surface(const NGDynLightWorld *world) {
         f->count = 0;
         f->version = (u16)(world->version - 1);
         f->beams_look = (u16)(world->beams_look - 1);
-        f->beam_row = f->beam_rows = 0;
+        f->beam_row = f->beam_rows = f->beam_zone = 0;
         f->beam_cost = SLICE;
         f->next = f->row = f->left = f->half = 0;
         g.surfaces++;
@@ -869,18 +875,38 @@ static u8 light_zones(Surface *f, s16 zone, u8 slot, u8 count, u8 row) {
     return 1;
 }
 
+static void pay_beams(Surface *f, u16 *allowed) {
+    u16 lines = time_passed();
+    u8 cost = as_cost(lines);
+    f->beam_cost = (u8)NG_MAX(cost, f->beam_cost - 1);
+    g.surface_credit = pay(g.surface_credit, lines);
+    *allowed = less(*allowed, lines);
+}
+
 /* Beams move in most frames, but then only the zones at their edges change. So this looks at
- * all zones of a row, and only at the steps of the beams */
-static u8 move_beams(Surface *f, u8 row) {
+ * all zones of a row, and only at the steps of the beams. All of them change when the beams get
+ * another color, so it stops where the time is over, and returns 0 */
+static u8 move_beams(Surface *f, u16 *allowed) {
     _NGBeamChange changes[NG_TILEMAP_MAX_ZONES];
-    u8 count = _NGDynLightBeamChanges(f->world, middle_of(f, f->first), f->y[row],
-                                      (s16)(f->zones.width_tiles << 4), f->columns, f->steps[row],
-                                      f->first_slot, f->zones.count, changes);
+    const u8 row = f->beam_row, begin = f->beam_zone;
+    s16 first = (s16)(f->first + begin);
+    u8 slot = (u8)(f->first_slot + begin);
+    if (slot >= f->zones.count)
+        slot = (u8)(slot - f->zones.count);
+    u8 count = _NGDynLightBeamChanges(f->world, middle_of(f, first), f->y[row],
+                                      (s16)(f->zones.width_tiles << 4), (u8)(f->columns - begin),
+                                      f->steps[row], slot, f->zones.count, changes);
     if (!count)
         return 1;
     u8 at = 0;
-    Walk w = walk_from(f, f->first, f->first_slot, row);
+    Walk w = walk_from(f, first, slot, row);
     for (const _NGBeamChange *c = changes; count; count--, c++) {
+        f->beam_zone = (u8)(begin + c->at);
+        if (c != changes) {
+            pay_beams(f, allowed);
+            if (!has_time(f->beam_cost, *allowed, g.surface_credit))
+                return 0;
+        }
         if (c->at != at)
             walk_far(&w, f, (u16)(c->at - at));
         at = c->at;
@@ -968,8 +994,13 @@ static void see_beams(Surface *f) {
     }
     if (f->beams_version != world->beams_version) {
         f->beams_version = world->beams_version;
-        f->beam_rows = f->rows;
+        /* Also the begin of a row in which it is in the middle now */
+        f->beam_rows = (u8)(f->rows + (f->beam_zone != 0));
     }
+}
+
+static u8 keep_place(const Surface *f, s16 zone) {
+    return (u8)(zone > 0 && zone < f->columns ? zone : 0);
 }
 
 /* Find the zones on the screen, and light those that were not there before. They have the colors
@@ -1011,8 +1042,10 @@ static void move_surface(Surface *f) {
     }
     /* Zones are counted from the left. Stay with the same one, so that none is left out while
      * the camera moves */
-    s16 next = (s16)(f->next + f->first - first);
-    f->next = (u8)(next > 0 && next < f->columns ? next : 0);
+    s16 moved = (s16)(f->first - first);
+    f->next = keep_place(f, (s16)(f->next + moved));
+    if (f->beam_zone)
+        f->beam_zone = keep_place(f, (s16)(f->beam_zone + moved));
     f->first = first;
     f->last = last;
     if (f->left || !done)
@@ -1032,35 +1065,37 @@ static void check_surface(Surface *f) {
     f->mark = mark;
 }
 
+/* These two return 0 if there is no time for any of it */
+
 /* Rows of zones that beams move over. Every frame goes on where the last one had to stop */
-static void light_beams(Surface *f, u16 *allowed) {
+static u8 light_beams(Surface *f, u16 *allowed) {
+    u8 lit = 0;
     while (f->beam_rows) {
         if (!has_time(f->beam_cost, *allowed, g.surface_credit)) {
-            g.surface_waits = 1;
-            return;
+            g.surface_waits = !lit;
+            return lit;
         }
         time_passed();
         if (f->beam_row >= f->rows)
             f->beam_row = 0;
-        if (!move_beams(f, f->beam_row))
-            return;
+        if (!move_beams(f, allowed))
+            return 1;
+        lit = 1;
+        f->beam_zone = 0;
         f->beam_row++;
         f->beam_rows--;
-        u16 lines = time_passed();
-        u8 cost = as_cost(lines);
-        f->beam_cost = (u8)NG_MAX(cost, f->beam_cost - 1);
-        g.surface_credit = pay(g.surface_credit, lines);
-        *allowed = less(*allowed, lines);
+        pay_beams(f, allowed);
     }
+    return 1;
 }
 
 /* Go on with the others */
-static void light_surface(Surface *f, u16 *allowed, u8 slices) {
+static u8 light_surface(Surface *f, u16 *allowed) {
     u8 lit = 0;
-    for (; slices && f->left; slices--) {
+    for (u8 slices = SLICES; slices && f->left; slices--) {
         if (!has_time(f->cost, *allowed, g.surface_credit)) {
             g.surface_waits = !lit;
-            return;
+            return lit;
         }
         time_passed();
         if (f->next >= f->columns)
@@ -1076,7 +1111,7 @@ static void light_surface(Surface *f, u16 *allowed, u8 slices) {
         if (slot >= f->zones.count)
             slot = (u8)(slot - f->zones.count);
         if (!light_zones(f, (s16)(f->first + f->next), slot, count, f->row))
-            return;
+            return 1;
         /* Both rows after each other, so that they look the same while a light changes */
         if (++f->row >= f->rows) {
             f->row = 0;
@@ -1092,16 +1127,29 @@ static void light_surface(Surface *f, u16 *allowed, u8 slices) {
         g.surface_credit = pay(g.surface_credit, lines);
         *allowed = less(*allowed, lines);
     }
+    return 1;
 }
 
-static void light_surfaces(u16 allowed, u8 slices) {
-    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
-        Surface *f = &surfaces[i];
-        if (!f->active || f->paused || !f->shown)
-            continue;
-        light_beams(f, &allowed);
-        light_surface(f, &allowed, slices);
+/* Once around, or again and again for as long as there is something to do */
+static void light_surfaces(u16 allowed, u8 again) {
+    u8 turn = g.surface_turn;
+    Surface *f = &surfaces[turn >> 1];
+    for (u8 n = 2 * NG_LIT_SURFACES; n && g.room; n--) {
+        const u8 beams = !(turn & 1);
+        if ((beams ? f->beam_rows : f->left) && f->active && !f->paused && f->shown) {
+            if (!(beams ? light_beams(f, &allowed) : light_surface(f, &allowed)))
+                break;
+            if (again)
+                n = 2 * NG_LIT_SURFACES + 1;
+        }
+        if (!beams)
+            f++;
+        if (++turn == 2 * NG_LIT_SURFACES) {
+            turn = 0;
+            f = surfaces;
+        }
     }
+    g.surface_turn = turn;
 }
 
 /* === Every frame === */
@@ -1171,7 +1219,7 @@ static void light_rest(void) {
             if (surfaces[i].active && !surfaces[i].paused)
                 check_surface(&surfaces[i]);
         }
-        light_surfaces(spare >> 1, SLICES);
+        light_surfaces(spare >> 1, 0);
     }
     time_passed();
     if (g.used) {
@@ -1179,7 +1227,7 @@ static void light_rest(void) {
         time_passed();
     }
     if (g.surfaces) {
-        light_surfaces(less(spare, (u16)(g.lines - before)), 0xFF);
+        light_surfaces(less(spare, (u16)(g.lines - before)), 1);
         time_passed();
     }
     g.last_lines = g.lines;
@@ -1205,7 +1253,7 @@ void NGLitLightAll(void) {
         while (f->beam_rows || f->left) {
             u16 allowed = 0xFFFF;
             light_beams(f, &allowed);
-            light_surface(f, &allowed, SLICES);
+            light_surface(f, &allowed);
             show_now();
         }
     }
