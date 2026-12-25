@@ -510,7 +510,7 @@ static void think(Foe *foe) {
         s16 goal_x = (s16)(foe->side ? x - foe->away_x : x + foe->away_x);
         if (goal_x < WorldLeft() + 20 || goal_x > WorldRight() - 20)
             foe->side ^= 1;
-        s16 goal_y = (s16)NGClamp(y + foe->away_y, WALK_TOP, WALK_BOTTOM);
+        s16 goal_y = (s16)NGClamp(y + foe->away_y, walk_top, WALK_BOTTOM);
         if (walk_to(foe, goal_x, goal_y))
             FighterAnimate(f, FOE_IDLE, FOE_IDLE_COUNT, 12);
         /* Is it my turn? */
@@ -747,8 +747,8 @@ void FoesUpdate(void) {
             }
         }
         if (f->state != ST_HELD) {
-            if (y < WALK_TOP)
-                f->y = FIX(WALK_TOP);
+            if (y < walk_top)
+                f->y = FIX(walk_top);
             else if (y > WALK_BOTTOM)
                 f->y = FIX(WALK_BOTTOM);
         }

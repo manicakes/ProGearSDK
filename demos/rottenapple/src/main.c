@@ -384,7 +384,7 @@ static void update_way(void) {
 enum { ZONE_WORLD, ZONE_ACTION, ZONE_HUD };
 
 static void update_action(void) {
-    hero.controlled = GameIsAction() && !dark;
+    hero.controlled = GameIsAction() && !dark && !hero.is_led;
     HeroReadButtons();
     if (game.freeze) {
         game.freeze--;

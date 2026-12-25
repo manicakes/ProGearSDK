@@ -88,7 +88,8 @@ everybody on the way.
 
 `START=platform` and `START=ride` begin in one of the two places. There is nobody to fight yet.
 Lou can walk around in them, and START goes from one to the other. The local also gets him there:
-walk up into one of its open doors.
+walk up at one of its open doors. From there he finds the way alone, around whoever stands next to
+it. A bench and the building site block two of the doors.
 
 An express does not stop here. First comes its wind, and papers fly up from the tracks. Then it
 roars through in one long light. The local comes after it. When it is slow enough, its windows throw

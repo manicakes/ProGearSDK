@@ -21,7 +21,8 @@ typedef struct {
     u8 combo;
     u8 butts;      /* Headbutts so far in this hold */
     u8 controlled; /* By the player */
-    Stick stick;   /* Where he goes if not */
+    u8 is_led;     /* The place takes over, and sets his stick */
+    Stick stick;   /* Where he goes if the player does not control him */
 } Hero;
 
 extern Hero hero;

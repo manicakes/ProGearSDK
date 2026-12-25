@@ -22,6 +22,7 @@ static u8 place_now;
 static fixed look_x, camera_x;
 static s16 left_limit, right_limit;
 View view;
+s16 walk_top;
 
 /* So that it glides on when a fight is over and the way is free */
 #define CAMERA_SPEED FIX(4)
@@ -128,6 +129,7 @@ void WorldEnter(u8 new_place) {
     NGCameraSetBounds((u16)place->length, 0);
     NGCameraSetSway(0, 0);
     WorldSetLimits(0, place->length);
+    walk_top = place->walk_top ? place->walk_top : WALK_TOP;
     WorldLookAt(160, 1);
     update_camera();
     flash_frames = 0;

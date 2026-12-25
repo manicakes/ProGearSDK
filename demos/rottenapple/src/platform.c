@@ -21,6 +21,7 @@
 #define LENGTH 1200
 #define TOP    73  /* The first line of the picture, in the scene */
 #define EDGE   225 /* Here the platform begins. The wall and the trains end on the line above */
+#define LANE   248 /* From here on one walks. Everybody who waits stands behind that */
 
 #define WALL_Y  (EDGE - 160)
 #define TRAIN_Y (EDGE - 144)
@@ -199,13 +200,13 @@ static const Decor things[THINGS] = {
     [GRANDDAD] = {&look_granddad, 545, 240},
     [BARRICADE] = {&look_barricade, 654, 246},
     [SPOOL] = {&look_tools, 700, 238, 0, 1},
-    [TOOLBOX] = {&look_tools, 742, 252, NGPAL_TOOLBOX, 0},
-    [LANTERN] = {&look_lantern, 716, 252},
+    [TOOLBOX] = {&look_tools, 742, 247, NGPAL_TOOLBOX, 0},
+    [LANTERN] = {&look_lantern, 716, 247},
     [WELDER] = {&look_welder, 764, 238},
     [DRUMMER] = {&look_drummer, 880, 240},
     [GIRL] = {&look_girl, 942, 238},
-    [POLICE] = {&look_police, 1072, 240},
-    [READER] = {&look_reader, 1000, 238},
+    [POLICE] = {&look_police, 24, 240},
+    [READER] = {&look_reader, 1051, 238},
     [BAGS] = {&look_bags, 1168, 241},
     [PHONE] = {&look_phone, 60, 236},
     {&look_column, 96, 233, NGPAL_COLUMNS, 0},
@@ -344,7 +345,7 @@ static void update_papers(void) {
 
 #define DOOR      52 /* The middle of the first door of a car */
 #define NEXT_DOOR 330
-#define STOP      168 /* Its end when it stands */
+#define STOP      160 /* Its end when it stands. Then nobody blocks the doors in DOORWAYS */
 #define EXPRESS   FIX(16)
 #define DOORS     3 /* So many are in the picture at most */
 
@@ -431,14 +432,44 @@ static void place_doors(void) {
         NGActorSetVisible(door_actor[used++], 0);
 }
 
-/* Is he at an open door? */
-static u8 can_board(void) {
-    if (train.state != STANDS || FighterY(&hero.f) > WALK_TOP + 6)
+/* Those where one gets in, from the end of the train. A bench and a barricade are in front of the
+ * other two */
+#define DOORWAYS 3
+static const s16 doorways[DOORWAYS] = {DOOR, CAR + NEXT_DOOR + DOOR, 2 * CAR + DOOR};
+static s16 entrance;
+
+/* Does he want to go through an open door? */
+static u8 finds_entrance(void) {
+    if (train.state != STANDS || !hero.controlled || hero.f.state != ST_WALK ||
+        FighterY(&hero.f) > LANE || HeroStick().y >= 0)
         return 0;
-    s16 x = (s16)(FighterX(&hero.f) - FIX_INT(train.x) - DOOR);
-    while (x > CAR / 2 + NEXT_DOOR / 2)
-        x = (s16)(x - CAR);
-    return Distance(x, 0) < 24 || Distance(x, NEXT_DOOR) < 24;
+    s16 best = 80; /* Further away he does not mean the door */
+    for (u8 i = 0; i < DOORWAYS; i++) {
+        s16 x = (s16)(FIX_INT(train.x) + doorways[i]), far = Distance(FighterX(&hero.f), x);
+        if (far < best) {
+            best = far;
+            entrance = x;
+        }
+    }
+    return best < 80;
+}
+
+/* He finds the way alone: in front of everybody to the middle of the door, and then through it */
+static void update_entrance(void) {
+    if (!hero.is_led) {
+        if (!finds_entrance())
+            return;
+        hero.is_led = 1;
+    }
+    train.wait = 30; /* The doors stay open for him */
+    s16 x = FighterX(&hero.f);
+    u8 is_there = Distance(x, entrance) < 2;
+    hero.stick.x = (s8)(is_there ? 0 : x < entrance ? 1 : -1);
+    hero.stick.y = (s8)(is_there ? -1 : 0);
+    if (is_there)
+        walk_top = EDGE - 6;
+    if (FighterY(&hero.f) < EDGE)
+        GameGoTo(PLACE_RIDE);
 }
 
 /* Now and then the third rail makes a spark. It takes the light of the small lamps for that */
@@ -703,14 +734,14 @@ static void update(void) {
     update_far_walkers();
     update_rats();
     DecorUpdate();
-    if (can_board())
-        GameGoTo(PLACE_RIDE);
+    update_entrance();
 }
 
 const Place place_platform = {
     .level = NGLEVEL_PLATFORM,
     .song = NGSONG_BUCKETS,
     .length = LENGTH,
+    .walk_top = LANE,
     .init = init,
     .update = update,
     .is_rumbling = is_rumbling,

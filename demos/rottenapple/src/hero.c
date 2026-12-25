@@ -117,6 +117,7 @@ void HeroReset(s16 x) {
     hero.f.y = FIX(284);
     hero.victim = 0;
     hero.combo = 0;
+    hero.is_led = 0;
     hero.stick.x = hero.stick.y = 0;
 }
 
@@ -641,8 +642,8 @@ void HeroUpdate(void) {
         f->x = FIX(WorldLeft() + 28);
     else if (x > WorldRight() - 28)
         f->x = FIX(WorldRight() - 28);
-    if (y < WALK_TOP)
-        f->y = FIX(WALK_TOP);
+    if (y < walk_top)
+        f->y = FIX(walk_top);
     else if (y > WALK_BOTTOM)
         f->y = FIX(WALK_BOTTOM);
     f->visible = !(f->safe > 40 && (game.frame & 2)); /* He is back, and nothing can hit him */

@@ -36,6 +36,8 @@ void WorldSetZoom(u16 scale, u8 speed);
 void WorldShake(u8 pixels, u8 frames);
 s16 WorldLeft(void);
 s16 WorldRight(void);
+/** People can go from here to WALK_BOTTOM. */
+extern s16 walk_top;
 /** Is it in the picture, or close to it? */
 u8 WorldIsNear(s16 x);
 /** In which speaker something at x should be. */

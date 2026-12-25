@@ -17,6 +17,7 @@ typedef struct {
     u8 song;  /* NGSONG_ */
     u8 zooms; /* Its layers have enough sprites for a camera that steps back */
     s16 length;
+    s16 walk_top; /* Where the way begins, or 0 for WALK_TOP */
     void (*init)(void);
     void (*update)(void);
     void (*shaken)(u8 pixels); /* Something heavy hit the ground. Or 0 */
