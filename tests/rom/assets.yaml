@@ -1,4 +1,4 @@
-# Assets for the ROM tests, borrowed from the showcase demo
+# Assets for the ROM tests, most of them borrowed from the demos
 
 game:
   title: "ROM TEST"
@@ -93,7 +93,7 @@ visual_assets:
 
   # Another one, which repeats
   - name: quay
-    source: ../../demos/rottenapple/assets/platform.png
+    source: assets/platform.png
     mode: lit
     bands: [2, 3]
 

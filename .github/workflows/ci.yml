@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cppcheck
-          pip install -r requirements.txt numpy clang-format==20.1.8
+          pip install -r requirements.txt clang-format==20.1.8
       - run: make check
 
   roms:

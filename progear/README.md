@@ -146,8 +146,8 @@ NGEngineInitWith(&limits);              // What is left out keeps its default
 A finished frame then waits for its VBlank, whose interrupt uploads it, and the game already
 works on the next one. A frame has almost twice as long, and only the average has to fit. It
 takes 6.6 KB of RAM, and what a controller does is seen one frame (17 ms) later. The code of
-the game stays the same. In [Rotten Apple](../demos/rottenapple/) it is the difference between
-one late frame in nineteen and one in 800.
+the game stays the same. In a beat 'em up with four large people on a busy street it was the
+difference between one late frame in twenty and one in 300.
 
 Work that nobody misses for a moment can wait until there is time for it:
 

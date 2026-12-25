@@ -19,8 +19,7 @@ TESTS = $(patsubst src/%.c,%,$(sort $(wildcard src/test_*.c)))
 RUN = python3 run.py --bios $(BUILD)/bios
 
 .DEFAULT_GOAL := all
-.PHONY: all clean smoke format format-check $(TESTS) smoke-template smoke-hal smoke-tidebreaker smoke-rottenapple \
-	smoke-showcase
+.PHONY: all clean smoke format format-check $(TESTS) smoke-template smoke-hal smoke-tidebreaker smoke-showcase
 
 all: $(TESTS) smoke
 	@echo "All ROM tests passed."
@@ -44,7 +43,7 @@ $(BIOS): bios/bios.s bios/mkbios.py
 # === Demos ===
 DEMOS = ../../demos
 
-smoke: smoke-template smoke-hal smoke-tidebreaker smoke-rottenapple smoke-showcase
+smoke: smoke-template smoke-hal smoke-tidebreaker smoke-showcase
 
 smoke-template: progear $(BIOS)
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/template mame-files
@@ -60,12 +59,6 @@ TIDEBREAKER_KEYS = 60:N,100:S,150:S,190:A,200:B,230:R,260:A,280:C,300:B,310:B,40
 smoke-tidebreaker: progear $(BIOS)
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/tidebreaker mame-files
 	@$(RUN) --cart $(DEMOS)/tidebreaker/build/mame --smoke 1100 --press $(TIDEBREAKER_KEYS) tidebreaker
-
-# Through the first fight: hits, a parry, rolls, jumps, a hold with a throw
-ROTTENAPPLE_KEYS = 60:N,100:S,190:S,250:S,320:A,345:A,370:A,400:C,430:D,450:B,520:A,560:B,575:A,640:D,660:A,700:C,740:A,760:A,780:A,820:D,840:C,860:D,900:B
-smoke-rottenapple: progear $(BIOS)
-	+@$(MAKE) --no-print-directory -C $(DEMOS)/rottenapple mame-files
-	@$(RUN) --cart $(DEMOS)/rottenapple/build/mame --smoke 1100 --press $(ROTTENAPPLE_KEYS) rottenapple
 
 # One run per scene, so a crash names its scene and -j can spread them out
 SCENES := $(shell sed -n 's/^\#define DEMO_ID_\([A-Z0-9_]*\).*/\1/p' $(DEMOS)/showcase/src/demo_ids.h)

@@ -178,9 +178,6 @@ Assets are defined in `assets.yaml` and processed by `tools/progear_assets.py`:
 - Lighting presets pre-bake palette variants
 - `levels:` lists what belongs to a level. Palettes of different levels get the same numbers
 
-The art of Rotten Apple follows `demos/rottenapple/art/STYLE.md`. `tests/test_art.py` measures it, if numpy is
-installed.
-
 `tools/README.md` documents every setting. The generated header is included as `<progear_assets.h>` and contains `NGVisualAsset_*` structs.
 
 ### Directory Structure
@@ -202,7 +199,6 @@ ProGearSDK/
 ├── demos/
 │   ├── showcase/         # Feature demo
 │   ├── tidebreaker/      # One-scene game that uses every feature; art/ draws its assets
-│   ├── rottenapple/      # Beat 'em up with large characters; art/ makes its assets from drawings
 │   ├── template/         # Starter template
 │   └── hal-template/     # Starter template without the engine
 ├── mk/                   # Shared build rules

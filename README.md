@@ -85,7 +85,6 @@ make hal          # Build Core + HAL (hal/build/libneogeo.a)
 make progear      # Build Core + HAL + ProGear (progear/build/libprogearsdk.a)
 make showcase     # Build the showcase demo
 make tidebreaker  # Build Tidebreaker, a small game that uses everything at once
-make rottenapple  # Build Rotten Apple, a beat 'em up with large characters
 make docs         # Generate API documentation (requires Doxygen)
 make check        # Formatting, static analysis and host unit tests
 make test-rom     # Run test cartridges and the demos in headless MAME
@@ -104,14 +103,14 @@ include $(SDK_PATH)/progear.mk
 include $(SDK_ROOT)/mk/game.mk
 ```
 
+A game in a repository of its own can have the SDK as a submodule. With
+`git submodule add https://github.com/manicakes/ProGearSDK.git sdk` the path is `sdk/progear`.
+
 ### Running Demos
 
 ```bash
 cd demos/tidebreaker   # Or showcase, with a scene for every feature
 make mame              # Build and run in MAME emulator
-
-cd demos/rottenapple
-make mame PERF=1       # The engine works one frame ahead, and hardly a frame is late
 ```
 
 `make mame` needs a NeoGeo BIOS (`neogeo.zip`) in `bios/` at the top of this
@@ -136,7 +135,6 @@ ProGearSDK/
 │   └── src/          # SDK implementation
 ├── demos/
 │   ├── tidebreaker/  # Everything at once: a small action game in one scene
-│   ├── rottenapple/  # A beat 'em up: large characters, grips, a busy street
 │   ├── showcase/     # Feature demonstration, one scene per topic
 │   ├── template/     # Starter template
 │   └── hal-template/ # Starter template without the engine
