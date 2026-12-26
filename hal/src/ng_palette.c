@@ -401,18 +401,14 @@ static void forget_queue(void) {
     pal_backdrop_dirty = 0;
 }
 
-static void upload(const PalQueueEntry *entry, u8 count, u8 bank) {
-    for (; count > 0; count--, entry++) {
-        if (!(entry->banks & bank))
-            continue;
-        volatile u16 *pal = NGPalGetPtr(entry->palette);
-        if (entry->set == ALL_COLORS) {
-            pal_copy32(pal, entry->source);
-        } else {
-            for (u8 c = 0; c < NG_PAL_SIZE; c++) {
-                if (entry->set & (1u << c))
-                    pal[c] = entry->colors[c];
-            }
+static inline void upload(const PalQueueEntry *entry) {
+    volatile u16 *pal = NGPalGetPtr(entry->palette);
+    if (entry->set == ALL_COLORS) {
+        pal_copy32(pal, entry->source);
+    } else {
+        for (u8 c = 0; c < NG_PAL_SIZE; c++) {
+            if (entry->set & (1u << c))
+                pal[c] = entry->colors[c];
         }
     }
 }
@@ -433,7 +429,10 @@ static void upload_banks(const PalQueueEntry *entry, u8 count, const NGColor *ba
     copy_to_other_bank(work->first, work->copies);
     for (u8 bank = 0; bank < 2; bank++) {
         select_bank(bank);
-        upload(entry, count, (u8)(1 << bank));
+        for (u8 i = 0; i < count; i++) {
+            if (entry[i].banks & (1 << bank))
+                upload(&entry[i]);
+        }
         if (backdrop)
             NG_REG_BACKDROP = *backdrop;
     }
@@ -447,7 +446,8 @@ static void upload_frame(const PalQueueEntry *entry, u8 count, const NGColor *ba
         upload_banks(entry, count, backdrop, work);
         return;
     }
-    upload(entry, count, BANK_0);
+    for (; count > 0; count--, entry++)
+        upload(entry);
     if (backdrop)
         NG_REG_BACKDROP = *backdrop;
 }
@@ -569,6 +569,11 @@ void _NGPalUseOne(void) {
         }
     }
     select_bank(0);
+    /* Colors that are not to be seen any more */
+    for (PalQueueEntry *entry = pal_queue; entry != pal_queue_end; entry++) {
+        if (!(entry->banks & BANK_0))
+            entry->set = 0;
+    }
     pal_shown = 0;
     pal_work = (BankWork){0};
     pal_banks = BANK_0;

@@ -474,6 +474,29 @@ static void test_switch(void) {
     RT_CHECK_EQ(shown(plain, 1), NG_RGB(3, 14, 20));
 }
 
+/* Colors for the switch may still be in the queue then */
+static void test_no_switch(void) {
+    rt_case("a scene that ends just before");
+    static NGDynLightWorld dark;
+    NGDynLightWorldInit(&dark, 1, 1, 2);
+    u16 waited = 0;
+    for (u8 frames = 20; frames < 32; frames++) {
+        rt_reset();
+        create_things();
+        NGLitLightAll();
+        rt_frames(2);
+        NGLitPrepare(&world, &dark);
+        rt_frames(frames);
+        waited = (u16)(waited + (ng_pal_banks == NG_PAL_READY));
+        rt_reset();
+        RT_CHECK_EQ(ng_pal_banks, NG_PAL_ONE_BANK);
+        for (u8 i = 0; i < THINGS; i++)
+            RT_CHECK(is_lit_at((u8)(palettes + i), (s16)(24 + i * 38), 92, 0));
+        NGPalFree(palettes, THINGS);
+    }
+    RT_CHECK(waited > 1);
+}
+
 static void test_speed(void) {
     rt_case("speed");
     NGColor pal[NG_PAL_SIZE];
@@ -519,6 +542,7 @@ int main(void) {
     test_floor();
     test_picture();
     test_switch();
+    test_no_switch();
     test_speed();
     rt_done();
 }
