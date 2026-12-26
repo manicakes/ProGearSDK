@@ -1100,6 +1100,7 @@ class PaletteNumbers:
     """Gives palettes their numbers. Those of different levels can have the same ones"""
     FIRST = 16      # The ones before are for the fix layer
     END = 256
+    LONG = 16
 
     def __init__(self, level_names=()):
         self.level_names = list(level_names)
@@ -1114,9 +1115,13 @@ class PaletteNumbers:
             owners.setdefault(number, owner)
 
     def take(self, owner, levels=None, count=1):
-        """The first of `count` numbers in a row that nobody has in these levels. None: in all"""
+        """`count` numbers in a row that nobody has in these levels. None: in all.
+
+        Long rows come from the other end than single numbers, which would cut the room for them
+        into pieces"""
         where = self._owners_in(levels)
-        for first in range(self.FIRST, self.END + 1 - count):
+        firsts = range(self.FIRST, self.END + 1 - count)
+        for first in reversed(firsts) if count >= self.LONG else firsts:
             numbers = range(first, first + count)
             if not any(n in owners for owners in where for n in numbers):
                 for n in numbers:

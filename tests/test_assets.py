@@ -388,16 +388,17 @@ class TestProgearAssets(unittest.TestCase):
         self.assertEqual(numbers.take('hero'), 16)
         self.assertEqual(numbers.take('taxi', {0, 1}), 18)
         self.assertEqual([numbers.take('boat', {0}), numbers.take('house', {1})], [19, 19])
-        self.assertEqual(numbers.take('lamps', {1}, 100), 20)
-        self.assertEqual(numbers.take('hero 2'), 120)
-        self.assertEqual(numbers.take('crane', {0}, 100), 20)
+        # A long row comes from the other end, so that single ones do not get into its way
+        self.assertEqual(numbers.take('lamps', {1}, 100), 156)
+        self.assertEqual(numbers.take('hero 2'), 20)
+        self.assertEqual(numbers.take('crane', {0}, 100), 156)
         for _ in range(135):
             numbers.take('house', {1})
         with self.assertRaises(progear_assets.ProgearAssetsError) as full:
             numbers.take('house', {1})
         self.assertIn("level 'town' has 240 of the 240 for sprites", str(full.exception))
         self.assertIn('house 136, lamps 100', str(full.exception))
-        self.assertEqual(numbers.take('boat', {0}), 121)
+        self.assertEqual(numbers.take('boat', {0}), 21)
 
         # The generated files
         with tempfile.TemporaryDirectory() as tmp:
