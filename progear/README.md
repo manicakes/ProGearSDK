@@ -426,6 +426,21 @@ at most. Floors are flat, so a place on them takes less than a third of that, an
 lights add up to too much there, they get weaker but keep their color. There can be eight lights.
 One that is out of reach costs next to nothing, so all lamps of a street can shine all the time.
 
+When all lamps of a room go out, that spreads over some frames and looks like a fade. To have it
+in a single picture, prepare it:
+
+```c
+static NGDynLightWorld dark;
+NGDynLightWorldInit(&dark, 4, 4, 8);
+NGLitPrepare(&street, &dark);                                       // About a second before
+
+if (is_time && NGLitSwitch())                                       // Ask in every frame:
+    is_time = 0;                                                    // street is like dark now
+```
+
+The colors wait in the palette bank that nobody sees, so this does not go together with
+`NGPalSetBank()` or `raster.h`.
+
 A [picture with `mode: lit`](../tools/#backgrounds-that-lights-shine-on) is lit place by place like
 a floor, but with all of its colors.
 

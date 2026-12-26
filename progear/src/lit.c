@@ -25,6 +25,7 @@
 #include <lit.h>
 #include <camera.h>
 #include <engine.h>
+#include <lighting.h>
 #include <parallax.h>
 #include <ng_palette.h>
 #include <ng_vramq.h>
@@ -52,6 +53,11 @@
 /* So many palettes find room in every VBlank, however much sprites need, and one more for each
  * band of a picture, because a new column of it can not wait */
 #define PALETTES_KEPT 4
+/* Frames without time until a part of the light after a switch is worked out anyway */
+#define PREPARE_WAITS 4
+/* Copies of a palette for the other bank in a VBlank, at most, and what they take there */
+#define COPIES_MOST 12
+#define COPY_COST   (3 * NG_PALETTE_VBLANK_COST)
 
 /* Why something gets no light */
 #define PAUSED   1
@@ -74,10 +80,11 @@ typedef struct {
     u8 paused; /* PAUSED, NO_PLACE */
     u8 urgent;
     u8 palette;
-    u8 rounds; /* In which it has no turn, as a mask */
-    u8 flip;   /* Its own */
-    u8 flash;  /* Frames */
-    u8 cost;   /* Lines */
+    u8 rounds;   /* In which it has no turn, as a mask */
+    u8 flip;     /* Its own */
+    u8 flash;    /* Frames */
+    u8 cost;     /* Lines */
+    u8 is_ready; /* For a switch */
     NGActorHandle actor;
     s16 x, y; /* From the actor, if there is one */
     Material *material;
@@ -123,6 +130,10 @@ typedef struct {
     u8 beam_row, beam_rows; /* The next one to look at, and how many are left */
     u8 beam_zone;           /* Where it goes on in this row, counted from the left of the screen */
     u8 beam_cost;           /* Lines to look at a row, and to light one zone */
+    /* For a switch: zones with all their rows, and those that get them now */
+    s16 ready_first, ready_last;
+    s16 part;
+    u8 part_size, part_row;
 } Surface;
 
 static Material materials[NG_LIT_MATERIALS];
@@ -170,6 +181,15 @@ static struct {
     u8 count;
     Reach lights[NG_DYNLIGHT_MAX];
 } reach[WORLDS];
+
+/* The light after a switch, or no worlds */
+static struct {
+    NGDynLightWorld *world;
+    const NGDynLightWorld *next;
+    u16 beams[5];
+    u8 begins; /* As soon as the bank of the last switch is free */
+    u8 waits;  /* Frames without time for it */
+} change;
 
 /* What the camera shows, and a little more */
 static NGSceneArea view;
@@ -309,6 +329,7 @@ static u32 mark_of(const NGDynLightWorld *world, s16 left, s16 right, s16 top, s
 
 static void hurry(Thing *t) {
     t->urgent = 1;
+    t->is_ready = 0;
     g.urgent = 1;
 }
 
@@ -371,6 +392,11 @@ void NGLitDestroy(NGLitHandle lit) {
 }
 
 static void clear(void) {
+    if (ng_pal_banks != NG_PAL_ONE_BANK) {
+        _NGEngineWaitShown();
+        _NGPalUseOne();
+    }
+    change.world = NULL;
     for (u8 i = 0; i < NG_LIT_MAX; i++) {
         if (things[i].active)
             destroy_thing(&things[i]);
@@ -511,19 +537,24 @@ static u8 needs_light(Thing *t, s16 x, s16 y, u8 flip) {
     return 0;
 }
 
-/* Returns 0 if there is no room for more colors in this frame */
-static u8 light(Thing *t, s16 x, s16 y, u8 flip) {
-    NGColor *colors = take_palette(t->palette);
-    if (!colors)
-        return 0;
+static void shade(const Thing *t, const NGDynLightWorld *world, s16 x, s16 y, u8 flip,
+                  NGColor *colors) {
     const Material *m = t->material;
     u8 i = m->prepped.bucket_count;
-    NGDynLightComputePreppedFlipped(t->world, &m->prepped, x, y, flip & 1, flip >> 1, colors);
+    NGDynLightComputePreppedFlipped(world, &m->prepped, x, y, flip & 1, flip >> 1, colors);
     const NGDynLightBucket *c = &m->source->buckets[i];
     for (u8 glow = m->glow; glow; glow--, c++)
         colors[++i] = NG_RGB(c->r, c->g, c->b);
     while (i < NG_PAL_SIZE - 1)
         colors[++i] = NG_COLOR_BLACK;
+}
+
+/* Returns 0 if there is no room for more colors in this frame */
+static u8 light(Thing *t, s16 x, s16 y, u8 flip) {
+    NGColor *colors = take_palette(t->palette);
+    if (!colors)
+        return 0;
+    shade(t, t->world, x, y, flip, colors);
     copy_palette(t->colors, colors);
     t->is_lit = 1;
     t->lit_x = x;
@@ -838,16 +869,18 @@ static inline void walk_far(Walk *w, const Surface *f, u16 zones) {
     w->slot = (u8)(slot >= f->zones.count ? slot - f->zones.count : slot);
 }
 
+static u16 level_of(const Surface *f, u16 plain, const u16 *beams, u8 step) {
+    u16 level = step ? _NGDynLightAddLevels(plain, beams[step]) : plain;
+    return f->brightest < 31 ? not_brighter(level, f->brightest) : level;
+}
+
 /* Returns 0 if there is no room for more colors in this frame */
 static u8 light_zone(Surface *f, const Walk *w, u8 row, u16 plain, u8 step) {
     /* The old ones are what the palette shows, or brighter */
     NGColor *out = take_palette((u8)(w->palette + w->slot));
     if (!out)
         return 0;
-    u16 level = step ? _NGDynLightAddLevels(plain, f->beams[step]) : plain;
-    if (f->brightest < 31)
-        level = not_brighter(level, f->brightest);
-    _NGDynLightShadePlace(w->colors, level, out);
+    _NGDynLightShadePlace(w->colors, level_of(f, plain, f->beams, step), out);
     f->levels[row][w->slot] = plain;
     f->steps[row][w->slot] = step;
     return 1;
@@ -1152,6 +1185,196 @@ static void light_surfaces(u16 allowed, u8 again) {
     g.surface_turn = turn;
 }
 
+/* === A switch === */
+
+/* Colors for the hidden bank do not pass lighting.h any more */
+static void adjust(u8 palette, NGColor *colors) {
+    if (_NGPalIsShadowed(palette))
+        NGLightingAdjustColors(colors + 1, colors + 1, NG_PAL_SIZE - 1);
+}
+
+/* Nothing of it is there */
+static void forget_ready(Surface *f) {
+    f->ready_first = f->first;
+    f->ready_last = (s16)(f->first - 1);
+    f->part_size = 0;
+}
+
+static u8 is_in_change(const Surface *f) {
+    return f->active && f->world == change.world && !f->paused && f->shown;
+}
+
+/* Which zones are the next ones. Returns 0 if there are none */
+static u8 find_part(Surface *f) {
+    if (f->part_size)
+        return 1;
+    if (f->ready_first > f->last + 1 || f->ready_last < f->first - 1)
+        forget_ready(f);
+    s16 right = (s16)(f->last - f->ready_last), left = (s16)(f->ready_first - f->first);
+    if (right <= 0 && left <= 0)
+        return 0;
+    f->part_size = (u8)NG_MIN(right > 0 ? right : left, SLICE);
+    f->part = (s16)(right > 0 ? f->ready_last + 1 : f->ready_first - f->part_size);
+    f->part_row = 0;
+    return 1;
+}
+
+/* The next zones of a surface for the hidden bank. Returns 0 if the queue is full */
+static u8 prepare_zones(Surface *f) {
+    const NGDynLightWorld *next = change.next;
+    const u8 row = f->part_row, count = f->part_size;
+    u16 levels[SLICE];
+    u8 steps[SLICE];
+    s16 x = middle_of(f, f->part), width = (s16)(f->zones.width_tiles << 4);
+    _NGDynLightPlainRow(next, x, f->y[row], width, count, levels);
+    _NGDynLightBeamRow(next, x, f->y[row], width, count, steps);
+    Walk w = walk_from(f, f->part, slot_of(f->part, f->count), row);
+    for (u8 i = 0; i < count; i++) {
+        u8 palette = (u8)(w.palette + w.slot);
+        NGColor *out = _NGPalQueueHidden(palette);
+        if (!out)
+            return 0;
+        _NGDynLightShadePlace(w.colors, level_of(f, levels[i], change.beams, steps[i]), out);
+        adjust(palette, out);
+        walk_on(&w, f);
+    }
+    if (++f->part_row < f->rows)
+        return 1;
+    /* Zones that are too far from these have lost their palettes to them */
+    if (f->part > f->ready_last) {
+        f->ready_last = (s16)(f->part + count - 1);
+        f->ready_first = (s16)NG_MAX(f->ready_first, f->ready_last - f->count + 1);
+    } else {
+        f->ready_first = f->part;
+        f->ready_last = (s16)NG_MIN(f->ready_last, f->part + f->count - 1);
+    }
+    f->part_size = 0;
+    return 1;
+}
+
+static u8 may_prepare(u16 cost, u16 allowed) {
+    return cost <= allowed || change.waits >= PREPARE_WAITS;
+}
+
+static u16 prepared(u16 allowed) {
+    change.waits = 0;
+    return less(allowed, time_passed());
+}
+
+/* As much as there is time and room for */
+static void prepare(u16 allowed) {
+    change.waits++;
+    time_passed();
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        Surface *f = &surfaces[i];
+        while (is_in_change(f) && find_part(f)) {
+            if (!g.room || !may_prepare((u16)(f->cost + 2), allowed) || !prepare_zones(f))
+                return;
+            g.room = (u8)less(g.room, SLICE);
+            allowed = prepared(allowed);
+        }
+    }
+    for (u8 i = 0; i < g.used; i++) {
+        Thing *t = &things[i];
+        s16 x, y;
+        u8 flip;
+        if (!t->active || t->is_ready || t->world != change.world || t->paused ||
+            !get_place(t, &x, &y, &flip))
+            continue;
+        NGColor *out = NULL;
+        if (g.room && may_prepare(t->cost, allowed))
+            out = _NGPalQueueHidden(t->palette);
+        if (!out)
+            return;
+        shade(t, change.next, x, y, flip, out);
+        adjust(t->palette, out);
+        t->is_ready = 1;
+        g.room--;
+        allowed = prepared(allowed);
+    }
+    change.waits = 0;
+}
+
+static void begin_change(void) {
+    if (ng_pal_banks == NG_PAL_COPIES_BACK)
+        return;
+    _NGPalUseBoth();
+    change.begins = 0;
+    change.waits = 0;
+    _NGDynLightBeamLevels(change.next, change.beams);
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++)
+        forget_ready(&surfaces[i]);
+    for (u8 i = 0; i < NG_LIT_MAX; i++)
+        things[i].is_ready = 0;
+}
+
+/* Copies of palettes need no time but that of the VBlank */
+static void copy_banks(void) {
+    if (change.begins)
+        begin_change();
+    if (ng_pal_banks != NG_PAL_COPIES && ng_pal_banks != NG_PAL_COPIES_BACK)
+        return;
+    u16 copies = (u16)(NGVramQFree() / COPY_COST);
+    if (!copies)
+        copies = 1; /* So that it ends in any case */
+    else if (copies > COPIES_MOST)
+        copies = COPIES_MOST;
+    _NGPalCopy((u8)copies);
+    NGVramQReserve((u16)(copies * COPY_COST));
+}
+
+void NGLitPrepare(NGDynLightWorld *world, const NGDynLightWorld *next) {
+    if (!world || !next)
+        return;
+    change.world = world;
+    change.next = next;
+    change.begins = 1;
+}
+
+/* The other bank has the new colors already. What this worked with was as old as they are, so
+ * all of it gets its light again, a little in every frame. One sees nothing of that */
+static void follow_change(Surface *f) {
+    for (u8 row = 0; row < NG_PICTURE_BANDS; row++) {
+        for (u8 i = 0; i < NG_TILEMAP_MAX_ZONES; i++)
+            f->levels[row][i] = NO_LEVEL;
+    }
+    f->beams_look = (u16)(f->world->beams_look - 1);
+    f->beams_version = (u16)(f->world->beams_version - 1);
+    f->version = f->world->version;
+    f->mark = mark_of_surface(f);
+    begin_again(f);
+}
+
+u8 NGLitSwitch(void) {
+    if (!change.world || change.begins || ng_pal_banks != NG_PAL_READY)
+        return 0;
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        if (is_in_change(&surfaces[i]) && find_part(&surfaces[i]))
+            return 0;
+    }
+    for (u8 i = 0; i < g.used; i++) {
+        const Thing *t = &things[i];
+        s16 x, y;
+        u8 flip;
+        if (t->active && !t->is_ready && t->world == change.world && !t->paused &&
+            get_place(t, &x, &y, &flip))
+            return 0;
+    }
+    _NGPalShowHidden();
+    const NGDynLightWorld *world = change.world;
+    *change.world = *change.next;
+    change.world = NULL;
+    for (u8 i = 0; i < g.used; i++) {
+        if (things[i].world == world)
+            things[i].is_lit = 0;
+    }
+    for (u8 i = 0; i < NG_LIT_SURFACES; i++) {
+        if (surfaces[i].active && surfaces[i].world == world)
+            follow_change(&surfaces[i]);
+    }
+    return 1;
+}
+
 /* === Every frame === */
 
 static void light_first(void) {
@@ -1181,6 +1404,7 @@ static void light_first(void) {
 }
 
 static void light_rest(void) {
+    copy_banks();
     if (!g.used && !g.surfaces) {
         g.last_lines = 0;
         return;
@@ -1230,6 +1454,8 @@ static void light_rest(void) {
         light_surfaces(less(spare, (u16)(g.lines - before)), 1);
         time_passed();
     }
+    if (change.world && !change.begins && ng_pal_banks == NG_PAL_READY)
+        prepare(less(spare, (u16)(g.lines - before)));
     g.last_lines = g.lines;
 }
 

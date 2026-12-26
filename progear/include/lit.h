@@ -210,6 +210,39 @@ void NGLitSetBudget(u8 least, u8 most);
  */
 void NGLitLightAll(void);
 
+/**
+ * Work out the colors of everything in another light, out of sight and in the time that frames
+ * have left, so that NGLitSwitch() can show all of them at once. For lamps that go out, lightning,
+ * or an explosion. Lights that just change spread over some frames, and that looks like a fade.
+ *
+ * @code
+ * static NGDynLightWorld dark;
+ * NGDynLightWorldInit(&dark, 4, 4, 8);
+ * NGLitPrepare(&hall, &dark);          // About a second before it happens
+ *
+ * // In every frame, once it is time
+ * if (is_time && NGLitSwitch())
+ *     is_time = 0;                     // Now hall has the lights of dark
+ * @endcode
+ *
+ * Both have to stay where they are until the switch. What moves in `next` meanwhile counts from the
+ * switch on. The colors wait in the second palette bank, so this does not go together with
+ * NGPalSetBank(), nor with raster.h.
+ *
+ * @param world The lights that shine now
+ * @param next  Those that will
+ */
+void NGLitPrepare(NGDynLightWorld *world, const NGDynLightWorld *next);
+
+/**
+ * Switch to the light that NGLitPrepare() has worked out: the world gets a copy of the other one,
+ * and the next picture shows everything in it.
+ *
+ * @return 0 if not everything in the picture is prepared yet. Then nothing happens, so ask again
+ *         in the next frame
+ */
+u8 NGLitSwitch(void);
+
 /** Lines that light took in the last frame. */
 u16 NGLitGetLines(void);
 /** @} */

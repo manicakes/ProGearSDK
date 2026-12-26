@@ -156,6 +156,10 @@ with up to four in reach that takes 10 to 40 lines.
 changed. Games register actors, tilemap floors and layers with `mode: lit` once and only move them
 and the lights. Beams (`NGDynLightSetBeams`) are kept apart from other light, so that a beam that
 moves does not make lit.c work out the rest again.
+`NGLitPrepare()` works out the light of another world into the palette bank that nobody sees, and
+`NGLitSwitch()` shows it in one picture (`_NGPalUseBoth()` in `ng_palette.h`). As long as both
+banks are in use, `ng_palette.c` writes everything to both, but palettes that are prepared only to
+the one that shows.
 Put new work that can wait behind the same clock instead of doing it in every frame;
 `_NGCameraZoom()` paces zooms that way.
 

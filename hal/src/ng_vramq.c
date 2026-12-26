@@ -177,8 +177,10 @@ static void upload(const u16 *src, u8 tiles) {
 }
 
 void NGVramQFlush(void) {
-    if (ng_vramq_head == ng_vramq_buffer && !sealed)
+    if (ng_vramq_head == ng_vramq_buffer && !sealed) {
+        NGVramQClear(); /* What was reserved in the VBlank is free again */
         return;
+    }
     u16 sr = NGInterruptDisable();
     _NGVramQUploadSealed();
     *ng_vramq_head = END;

@@ -318,6 +318,29 @@ NGColor *_NGPalQueueShown(u8 palette);
 /* The same for colors that stay in place until the flush. Returns 0 if full. */
 u8 _NGPalQueueShownFrom(u8 palette, const NGColor *colors);
 /** @endcond */
+
+/** @cond INTERNAL
+ * All colors of a scene can change from one picture to the next. The bank that nobody sees gets
+ * them first, palette by palette, in as many frames as that takes. Then a single write shows it.
+ * As long as both banks are in use, everything else that is written goes to both of them.
+ *
+ * _NGPalUseBoth()       The other bank gets copies of all palettes: NG_PAL_COPIES
+ * NG_PAL_READY          It has them. _NGPalQueueHidden() writes only there, and everything else
+ *                       that is written to such a palette only to the bank that shows
+ * _NGPalShowHidden()    The next picture shows it. Then bank 0 gets copies: NG_PAL_COPIES_BACK
+ * NG_PAL_ONE_BANK       Bank 0 is the one that shows again, and the only one
+ */
+typedef enum { NG_PAL_ONE_BANK, NG_PAL_COPIES, NG_PAL_READY, NG_PAL_COPIES_BACK } NGPalBanks;
+extern NGPalBanks ng_pal_banks;
+void _NGPalUseBoth(void);
+/* So many palettes find time in the next VBlank */
+void _NGPalCopy(u8 count);
+/* Where to put the colors for the hidden bank, NULL if the queue is full */
+NGColor *_NGPalQueueHidden(u8 palette);
+void _NGPalShowHidden(void);
+/* At once, and back to bank 0. Nothing may be sealed */
+void _NGPalUseOne(void);
+/** @endcond */
 /** @} */
 
 /** @name Hardware Palette Bank & Global Shadow */
@@ -327,6 +350,7 @@ u8 _NGPalQueueShownFrom(u8 palette, const NGColor *colors);
  * Select active hardware Palette RAM bank (0 or 1).
  * The NeoGeo has two independent 8KB Palette RAM banks (256 palettes each).
  * Switching banks is a single write and takes effect immediately (zero CPU copy).
+ * Not while NGLitPrepare() uses both.
  * @param bank 0 for default bank (REG_PALBANK0), non-zero for bank 1 (REG_PALBANK1)
  */
 void NGPalSetBank(u8 bank);

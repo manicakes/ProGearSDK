@@ -10,6 +10,7 @@
  */
 
 #include <ng_hardware.h>
+#include <ng_interrupt.h>
 #include <ng_palette.h>
 #include <ng_log.h>
 
@@ -17,6 +18,7 @@
 typedef struct {
     u16 set; /* Bit per color to write */
     u8 palette;
+    u8 banks;              /* A bit for each that gets it */
     const NGColor *source; /* Usually the array below */
     NGColor colors[NG_PAL_SIZE];
 } PalQueueEntry;
@@ -35,11 +37,31 @@ static u8 pal_queue_count;
 static u8 pal_backdrop_dirty;
 static NGColor pal_backdrop_pending;
 
+/* What else a VBlank does with the banks */
+typedef struct {
+    u8 both;   /* 0: nothing */
+    u8 shows;  /* The one that shows from now on */
+    u8 copies; /* So many palettes go from there to the other one */
+    u8 first;  /* The first of them */
+} BankWork;
+
+#define BANK_0    1
+#define BANK_1    2
+#define ALL_BANKS (BANK_0 | BANK_1)
+
+NGPalBanks ng_pal_banks;
+static BankWork pal_work;     /* With the next queue */
+static u8 pal_banks = BANK_0; /* That a write goes to */
+static u8 pal_shown;          /* The bank that the hardware shows, and that a program can reach */
+static u16 pal_copied;        /* So many palettes have their copy */
+static u8 pal_hidden[NG_PAL_COUNT / 8]; /* A bit for each with other colors in the hidden bank */
+
 /* A finished queue that waits for the VBlank interrupt, see ng_vramq.h */
 static PalQueueEntry *pal_other;
 static volatile u8 pal_sealed_count;
 static u8 pal_sealed_backdrop_dirty;
 static NGColor pal_sealed_backdrop;
+static BankWork pal_sealed_work;
 
 /* Palettes that NGPalAlloc() must not hand out, 32 to a word, the lowest first */
 #define PAL_WORDS (NG_PAL_COUNT / 32)
@@ -137,10 +159,46 @@ static inline void pal_copy32(volatile void *dst, const volatile void *src) {
 #endif
 }
 
+static u8 banks_of(u8 palette) {
+    if (ng_pal_banks == NG_PAL_READY && (pal_hidden[palette >> 3] & (1 << (palette & 7))))
+        return BANK_0;
+    return pal_banks;
+}
+
+static void select_bank(u8 bank) {
+    if (bank)
+        NG_REG_PALBANK1 = 0;
+    else
+        NG_REG_PALBANK0 = 0;
+}
+
+/* Writes that do not wait for VBlank. The other bank is on the screen for a moment */
+static void write_now(volatile u16 *to, const NGColor *from, u8 all, u8 banks) {
+    if (ng_pal_banks == NG_PAL_ONE_BANK) {
+        if (all)
+            pal_copy32(to, from);
+        else
+            *to = *from;
+        return;
+    }
+    u16 sr = NGInterruptDisable();
+    for (u8 i = 2; i; i--) {
+        u8 bank = (u8)(pal_shown ^ (i - 1)); /* The one that shows comes last */
+        select_bank(bank);
+        if (!(banks & (1 << bank)))
+            continue;
+        if (all)
+            pal_copy32(to, from);
+        else
+            *to = *from;
+    }
+    NGInterruptRestore(sr);
+}
+
 /* What VBlank has still to write to a palette, or NULL */
 static PalQueueEntry *find_sealed(u8 palette) {
     for (u8 i = pal_sealed_count; i-- > 0;) {
-        if (pal_other[i].palette == palette)
+        if (pal_other[i].palette == palette && (pal_other[i].banks & (1 << pal_shown)))
             return &pal_other[i];
     }
     return NULL;
@@ -174,7 +232,7 @@ static void write_color(u8 palette, u8 index, NGColor color) {
         if (entry)
             entry->colors[index] = color;
     }
-    *NGPalGetColorPtr(palette, index) = color;
+    write_now(NGPalGetColorPtr(palette, index), &color, 0, banks_of(palette));
 }
 
 void NGPalSetColor(u8 palette, u8 index, NGColor color) {
@@ -200,7 +258,7 @@ void NGPalSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
         if (entry)
             entry->set = 0;
     }
-    pal_copy32(NGPalGetPtr(palette), colors);
+    write_now(NGPalGetPtr(palette), colors, 1, banks_of(palette));
 }
 
 void NGPalBackup(u8 palette, NGColor buffer[NG_PAL_SIZE]) {
@@ -268,6 +326,7 @@ static PalQueueEntry *add_entry(u8 palette) {
     PalQueueEntry *entry = pal_queue_end++;
     pal_queue_count++;
     entry->palette = palette;
+    entry->banks = banks_of(palette);
     entry->set = ALL_COLORS;
     entry->source = entry->colors;
     return entry;
@@ -280,6 +339,7 @@ NGColor *NGPalQueueAlloc(u8 palette) {
         if (shadow)
             return shadow;
         pal_queue[where - 1].set = ALL_COLORS;
+        pal_queue[where - 1].banks = banks_of(palette);
         return pal_queue[where - 1].colors;
     }
     PalQueueEntry *entry = add_entry(palette);
@@ -341,8 +401,10 @@ static void forget_queue(void) {
     pal_backdrop_dirty = 0;
 }
 
-static void upload(const PalQueueEntry *entry, u8 count) {
+static void upload(const PalQueueEntry *entry, u8 count, u8 bank) {
     for (; count > 0; count--, entry++) {
+        if (!(entry->banks & bank))
+            continue;
         volatile u16 *pal = NGPalGetPtr(entry->palette);
         if (entry->set == ALL_COLORS) {
             pal_copy32(pal, entry->source);
@@ -355,12 +417,65 @@ static void upload(const PalQueueEntry *entry, u8 count) {
     }
 }
 
+static void copy_to_other_bank(u8 first, u8 count) {
+    NGColor colors[NG_PAL_SIZE];
+    for (volatile u16 *pal = NGPalGetPtr(first); count > 0; count--, pal += NG_PAL_SIZE) {
+        select_bank(pal_shown);
+        pal_copy32(colors, pal);
+        select_bank(!pal_shown);
+        pal_copy32(pal, colors);
+    }
+}
+
+static void upload_banks(const PalQueueEntry *entry, u8 count, const NGColor *backdrop,
+                         const BankWork *work) {
+    /* First, so that the queue has the last word */
+    copy_to_other_bank(work->first, work->copies);
+    for (u8 bank = 0; bank < 2; bank++) {
+        select_bank(bank);
+        upload(entry, count, (u8)(1 << bank));
+        if (backdrop)
+            NG_REG_BACKDROP = *backdrop;
+    }
+    select_bank(work->shows);
+    pal_shown = work->shows;
+}
+
+static void upload_frame(const PalQueueEntry *entry, u8 count, const NGColor *backdrop,
+                         const BankWork *work) {
+    if (work->both) {
+        upload_banks(entry, count, backdrop, work);
+        return;
+    }
+    upload(entry, count, BANK_0);
+    if (backdrop)
+        NG_REG_BACKDROP = *backdrop;
+}
+
+/* The next queue begins without copies, and bank 0 alone goes on once it has all of them */
+static void next_work(void) {
+    pal_work.copies = 0;
+    if (pal_copied < NG_PAL_COUNT)
+        return;
+    if (ng_pal_banks == NG_PAL_COPIES) {
+        ng_pal_banks = NG_PAL_READY;
+    } else if (ng_pal_banks == NG_PAL_COPIES_BACK) {
+        if (pal_work.shows) {
+            pal_work.shows = 0;
+        } else {
+            pal_work.both = 0;
+            pal_banks = BANK_0;
+            ng_pal_banks = NG_PAL_ONE_BANK;
+        }
+    }
+}
+
 void NGPalFlushVBlank(void) {
     _NGPalUploadSealed();
-    upload(pal_queue, pal_queue_count);
-    if (pal_backdrop_dirty)
-        NG_REG_BACKDROP = pal_backdrop_pending;
+    upload_frame(pal_queue, pal_queue_count, pal_backdrop_dirty ? &pal_backdrop_pending : NULL,
+                 &pal_work);
     forget_queue();
+    next_work();
 }
 
 void _NGPalSetSecond(void *memory) {
@@ -379,19 +494,85 @@ void _NGPalSeal(void) {
     }
     pal_sealed_backdrop_dirty = pal_backdrop_dirty;
     pal_sealed_backdrop = pal_backdrop_pending;
+    pal_sealed_work = pal_work;
     forget_queue();
     pal_queue = pal_other;
     pal_queue_end = pal_other;
     pal_other = full;
     pal_sealed_count = count;
+    next_work();
 }
 
 void _NGPalUploadSealed(void) {
-    upload(pal_other, pal_sealed_count);
+    upload_frame(pal_other, pal_sealed_count,
+                 pal_sealed_backdrop_dirty ? &pal_sealed_backdrop : NULL, &pal_sealed_work);
     pal_sealed_count = 0;
-    if (pal_sealed_backdrop_dirty)
-        NG_REG_BACKDROP = pal_sealed_backdrop;
     pal_sealed_backdrop_dirty = 0;
+    pal_sealed_work.both = 0;
+}
+
+/* === Two banks === */
+
+static void forget_hidden(void) {
+    for (u8 i = 0; i < NG_PAL_COUNT / 8; i++)
+        pal_hidden[i] = 0;
+}
+
+void _NGPalUseBoth(void) {
+    forget_hidden();
+    if (ng_pal_banks != NG_PAL_ONE_BANK)
+        return;
+    ng_pal_banks = NG_PAL_COPIES;
+    pal_banks = ALL_BANKS;
+    pal_work = (BankWork){.both = 1};
+    pal_copied = 0;
+}
+
+void _NGPalCopy(u8 count) {
+    if (ng_pal_banks == NG_PAL_ONE_BANK || pal_work.copies || pal_copied >= NG_PAL_COUNT)
+        return;
+    /* What was hidden shows with the next queue. Only then it can be copied */
+    if (pal_work.shows != pal_shown && ng_pal_banks == NG_PAL_COPIES_BACK)
+        return;
+    if (count > NG_PAL_COUNT - pal_copied)
+        count = (u8)(NG_PAL_COUNT - pal_copied);
+    pal_work.first = (u8)pal_copied;
+    pal_work.copies = count;
+    pal_copied = (u16)(pal_copied + count);
+}
+
+NGColor *_NGPalQueueHidden(u8 palette) {
+    PalQueueEntry *entry = ng_pal_banks == NG_PAL_READY ? add_entry(palette) : NULL;
+    if (!entry)
+        return NULL;
+    entry->banks = BANK_1;
+    pal_hidden[palette >> 3] |= (u8)(1 << (palette & 7));
+    return entry->colors;
+}
+
+void _NGPalShowHidden(void) {
+    if (ng_pal_banks != NG_PAL_READY)
+        return;
+    pal_work.shows = 1;
+    pal_copied = 0;
+    ng_pal_banks = NG_PAL_COPIES_BACK;
+}
+
+void _NGPalUseOne(void) {
+    if (ng_pal_banks == NG_PAL_ONE_BANK)
+        return;
+    if (pal_shown) {
+        for (u16 i = 0; i < NG_PAL_COUNT; i += 16) {
+            u16 sr = NGInterruptDisable();
+            copy_to_other_bank((u8)i, 16);
+            NGInterruptRestore(sr);
+        }
+    }
+    select_bank(0);
+    pal_shown = 0;
+    pal_work = (BankWork){0};
+    pal_banks = BANK_0;
+    ng_pal_banks = NG_PAL_ONE_BANK;
 }
 
 void NGPalQueueClear(void) {
@@ -464,7 +645,7 @@ void NGPalSetupGrayscale(u8 palette) {
 }
 
 void NGPalSetBackdrop(NGColor color) {
-    NG_REG_BACKDROP = color;
+    write_now(&NG_REG_BACKDROP, &color, 0, ALL_BANKS);
 }
 
 NGColor NGPalGetBackdrop(void) {
@@ -472,11 +653,7 @@ NGColor NGPalGetBackdrop(void) {
 }
 
 void NGPalSetBank(u8 bank) {
-    if (bank) {
-        NG_REG_PALBANK1 = 0;
-    } else {
-        NG_REG_PALBANK0 = 0;
-    }
+    select_bank(bank);
 }
 
 void NGPalSetShadow(u8 enabled) {

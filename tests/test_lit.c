@@ -56,13 +56,81 @@ u16 _NGEngineLinesToDeadline(u16 line) {
 u16 _NGEngineLinesLeft(u16 line) {
     return (u16)(NG_FRAME_LINES - line);
 }
-NGColor *NGPalQueueAlloc(u8 palette) {
+/* The bank that nobody sees. What goes to both of them gets there with the next frame */
+static NGColor hidden_colors[256][NG_PAL_SIZE];
+static u8 for_both[256], has_hidden[256];
+u8 ng_pal_where[256];
+static u16 copied;
+NGPalBanks ng_pal_banks;
+
+static NGColor *queue(NGColor *colors) {
     if (queued >= queue_room)
         return NULL;
     queued++;
-    times[palette]++;
     now += lit_cost;
-    return colors_of[palette];
+    return colors;
+}
+NGColor *NGPalQueueAlloc(u8 palette) {
+    NGColor *colors = queue(colors_of[palette]);
+    if (colors) {
+        times[palette]++;
+        for_both[palette] = !has_hidden[palette];
+    }
+    return colors;
+}
+NGColor *_NGPalQueueHidden(u8 palette) {
+    NGColor *colors = ng_pal_banks == NG_PAL_READY ? queue(hidden_colors[palette]) : NULL;
+    if (colors) {
+        has_hidden[palette] = 1;
+        for_both[palette] = 0;
+    }
+    return colors;
+}
+void NGLightingAdjustColors(NGColor *out, const NGColor *colors, u16 count) {
+    (void)out;
+    (void)colors;
+    (void)count;
+}
+void _NGPalUseBoth(void) {
+    memset(has_hidden, 0, sizeof(has_hidden));
+    if (ng_pal_banks != NG_PAL_ONE_BANK)
+        return;
+    ng_pal_banks = NG_PAL_COPIES;
+    copied = 0;
+}
+void _NGPalCopy(u8 count) {
+    for (; count && copied < 256; count--, copied++)
+        memcpy(hidden_colors[copied], colors_of[copied], sizeof(colors_of[0]));
+}
+static void swap_banks(void) {
+    static NGColor other[256][NG_PAL_SIZE];
+    memcpy(other, colors_of, sizeof(other));
+    memcpy(colors_of, hidden_colors, sizeof(other));
+    memcpy(hidden_colors, other, sizeof(other));
+}
+void _NGPalShowHidden(void) {
+    swap_banks();
+    memset(has_hidden, 0, sizeof(has_hidden));
+    ng_pal_banks = NG_PAL_COPIES_BACK;
+    copied = 0;
+}
+void _NGPalUseOne(void) {
+    ng_pal_banks = NG_PAL_ONE_BANK;
+}
+static void upload_banks(void) {
+    for (u16 i = 0; i < 256; i++) {
+        if (for_both[i])
+            memcpy(hidden_colors[i], colors_of[i], sizeof(colors_of[0]));
+        for_both[i] = 0;
+    }
+    if (copied < 256)
+        return;
+    if (ng_pal_banks == NG_PAL_COPIES) {
+        ng_pal_banks = NG_PAL_READY;
+    } else if (ng_pal_banks == NG_PAL_COPIES_BACK) {
+        swap_banks();
+        ng_pal_banks = NG_PAL_ONE_BANK;
+    }
 }
 void NGPalQueueSet(u8 palette, const NGColor colors[NG_PAL_SIZE]) {
     memcpy(colors_of[palette], colors, sizeof(colors_of[0]));
@@ -126,6 +194,7 @@ void _NGEngineWaitShown(void) {}
 static void frame(u16 before, u16 after) {
     now += NG_FRAME_LINES - now % NG_FRAME_LINES;
     queued = 0;
+    upload_banks();
     ng_vramq_head = ng_vramq_buffer;
     ng_vramq_limit = ng_vramq_buffer + NG_VRAMQ_WORDS;
     now += before;
@@ -833,6 +902,67 @@ static void test_all(void) {
     ASSERT_EQ(lit_in(20, 50, 0, 255), 0, "so nothing is left to do");
 }
 
+/* Nothing changes for the eye until all of it does, in one frame */
+static void test_switch(void) {
+    begin();
+    static NGDynLightWorld dark;
+    NGDynLightWorldInit(&dark, 2, 2, 4);
+    ASSERT_EQ(NGLitSwitch(), 0, "to nothing");
+    lit_cost = 7;
+    layer_view = (NGLayerView){.asset = &picture_asset};
+    NGLitCreatePicture(&world, 1);
+    for (u8 i = 0; i < 12; i++)
+        NGLitSetPos(thing(&world, &stone, (u8)(1 + i)), (s16)(100 + i * 10), 50);
+    NGDynLightSetPoint(&world, 0, 160, 100, 40, 20, 12, 4, 180);
+    NGLitLightAll();
+    for (u8 round = 0; round < 4; round++) {
+        static NGColor before[256][NG_PAL_SIZE];
+        memcpy(before, colors_of, sizeof(before));
+        const NGColor thing_in_light = before[5][1];
+        NGLitPrepare(&world, &dark);
+        u16 wait = 0;
+        for (; wait < 300 && !NGLitSwitch(); wait++) {
+            ASSERT_EQ(memcmp(before, colors_of, sizeof(before)), 0, "nobody sees that");
+            frame(150, 20);
+        }
+        ASSERT_EQ(wait > 5 && wait < 300, 1, "it takes some time");
+        ASSERT_EQ(world.amb_b, dark.amb_b, "the other light");
+        ASSERT_EQ(wrong_places(), 0, "the picture, all at once");
+        NGColor expect[NG_PAL_SIZE];
+        for (u8 i = 0; i < 12; i++) {
+            NGDynLightComputePalette(&dark, &stone, (s16)(100 + i * 10), 50, expect);
+            ASSERT_EQ(colors_of[1 + i][1], expect[1], "a thing");
+        }
+        ASSERT_EQ(colors_of[5][1] != thing_in_light, 1, "it is another light");
+        ASSERT_EQ(NGLitSwitch(), 0, "only once");
+        /* The next one may be wanted before the copies are back */
+        memcpy(before, colors_of, sizeof(before));
+        for (u8 i = 0; i < (round & 1 ? 3 : 60); i++) {
+            frame(50, 20);
+            ASSERT_EQ(memcmp(before, colors_of, sizeof(before)), 0, "it stays like that");
+        }
+        NGDynLightSetAmbient(&dark, (u8)(round * 5), 6, (u8)(9 + round));
+    }
+
+    /* The camera goes on meanwhile, and one lamp flickers */
+    NGLitPrepare(&world, &dark);
+    u16 wait = 0;
+    for (; wait < 300 && !NGLitSwitch(); wait++) {
+        camera_x = (s16)(camera_x + 3);
+        NGDynLightSetPoint(&world, 0, 160, 100, 40, (u8)(10 + (wait & 7)), 12, 4, 180);
+        frame(50, 20);
+    }
+    ASSERT_EQ(wait < 300, 1, "it gets there");
+    ASSERT_EQ(wrong_places(), 0, "with what came into the picture");
+
+    /* A new scene forgets it */
+    NGLitPrepare(&world, &dark);
+    frame(50, 20);
+    begin();
+    ASSERT_EQ(ng_pal_banks, NG_PAL_ONE_BANK, "one bank again");
+    ASSERT_EQ(NGLitSwitch(), 0, "nothing is prepared");
+}
+
 /* A floor whose light changes all the time leaves enough for things, and the other way around */
 static void test_share(void) {
     begin();
@@ -872,6 +1002,7 @@ int main(void) {
     test_picture();
     test_beams_share();
     test_all();
+    test_switch();
     if (g_failures) {
         fprintf(stderr, "test_lit: %d failure(s)\n", g_failures);
         return 1;

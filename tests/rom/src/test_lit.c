@@ -393,6 +393,87 @@ static void test_picture(void) {
     NGCameraSetPos(0, 0);
 }
 
+/* Late frames of these. The checks between them take longer than a frame */
+static u16 late_in(u16 frames) {
+    rt_frames(1);
+    u32 before = NGGetLagCount();
+    rt_frames(frames);
+    return (u16)(NGGetLagCount() - before);
+}
+
+/* Reads the bank that shows, so this sees what is on the screen */
+static void test_switch(void) {
+    rt_case("lamps go out in one picture");
+    rt_reset();
+    NGLevelLoad(NGLEVEL_CELLAR);
+    static NGDynLightWorld lamps, dark;
+    NGDynLightWorldInit(&lamps, 6, 6, 9);
+    NGDynLightSetPoint(&lamps, 0, 200, 60, 40, 24, 18, 10, 180);
+    NGDynLightWorldInit(&dark, 2, 2, 5);
+    NGDynLightSetPoint(&dark, 1, 40, 60, 40, 4, 10, 12, 120);
+    NGParallaxHandle wall = NGParallaxCreate(&NGVisualAsset_wall, 0, 0, FIX(0.5), 0);
+    NGParallaxAddToScene(wall, 40, 16, 2);
+    NGLitCreatePicture(&lamps, wall);
+    palettes = NGPalAlloc(THINGS);
+    for (u8 i = 0; i < THINGS; i++)
+        NGLitSetPos(NGLitCreate(&lamps, &stone, (u8)(palettes + i)), (s16)(20 + i * 38), 90);
+    u8 plain = NGPalAlloc(1);
+    NGPalSetColor(plain, 1, NG_RGB(3, 14, 20));
+    rt_frames(8);
+    NGLitLightAll();
+    RT_CHECK_EQ(wrong_places(&lamps, 0, 40, 16), 0);
+    /* lighting.h looks after what is on the screen, and shows it in its own way */
+    RT_CHECK(_NGPalIsShadowed(NGVisualAsset_wall.zones->palette));
+
+    static const NGDynLightBeams pass = {
+        .every = 256, .width = 90, .edge = 15, .lean = 4, .bottom = 512, .r = 18, .g = 11, .b = 3};
+    u16 late = 0;
+    for (u8 round = 0; round < 4; round++) {
+        const NGDynLightWorld old = lamps;
+        if (round & 1)
+            NGDynLightSetBeams(&lamps, &pass);
+        NGLitPrepare(&lamps, &dark);
+        u16 wait = 0;
+        rt_frames(1);
+        u32 before = NGGetLagCount();
+        for (; wait < 200 && (wait < 100 || !NGLitSwitch()); wait++) {
+            /* The old light goes on until then, and nothing of it may stay */
+            if (round & 1)
+                NGDynLightMoveBeams(&lamps, (s16)(-wait * 8));
+            else
+                NGDynLightSetPoint(&lamps, 2, 160, 60, 40, (u8)(wait & 15), 9, 9, 200);
+            rt_frames(1);
+            /* Colors that change on the way count in both banks */
+            NGPalSetColor(plain, 2, (NGColor)(wait + 1));
+            NGPalQueueColor(plain, 3, (NGColor)(wait + 1));
+        }
+        late = (u16)(late + NGGetLagCount() - before);
+        RT_CHECK(wait < 200);
+        rt_frames(1); /* Uploads it */
+        RT_CHECK_EQ(wrong_places(&lamps, 0, 40, 16), 0);
+        world = dark;
+        for (u8 i = 0; i < THINGS; i++)
+            RT_CHECK(is_lit_at((u8)(palettes + i), (s16)(20 + i * 38), 90, 0));
+        RT_CHECK_EQ(shown(plain, 1), NG_RGB(3, 14, 20));
+        RT_CHECK_EQ(shown(plain, 2), wait);
+        RT_CHECK_EQ(shown(plain, 3), wait);
+        dark = old;
+        late = (u16)(late + late_in(round & 1 ? 2 : 40)); /* Also before the copies are back */
+        RT_CHECK_EQ(wrong_places(&lamps, 0, 40, 16), 0);
+        RT_CHECK_EQ(shown(plain, 3), wait);
+    }
+    RT_CHECK_EQ(late, 0);
+
+    rt_case("a scene that ends on the way");
+    NGLitPrepare(&lamps, &dark);
+    rt_frames(4);
+    rt_reset();
+    RT_CHECK_EQ(NGLitSwitch(), 0);
+    RT_CHECK_EQ(shown(plain, 1), NG_RGB(3, 14, 20));
+    NGPalSetBank(0);
+    RT_CHECK_EQ(shown(plain, 1), NG_RGB(3, 14, 20));
+}
+
 static void test_speed(void) {
     rt_case("speed");
     NGColor pal[NG_PAL_SIZE];
@@ -437,6 +518,7 @@ int main(void) {
     test_time();
     test_floor();
     test_picture();
+    test_switch();
     test_speed();
     rt_done();
 }

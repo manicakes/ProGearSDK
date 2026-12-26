@@ -114,6 +114,14 @@ static void test_limits(void) {
     }
     RT_CHECK_EQ(bad, 0);
 
+    rt_case("what was reserved is free again after each frame");
+    NGVramQFlush();
+    const u16 all = NGVramQFree();
+    NGVramQReserve(300);
+    RT_CHECK_EQ(NGVramQFree(), all - 300);
+    NGVramQFlush(); /* Nothing to upload */
+    RT_CHECK_EQ(NGVramQFree(), all);
+
     rt_case("tile blocks take their share of the time");
     static u32 map[32];
     NGVramQTileBlock block = {
