@@ -18,8 +18,9 @@ make clean    # Clean build artifacts
 
 ## Running in MAME
 
-`make mame` needs your NeoGeo BIOS file, `neogeo.zip`. Put it in `bios/` at the top
-of the SDK, or name its directory:
+`make mame` works without a NeoGeo BIOS file: the SDK has a small system ROM of its own.
+To use the official one, put `neogeo.zip` in `bios/` at the top of the SDK, or name its
+directory:
 
 ```bash
 make mame NEOGEO_BIOS_PATH=~/roms

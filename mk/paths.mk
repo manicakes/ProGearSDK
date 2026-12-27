@@ -10,6 +10,13 @@ HAL_LINKER_SCRIPT = $(HAL_PATH)/rom/link.ld
 HAL_SFIX = $(HAL_PATH)/rom/sfix.bin
 HAL_Z80_DRIVER = $(HAL_PATH)/z80/driver.s
 
+# A directory with a neogeo.zip that needs no official file. `sdk-bios` builds it
+HAL_BIOS = $(HAL_PATH)/build/bios
+
+.PHONY: sdk-bios
+sdk-bios:
+	+@$(MAKE) --no-print-directory -C $(HAL_PATH) bios
+
 # P-ROM banks share one address window, so their sections overlap on purpose.
 # link.ld checks each bank's size itself.
 NG_LDFLAGS = -T$(HAL_LINKER_SCRIPT) -nostdlib -Wl,--gc-sections \

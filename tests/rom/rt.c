@@ -125,6 +125,13 @@ void rt_frames(u16 count) {
     }
 }
 
+void rt_press(char button) {
+    char command[] = "@press ?\n";
+    command[7] = button;
+    rt_print(command);
+    rt_frames(8);
+}
+
 void rt_reset(void) {
     NGSceneReset();
     NGCameraInit();

@@ -5,18 +5,18 @@
  */
 
 /* The cartridge header and everything done together with the system ROM. The game
- * gives control back several times, and bios.s starts it again each time. */
+ * gives control back several times, and hal/bios/bios.s starts it again each time. */
 
 #include "rt.h"
 
 /* See bios.s */
-#define STUB_INPUT      (*(vu8 *)0x10FFEC)
-#define STUB_RETURNS    (*(vu8 *)0x10FFED)
+#define RETURNS         (*(vu8 *)0x10FFED)
 #define SYSTEM_IO_CALLS (*(vu16 *)0x10FFF8)
 #define USER_MODE       (*(vu8 *)0x10FDAF)
-#define COIN            0x01
-#define START_P1        0x02
-#define START_P2        0x04
+
+#define COIN     'N'
+#define START_P1 'S'
+#define START_P2 'T'
 
 #define HEADER_LONG(address) (*(const vu32 *)(address))
 #define HEADER_WORD(address) (*(const vu16 *)(address))
@@ -35,11 +35,6 @@ void NGSaveDefaults(void) {
     defaults_calls++;
     save.score = 50000;
     save.name[0] = 'A';
-}
-
-static void input(u8 what) {
-    STUB_INPUT = what;
-    rt_frames(2);
 }
 
 static void test_variables(void) {
@@ -106,8 +101,8 @@ static void test_system(void) {
 static void test_no_arcade(void) {
     rt_case("a game that knows nothing of coins is left alone");
     RT_CHECK_EQ(USER_MODE, NG_ARCADE_GAME);
-    input(COIN);
-    input(START_P1);
+    rt_press(COIN);
+    rt_press(START_P1);
     RT_CHECK_EQ(NGArcadeGetStarted(), 0);
     RT_CHECK_EQ(NGArcadeGetCredits(0), 1);
 }
@@ -149,7 +144,7 @@ int main(void) {
     NGEngineInit();
     test_variables();
 
-    switch (STUB_RETURNS) {
+    switch (RETURNS) {
         case 1:
             rt_case("new save data has its defaults");
             RT_CHECK_EQ(defaults_calls, 0); /* They were set by the start before */
@@ -172,10 +167,10 @@ int main(void) {
 
             NGArcadeSetMode(NG_ARCADE_DEMO);
             NGArcadeAcceptStart(NG_ARCADE_P1);
-            input(START_P2); /* Not wanted */
+            rt_press(START_P2); /* Not wanted */
             RT_CHECK_EQ(NGArcadeGetStarted(), 0);
             RT_CHECK_EQ(NGArcadeGetCredits(0), 1);
-            input(START_P1);
+            rt_press(START_P1);
             RT_CHECK_EQ(NGArcadeGetStarted(), NG_ARCADE_P1);
             RT_CHECK_EQ(NGArcadeGetStarted(), 0);
             RT_CHECK_EQ(NGArcadeGetCredits(0), 0);
@@ -183,18 +178,28 @@ int main(void) {
 
             rt_case("coins during the game, and a continue");
             RT_CHECK_EQ(NGArcadeGetCoins(), 0);
-            input(COIN);
-            input(COIN);
+            rt_press(COIN);
+            rt_press(COIN);
             RT_CHECK_EQ(NGArcadeGetCoins(), 2);
             RT_CHECK_EQ(NGArcadeGetCoins(), 0);
-            input(START_P1); /* Plays already */
+            rt_press(START_P1); /* Plays already */
             RT_CHECK_EQ(NGArcadeGetStarted(), 0);
             NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE);
-            input(START_P1);
+            rt_press(START_P1);
             RT_CHECK_EQ(NGArcadeGetStarted(), NG_ARCADE_P1);
             RT_CHECK_EQ(NGArcadeGetCredits(0), 1);
             RT_CHECK_EQ(NGBiosUseCredit(), 1);
             RT_CHECK_EQ(NGBiosUseCredit(), 0);
+
+            rt_case("credits are counted in tens and ones");
+            for (u8 i = 0; i < 10; i++)
+                rt_press(COIN);
+            RT_CHECK_EQ(NGArcadeGetCredits(0), 10);
+            RT_CHECK_EQ(NGBiosUseCredit(), 1);
+            RT_CHECK_EQ(NGArcadeGetCredits(0), 9);
+            while (NGBiosUseCredit()) {}
+            RT_CHECK_EQ(NGArcadeGetCredits(0), 0);
+            NGArcadeGetCoins();
             NGArcadeEnd();
 
         case 3:
@@ -203,7 +208,7 @@ int main(void) {
                 NGArcadeSetMode(NG_ARCADE_DEMO);
                 save.games = 2;
                 NGSaveCommit();
-                input(COIN);
+                rt_press(COIN);
                 RT_CHECK(0); /* The system ROM starts the game again */
             }
             RT_CHECK_EQ(save.games, 2);
@@ -216,11 +221,24 @@ int main(void) {
             __asm__ volatile("jmp 0xC00444.l" : : : "memory");
             __builtin_unreachable();
 
-        default:
+        case 4:
             rt_case("damaged data is replaced by the defaults");
             RT_CHECK_EQ(defaults_calls, 1);
             RT_CHECK_EQ(save.score, 50000);
             RT_CHECK_EQ(save.games, 0);
+            save.score = 80000;
+            return 0;
+
+        case 5: /* Off and on again */
+            NGInterruptDisable();
+            __asm__ volatile("jmp 0xC00402.l" : : : "memory");
+            __builtin_unreachable();
+
+        default:
+            rt_case("save data is still there the next time");
+            RT_CHECK_EQ(RETURNS, 0);
+            RT_CHECK_EQ(defaults_calls, 0);
+            RT_CHECK_EQ(save.score, 80000);
             rt_done();
     }
 }

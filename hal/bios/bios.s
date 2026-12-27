@@ -1,17 +1,19 @@
-| Stub NeoGeo system ROM for automated tests
+| A small NeoGeo system ROM
 |
-| Does what a cartridge depends on: clears memory, maps the cartridge's vectors
-| and fix tiles, and jumps to its USER entry with the requests of an arcade
-| system. It keeps the cartridge's save data in backup RAM, handles credits and
-| memory card saves, and like the real one it saves no registers. Between two
-| runs of the game it spoils the work RAM. It is written from public
+| For everybody who has no neogeo.zip, and for the ROM tests. It does what a
+| cartridge depends on: clears memory, maps the cartridge's vectors and fix tiles,
+| and jumps to its USER entry with the requests of an arcade system. It takes coins,
+| calls the game when somebody presses start, keeps the game's save data in backup
+| RAM, and saves to a memory card. Like the real one it saves no registers, and
+| between two runs of the game it spoils the work RAM. It is written from public
 | documentation and contains no SNK code.
 |
-| There are no real coins or cards: a test writes to STUB_INPUT, and the "card" is
-| a part of the backup RAM.
+| What it does not have: a logo, menus, more than one cartridge, sound of its own, a
+| clock that runs. The memory card is a part of the backup RAM. A game that works
+| here still has to be tried with the official system ROM.
 |
-| Any 68000 fault stores a register dump and the marker 0xDEAD, which rt.lua
-| turns into a CRASH report.
+| Any 68000 fault stores a register dump and the marker 0xDEAD, which the scripts of
+| the tests turn into a CRASH report.
 
     .equ    WATCHDOG,       0x300001
     .equ    BIOS_VBL_FLAG,  0x10FD80
@@ -25,11 +27,16 @@
     .equ    DUMP_ADDRESS,   0x10FFF0
     .equ    DUMP_MARK,      0x10FFF4
     .equ    SYSTEM_IO_CALLS, 0x10FFF8
-    .equ    STUB_INPUT,     0x10FFEC    | Test: bit 0 coin, 1 start P1, 2 start P2
-    .equ    STUB_RETURNS,   0x10FFED    | Number of SYSTEM_RETURN calls
+    .equ    COINS_HELD,     0x10FFEC    | Coin switches in the frame before
+    .equ    RETURNS,        0x10FFED    | For tests: number of SYSTEM_RETURN calls
+
+    .equ    STATUS_A,       0x320001    | Bits 0 and 1: coins. 0 is pressed
+    .equ    STATUS_B,       0x380000    | Bit 0: start of player 1, 2: of player 2
 
     .equ    BIOS_GAME_DIP,  0x10FD84
     .equ    BIOS_USER_MODE, 0x10FDAF
+    .equ    BIOS_START_HELD, 0x10FDAC   | Like STATUS_B, but 1 is pressed
+    .equ    BIOS_START_NEW, 0x10FDAD
     .equ    BIOS_CREDIT_DEC, 0x10FDB0
     .equ    BIOS_START_FLAG, 0x10FDB4
     .equ    BIOS_PLAYER_MOD, 0x10FDB6
@@ -42,12 +49,14 @@
 
     .equ    SRAM_LOCK,      0x3A000D
     .equ    SRAM_UNLOCK,    0x3A001D
-    .equ    CREDITS,        0xD00034
+    .equ    CREDITS,        0xD00034    | BCD
     .equ    GAME_BLOCK,     0xD00320
+    .equ    BLOCK_OWNER,    0xD00310    | Whose it is: "PG", number and size
     .equ    CARD_FORMATTED, 0xD0C000    | 0xCA2D
     .equ    CARD_SAVES,     0xD08000    | 0x400 each: 0xCA2D, data
 
-    .equ    HEADER_BLOCK,   0x10E       | Cartridge header
+    .equ    HEADER_NGH,     0x108       | Cartridge header
+    .equ    HEADER_BLOCK,   0x10E
     .equ    HEADER_SIZE,    0x112
     .equ    HEADER_DIPS,    0x11E
     .equ    USER,           0x122
@@ -111,6 +120,8 @@ reset:
     move.b  %d0, 0x3A001F           | Palette bank 0
     move.w  #0, 0x3C0006            | Timer off
     move.w  #7, 0x3C000C            | Acknowledge all interrupts
+    move.b  %d0, 0x380065           | Coin slots open. They are shut without this
+    move.b  %d0, 0x380067
 
     move.w  #0, 0x3C0000            | Clear VRAM
     move.w  #1, 0x3C0004
@@ -139,8 +150,17 @@ reset:
     move.b  %d0, (%a1)+
     dbf     %d1, 5b
 
-    clr.b   BIOS_USER_REQ           | Set up new save data
     lea     STACK, %sp
+    lea     BLOCK_OWNER, %a0        | Save data of this game from the last time?
+    cmp.w   #0x5047, (%a0)+
+    bne.s   6f
+    move.w  HEADER_NGH.l, %d0
+    cmp.w   (%a0)+, %d0
+    bne.s   6f
+    move.w  HEADER_SIZE.l, %d0
+    cmp.w   (%a0), %d0
+    beq.s   begin
+6:  clr.b   BIOS_USER_REQ           | No: the game has to set up new data
     jmp     USER.l
 
 system_int1:
@@ -150,21 +170,20 @@ system_int1:
 
 | The game gives control back: keep its data, and start it again
 system_return:
-    addq.b  #1, STUB_RETURNS
+    addq.b  #1, RETURNS
+    bsr.s   keep_block
+begin:
     moveq   #2, %d7                 | Attract mode
     tst.b   CREDITS
-    beq.s   restart
-    moveq   #3, %d7                 | Title
-restart:
+    beq.s   start_game
+title:
+    moveq   #3, %d7
+start_game:
     move.w  #0x2700, %sr
     lea     STACK, %sp
     move.b  %d0, WATCHDOG
 
-    move.l  HEADER_BLOCK.l, %a0
-    lea     GAME_BLOCK, %a1
-    bsr.s   copy_block
-
-    lea     0x100000, %a0           | Nothing else in work RAM survives
+    lea     0x100000, %a0           | Nothing in work RAM survives
     move.w  #0x3CBF, %d1
 1:  move.l  #0xA5A5A5A5, (%a0)+
     move.b  %d0, WATCHDOG
@@ -178,6 +197,16 @@ restart:
     move.b  %d7, BIOS_USER_REQ
     jmp     USER.l
 
+keep_block:                         | Save data to backup RAM, and whose it is
+    move.w  #0x2700, %sr
+    move.b  %d0, SRAM_UNLOCK
+    lea     BLOCK_OWNER, %a1
+    move.w  #0x5047, (%a1)+
+    move.w  HEADER_NGH.l, (%a1)+
+    move.w  HEADER_SIZE.l, (%a1)
+    move.l  HEADER_BLOCK.l, %a0
+    lea     GAME_BLOCK, %a1
+
 copy_block:                         | From %a0 to %a1
     move.w  HEADER_SIZE.l, %d1
     move.b  %d0, SRAM_UNLOCK
@@ -189,23 +218,46 @@ copy_block:                         | From %a0 to %a1
 
 system_io:
     addq.w  #1, SYSTEM_IO_CALLS
-    move.b  STUB_INPUT, %d7
-    clr.b   STUB_INPUT
 
-    btst    #0, %d7
+    move.b  STATUS_A, %d0           | Coins that fall in this frame
+    not.b   %d0
+    and.b   #3, %d0
+    move.b  COINS_HELD, %d1
+    move.b  %d0, COINS_HELD
+    not.b   %d1
+    and.b   %d1, %d0
     beq.s   1f
+    move.b  CREDITS, %d0
+    cmp.b   #0x99, %d0
+    beq.s   0f
+    moveq   #1, %d1
+    move    #0, %ccr
+    abcd    %d1, %d0
     move.b  %d0, SRAM_UNLOCK
-    addq.b  #1, CREDITS
+    move.b  %d0, CREDITS
     move.b  %d0, SRAM_LOCK
-    jsr     COIN_SOUND.l
+0:  jsr     COIN_SOUND.l
     cmp.b   #1, BIOS_USER_MODE
     bne.s   1f
     jsr     DEMO_END.l
-    moveq   #3, %d7
-    bra     restart
+    bsr     keep_block
+    bra     title
 1:
-    lsr.b   #1, %d7                 | Players who press start,
-    moveq   #0, %d6
+    move.b  STATUS_B, %d0           | Start buttons that go down in this frame
+    not.b   %d0
+    and.b   #5, %d0
+    move.b  BIOS_START_HELD, %d1
+    move.b  %d0, BIOS_START_HELD
+    not.b   %d1
+    and.b   %d1, %d0
+    move.b  %d0, BIOS_START_NEW
+    moveq   #1, %d7                 | One bit for each player
+    and.b   %d0, %d7
+    lsr.b   #1, %d0
+    or.b    %d0, %d7
+    and.b   #3, %d7
+
+    moveq   #0, %d6                 | Players who press start,
     lea     BIOS_PLAYER_MOD, %a5
 2:  btst    %d6, %d7
     beq.s   3f
@@ -222,14 +274,14 @@ system_io:
     beq     trash
     move.b  %d7, BIOS_START_FLAG
     jsr     PLAYER_START.l
-    move.b  %d0, SRAM_UNLOCK
     btst    #0, BIOS_START_FLAG
     beq.s   5f
-    subq.b  #1, CREDITS
+    moveq   #1, %d0
+    bsr.s   take_credits
 5:  btst    #1, BIOS_START_FLAG
-    beq.s   6f
-    subq.b  #1, CREDITS
-6:  move.b  %d0, SRAM_LOCK
+    beq.s   trash
+    moveq   #1, %d0
+    bsr.s   take_credits
 
 trash:                              | No routine preserves registers
     movem.l 1f(%pc), %d0-%d7/%a0-%a6
@@ -237,6 +289,18 @@ trash:                              | No routine preserves registers
 1:  .rept   15
     .long   0xDEADBEEF
     .endr
+
+take_credits:                       | As many as %d0 says, in BCD, or all
+    move.b  CREDITS, %d1
+    cmp.b   %d0, %d1
+    bhs.s   1f
+    move.b  %d1, %d0
+1:  move    #0, %ccr
+    sbcd    %d0, %d1
+    move.b  %d0, SRAM_UNLOCK
+    move.b  %d1, CREDITS
+    move.b  %d0, SRAM_LOCK
+    rts
 
 credit_check:
     move.b  CREDITS, %d0
@@ -247,9 +311,7 @@ credit_check:
 
 credit_down:
     move.b  BIOS_CREDIT_DEC, %d0
-    move.b  %d0, SRAM_UNLOCK
-    sub.b   %d0, CREDITS
-    move.b  %d0, SRAM_LOCK
+    bsr.s   take_credits
     bra     trash
 
 read_calendar:

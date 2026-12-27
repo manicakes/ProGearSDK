@@ -17,8 +17,8 @@ make mame     # Build and run in MAME
 make check    # Check formatting, and lint
 ```
 
-`make mame` needs your NeoGeo BIOS file, `neogeo.zip`. Put it in `bios/` at the top of the
-SDK, or name its directory with `NEOGEO_BIOS_PATH`.
+`make mame` uses your NeoGeo BIOS file, `neogeo.zip`, if it is in `bios/` at the top of the SDK or
+in the directory named by `NEOGEO_BIOS_PATH`. Without one it runs with the SDK's own.
 
 ## Controls
 

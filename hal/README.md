@@ -310,6 +310,12 @@ access for test tools.
 With `NG_DEBUG=1`, `NG_LOG()` and `NG_ASSERT()` from the Core library work, and errors
 lead to a crash screen. See [Core](../core/).
 
+### The System ROM
+
+A cartridge does not run alone: the console starts in its system ROM (BIOS), which calls the game and
+takes care of coins, start buttons, saves and memory cards. `bios/bios.s` is a small one for MAME. Games
+use it by themselves when there is no `neogeo.zip`, see `mk/game.mk`. `make bios` builds it.
+
 ## Memory Map
 
 | Address | Size | Description |

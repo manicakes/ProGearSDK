@@ -1,7 +1,7 @@
 # ROM tests: cartridges that check the SDK on an emulated console
 #
-# Every src/test_*.c becomes its own cartridge and runs in headless MAME with a
-# stub BIOS, so no copyrighted ROM is needed. The demos are then run as smoke
+# Every src/test_*.c becomes its own cartridge and runs in headless MAME with the
+# system ROM in hal/bios, so no official file is needed. The demos are then run as smoke
 # tests: they must survive scripted input without a 68000 fault.
 #
 #   make             Run everything (use -j to run cartridges in parallel)
@@ -14,9 +14,8 @@ SDK_PATH = ../../progear
 include $(SDK_PATH)/progear.mk
 
 BUILD = build
-BIOS = $(BUILD)/bios/neogeo.zip
 TESTS = $(patsubst src/%.c,%,$(sort $(wildcard src/test_*.c)))
-RUN = python3 run.py --bios $(BUILD)/bios
+RUN = python3 run.py --bios $(HAL_BIOS)
 
 .DEFAULT_GOAL := all
 .PHONY: all clean smoke format format-check $(TESTS) smoke-template smoke-hal smoke-tidebreaker smoke-showcase
@@ -30,33 +29,27 @@ CART = $(MAKE) --no-print-directory -f cart.mk
 $(BUILD)/gen/progear_assets.h: progear
 	+@$(CART) assets GAME_NAME=assets
 
-$(TESTS): check-toolchain progear $(BIOS) $(BUILD)/gen/progear_assets.h
+$(TESTS): check-toolchain progear sdk-bios $(BUILD)/gen/progear_assets.h
 	+@$(CART) cart GAME_NAME=$@ >$(BUILD)/$@.log 2>&1 || { cat $(BUILD)/$@.log; exit 1; }
 	@$(RUN) --cart $(BUILD)/$@/mame $@
-
-$(BIOS): bios/bios.s bios/mkbios.py
-	@mkdir -p $(BUILD)/bios
-	$(AS) -m68000 $< -o $(BUILD)/bios/bios.o
-	$(OBJCOPY) -O binary -j .text $(BUILD)/bios/bios.o $(BUILD)/bios/bios.bin
-	python3 bios/mkbios.py $(BUILD)/bios/bios.bin $@
 
 # === Demos ===
 DEMOS = ../../demos
 
 smoke: smoke-template smoke-hal smoke-tidebreaker smoke-showcase
 
-smoke-template: progear $(BIOS)
+smoke-template: progear sdk-bios
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/template mame-files
 	@$(RUN) --cart $(DEMOS)/template/build/mame --smoke 300 --press 60:R,120:J template
 
-smoke-hal: progear $(BIOS)
+smoke-hal: progear sdk-bios
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/hal-template mame-files
 	@$(RUN) --cart $(DEMOS)/hal-template/build/mame --smoke 300 --press 60:A haltemplate
 
 # Coin, start, skip the dialog, shoot and jump. Then the fight with the boss from the menu
 TIDEBREAKER_KEYS = 60:N,100:S,150:S,190:A,200:B,230:R,260:A,280:C,300:B,310:B,400:S,425:J,440:J,455:J,475:A,600:A,620:A,640:B,650:A,700:C,760:A,780:B,790:A,900:D
 
-smoke-tidebreaker: progear $(BIOS)
+smoke-tidebreaker: progear sdk-bios
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/tidebreaker mame-files
 	@$(RUN) --cart $(DEMOS)/tidebreaker/build/mame --smoke 1100 --press $(TIDEBREAKER_KEYS) tidebreaker
 
@@ -70,8 +63,8 @@ smoke-showcase: $(SCENE_RUNS)
 showcase-cart: progear
 	+@$(MAKE) --no-print-directory -C $(DEMOS)/showcase mame-files
 
-$(SCENE_RUNS): scene-%: showcase-cart $(BIOS)
-	@python3 showcase.py $* --bios $(BUILD)/bios --cart $(DEMOS)/showcase/build/mame
+$(SCENE_RUNS): scene-%: showcase-cart sdk-bios
+	@python3 showcase.py $* --bios $(HAL_BIOS) --cart $(DEMOS)/showcase/build/mame
 
 clean:
 	rm -rf $(BUILD)

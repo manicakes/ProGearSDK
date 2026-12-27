@@ -2,12 +2,12 @@
 """
 run.py - Run a cartridge in headless MAME and report its test results
 
-The cartridge directory comes from `neo_cart.py mame`. The BIOS is the stub from
-mkbios.py, so no copyrighted ROM is needed.
+The cartridge directory comes from `neo_cart.py mame`. The system ROM is the one from
+hal/bios, so no official file is needed.
 
 Usage:
-    run.py --cart build/test_actor/mame --bios build/bios test_actor
-    run.py --cart ../../demos/showcase/build/mame --bios build/bios \\
+    run.py --cart build/test_actor/mame --bios ../../hal/build/bios test_actor
+    run.py --cart ../../demos/showcase/build/mame --bios ../../hal/build/bios \\
            --smoke 600 --press 60:J,80:A showcase
 """
 

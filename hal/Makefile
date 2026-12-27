@@ -1,7 +1,7 @@
 # NeoGeo HAL (Hardware Abstraction Layer)
 #
 # Builds libneogeo.a and the startup object crt0.o. Depends on Core headers.
-# Targets: all, clean, format, format-check, lint, check
+# Targets: all, bios, clean, format, format-check, lint, check
 
 LIB_NAME = HAL
 LIBRARY = build/libneogeo.a
@@ -39,3 +39,18 @@ include ../mk/lib.mk
 $(CRT0): startup/crt0.s | $(BUILD_DIR)
 	$(call say,AS,$<)
 	$(Q)$(AS) $(NG_ASFLAGS) $< -o $@
+
+# The system ROM of the SDK, for MAME
+PYTHON ?= python3
+BIOS = build/bios/neogeo.zip
+
+.PHONY: bios
+bios: $(BIOS)
+	@:
+
+$(BIOS): bios/bios.s bios/mkbios.py | check-toolchain
+	@mkdir -p $(@D)
+	$(call say,BIOS,$@)
+	$(Q)$(AS) $(NG_ASFLAGS) $< -o $(@D)/bios.o
+	$(Q)$(OBJCOPY) -O binary -j .text $(@D)/bios.o $(@D)/bios.bin
+	$(Q)$(PYTHON) bios/mkbios.py $(@D)/bios.bin $@

@@ -20,6 +20,7 @@ nvram/
 *.swp
 *~
 
-# neogeo bios
+# The official system ROM. hal/bios/ is the source of the SDK's own
 bios/
-!tests/rom/bios/
+!hal/bios/
+neogeo.zip

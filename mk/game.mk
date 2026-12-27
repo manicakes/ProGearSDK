@@ -15,9 +15,11 @@
 #   NEO_NGH       The game's number, 4 digits. Save data in arcade cabinets and on
 #                 memory cards belongs to this number, so give each game its own
 #   NEO_NAME, NEO_MANU, NEO_YEAR   Title, publisher and year
-#   MAME, MAME_FLAGS, NEOGEO_BIOS_PATH      How `make mame` runs
+#   MAME, MAME_FLAGS   How `make mame` runs
+#   NEOGEO_BIOS_PATH   Where your neogeo.zip is (default bios/ in the SDK). If there is
+#                      none, `make mame` takes the system ROM of the SDK, hal/bios
 #
-# Targets: all, assets, neo, romzip, mame, mame-files, format, format-check, lint, clean
+# Targets: all, assets, neo, romzip, mame, mame-files, sdk-bios, format, format-check, lint, clean
 
 GAME_NAME ?= $(error GAME_NAME must be defined before including game.mk)
 GAME_SOURCES ?= $(sort $(shell find src -name '*.c'))
@@ -178,13 +180,22 @@ $(ROM_BASE).zip: $(ROMS) $(TOOLS_PATH)/neo_cart.py
 	$(call say,ROM,$@)
 	$(Q)$(NEO_CART) zip $(ROM_ARGS) --ngh $(NEO_NGH) -o $@
 
+# The official system ROM, if it is there. Asked by the shell, because the path can have
+# spaces, and without the ~ that some shells leave in it
+OWN_BIOS = $(patsubst ~/%,$(HOME)/%,$(NEOGEO_BIOS_PATH))
+HAS_OWN_BIOS = $(shell cd "$(OWN_BIOS)" 2>/dev/null && ls -d neogeo.zip neogeo.7z neogeo 2>/dev/null)
+
 # MAME loads the game as a software-list cartridge, which has no size limits
-# beyond the hardware's own. It needs a neogeo.zip BIOS in NEOGEO_BIOS_PATH.
+# beyond the hardware's own. The two system ROMs leave different things in the
+# backup RAM, so that of the SDK gets files of its own.
 MAME_DIR = $(BUILD_DIR)/mame
 mame-files: $(MAME_DIR)/hash/neogeo.xml
-mame: all mame-files
+mame: all mame-files sdk-bios
+	@$(if $(HAS_OWN_BIOS),:,echo "No neogeo.zip in $(OWN_BIOS): this runs with the system ROM of the SDK." \
+		&& echo "MAME says that its ROMs are incorrect. Press any key there.")
 	$(MAME) neogeo $(GAME_NAME) -hashpath $(MAME_DIR)/hash \
-		-rompath "$(MAME_DIR)/roms;$(NEOGEO_BIOS_PATH)" \
+		-rompath "$(MAME_DIR)/roms;$(if $(HAS_OWN_BIOS),$(OWN_BIOS),$(HAL_BIOS))" \
+		$(if $(HAS_OWN_BIOS),,-nvram_directory $(MAME_DIR)/nvram) \
 		$(if $(filter 1,$(NG_DEBUG)),-autoboot_delay 0 -autoboot_script $(TOOLS_PATH)/log.lua) \
 		$(MAME_FLAGS)
 $(MAME_DIR)/hash/neogeo.xml: $(ROMS) $(TOOLS_PATH)/neo_cart.py

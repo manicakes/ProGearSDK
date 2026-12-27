@@ -144,8 +144,10 @@ assets are stored column by column so that VBlank can copy them from ROM.
 
 `crt0.s` has the cartridge header and the entry points for the system ROM.
 `SYSTEM_IO` runs once per frame, after the VRAM upload, and calls `PLAYER_START` and
-`COIN_SOUND`. `tests/rom/bios/bios.s` is a stub of the system ROM that behaves like
-an arcade board; extend it when a test needs more of the real one.
+`COIN_SOUND`. `hal/bios/bios.s` is a small system ROM that behaves like an arcade board.
+`make mame` uses it if there is no `neogeo.zip` in `NEOGEO_BIOS_PATH`, and the ROM tests
+always do; extend it when a test needs more of the real one. `rt_press()` presses a button of
+the emulated machine from inside a test.
 
 ### Dynamic Light
 
@@ -195,6 +197,7 @@ ProGearSDK/
 ├── hal/                  # Hardware Abstraction Layer
 │   ├── include/          # HAL public headers (ng_*.h)
 │   ├── src/              # HAL implementation
+│   ├── bios/             # Small system ROM for MAME
 │   └── build/            # Output: libneogeo.a
 ├── progear/              # Game Engine
 │   ├── include/          # ProGear public headers

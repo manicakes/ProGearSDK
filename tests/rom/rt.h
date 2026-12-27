@@ -64,6 +64,11 @@ u16 rt_ym(u8 bank, u8 reg);
 /** Run whole engine frames. */
 void rt_frames(u16 count);
 
+/** Press a button of the emulated machine for a moment: the letters of `run.py
+ * --press`, such as A, S for start, T for the start of player 2, and N for a coin.
+ * Runs a few engine frames. */
+void rt_press(char button);
+
 /** Reset scene, camera and lighting between cases. */
 void rt_reset(void);
 

@@ -69,6 +69,11 @@ local function command(text)
         watched = nil
         return
     end
+    local button = text:match("^@press (%a)$")
+    if button then
+        press_button(button)
+        return
+    end
     local awaited = text:match("^@expect (.+)$")
     if awaited then
         expect = awaited
@@ -155,20 +160,20 @@ taps.ym_ask = mem:install_write_tap(0x0FFFF6, 0x0FFFF7, "ym_ask", function(_, da
 end)
 
 local inputs = {}
-if press then
-    local buttons = { A = "P1 A", B = "P1 B", C = "P1 C", D = "P1 D",
-                      U = "P1 Up", J = "P1 Down", L = "P1 Left", R = "P1 Right",
-                      S = "1 Player Start", N = "Coin 1" }
-    local function field(name)
-        for _, port in pairs(machine.ioport.ports) do
-            if port.fields[name] then return port.fields[name] end
+local buttons = { A = "P1 A", B = "P1 B", C = "P1 C", D = "P1 D",
+                  U = "P1 Up", J = "P1 Down", L = "P1 Left", R = "P1 Right",
+                  S = "1 Player Start", T = "2 Players Start", N = "Coin 1" }
+local function add_input(at, key)
+    for _, port in pairs(machine.ioport.ports) do
+        if port.fields[buttons[key]] then
+            inputs[#inputs + 1] = { at = at, field = port.fields[buttons[key]] }
+            return
         end
-        error("no input field " .. name)
     end
-    for at, key in press:gmatch("(%d+):(%a)") do
-        inputs[#inputs + 1] = { at = tonumber(at), field = field(buttons[key]) }
-    end
+    error("no input field for " .. key)
 end
+function press_button(key) add_input(frame + 1, key) end
+for at, key in (press or ""):gmatch("(%d+):(%a)") do add_input(tonumber(at), key) end
 
 emu.register_frame_done(function()
     frame = frame + 1
@@ -180,7 +185,7 @@ emu.register_frame_done(function()
         expect_frames = expect_frames - 1
         if expect_frames == 0 then finish(failed and "fail" or "pass") end
     end
-    -- The stub BIOS leaves a register dump behind when the 68000 faults
+    -- The system ROM leaves a register dump behind when the 68000 faults
     if mem:read_u16(0x10FFF4) == 0xDEAD then
         out(string.format("CRASH pc=%06X address=%06X frame=%d", mem:read_u32(0x10FFE0),
             mem:read_u32(0x10FFF0), frame))

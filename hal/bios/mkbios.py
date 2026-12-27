@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-mkbios.py - Pack the stub system ROM into a neogeo.zip that MAME accepts
+mkbios.py - Pack the system ROM of the SDK into a neogeo.zip that MAME accepts
 
 Every file is generated: the 68000 program from bios.s, a silent Z80 program, a
-blank fix font and a computed sprite-shrink table. MAME prints checksum warnings
-for them, which are expected.
+blank fix font and a computed sprite-shrink table. MAME sees that they are not the
+official ones. It says so, and in a window it waits for a key then.
 """
 
 import sys

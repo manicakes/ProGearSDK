@@ -113,9 +113,14 @@ cd demos/tidebreaker   # Or showcase, with a scene for every feature
 make mame              # Build and run in MAME emulator
 ```
 
-`make mame` needs a NeoGeo BIOS (`neogeo.zip`) in `bios/` at the top of this
-repository, or in the directory named by `NEOGEO_BIOS_PATH`. The ROM tests use a
-stub BIOS built from source and need no BIOS file.
+If you have the official NeoGeo BIOS (`neogeo.zip`), put it in `bios/` at the top of this
+repository, or name its directory with `NEOGEO_BIOS_PATH`. Without it, `make mame` runs with the
+SDK's own system ROM, which is built from source. MAME then says that some ROMs are incorrect:
+press any key. A coin is 5 on the keyboard, and start is 1.
+
+The SDK's own takes coins and keeps save data, and all ROM tests run on it. It has no logo, no
+menus and no clock that runs, see [`hal/bios/bios.s`](hal/bios/bios.s). Try a game with the
+official BIOS too before you release it.
 
 ## Project Structure
 
@@ -129,6 +134,7 @@ ProGearSDK/
 │   ├── src/          # HAL implementation
 │   ├── startup/      # 68000 startup code (crt0.s)
 │   ├── z80/          # Z80 audio driver
+│   ├── bios/         # A small system ROM, for MAME without neogeo.zip
 │   └── rom/          # ROM support files (linker script, sfix)
 ├── progear/          # Game Engine SDK
 │   ├── include/      # SDK headers
