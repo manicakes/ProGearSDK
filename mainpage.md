@@ -210,7 +210,7 @@ settings, from hit boxes to pictures with hundreds of colors.
 
 | Resource | Limit |
 |----------|-------|
-| Screen | 320×224 pixels |
+| Screen | 320×224 pixels. TVs cut off the edges: 272×208 are safe, see `NG_SAFE_LEFT` |
 | Sprites | 381 total, 96 per scanline |
 | Fix layer | 40×32 tiles |
 | Palettes | 256 × 16 colors |

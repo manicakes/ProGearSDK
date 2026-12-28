@@ -23,7 +23,6 @@
 #define STACK_TOP   0x10F300u
 #define ROM_SIZE    0x100000u
 #define MAX_CALLERS 8
-#define COLUMN      1
 
 /* Set by the code below: which vector, and D0-D7, A0-A7 */
 u16 ng_crash_vector;
@@ -60,7 +59,7 @@ static const char *const names[12] = {
 static u8 row;
 
 static void print(const char *text) {
-    NGTextPrint(NGFixLayoutXY(COLUMN, row++), 0, text);
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, row++), 0, text);
 }
 
 /* Whatever the game was doing: black, no shadow, and palette 0 as text needs it */

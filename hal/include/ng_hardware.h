@@ -39,6 +39,30 @@
 #define SCREEN_HEIGHT 224 /**< Screen height in pixels */
 /** @} */
 
+/**
+ * @name Overscan
+ * A TV with a picture tube cuts off the edges of the picture, and no two of them do it alike.
+ * About 5% on each side are usual. The 320 pixels fill a line of the TV and more, so the left and
+ * right lose the most. Of its 240 lines the NeoGeo uses only 224, so that little is missing at the
+ * top and bottom.
+ *
+ * - The background fills the whole screen. Others see all of it.
+ * - What has to be read belongs into the safe area: text, gauges, portraits. ng_fix.h has it in
+ *   tiles.
+ * - Decoration at the edge has to reach further into the picture than NG_OVERSCAN_X.
+ *
+ * `make mame TV=1` shows a game as on such a TV.
+ * @{
+ */
+#define NG_OVERSCAN_X 16 /**< So many pixels are usually missing at the left, and at the right */
+#define NG_OVERSCAN_Y 4  /**< The same at the top, and at the bottom */
+
+#define NG_SAFE_LEFT   24                                /**< First column of the safe area */
+#define NG_SAFE_TOP    8                                 /**< First line of the safe area */
+#define NG_SAFE_WIDTH  (SCREEN_WIDTH - 2 * NG_SAFE_LEFT) /**< Width of the safe area: 272 */
+#define NG_SAFE_HEIGHT (SCREEN_HEIGHT - 2 * NG_SAFE_TOP) /**< Height of the safe area: 208 */
+/** @} */
+
 /** @name Hardware Registers */
 /** @{ */
 

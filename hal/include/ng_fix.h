@@ -14,7 +14,7 @@
  * @section fixlayout Screen Layout
  * - Total: 40x32 tiles (640x512 virtual)
  * - Visible: 40x28 tiles (320x224 pixels)
- * - Safe area: 38x25 tiles (accounts for CRT overscan)
+ * - Safe area: 34x26 tiles that TVs do not cut off, see "Overscan" in ng_hardware.h
  */
 
 #ifndef NG_FIX_H
@@ -42,10 +42,15 @@
 #define NG_FIX_VISIBLE_LEFT   0  /**< First visible column (inclusive) */
 #define NG_FIX_VISIBLE_RIGHT  39 /**< Last visible column (inclusive) */
 
-#define NG_FIX_SAFE_TOP    3  /**< Safe area top row (inclusive) */
-#define NG_FIX_SAFE_BOTTOM 28 /**< Safe area bottom row (inclusive) */
-#define NG_FIX_SAFE_LEFT   1  /**< Safe area left column (inclusive) */
-#define NG_FIX_SAFE_RIGHT  38 /**< Safe area right column (inclusive) */
+#define NG_FIX_SAFE_WIDTH  (NG_SAFE_WIDTH / 8)  /**< Safe area width in tiles: 34 */
+#define NG_FIX_SAFE_HEIGHT (NG_SAFE_HEIGHT / 8) /**< Safe area height in tiles: 26 */
+#define NG_FIX_SAFE_LEFT   (NG_SAFE_LEFT / 8)   /**< Safe area left column (inclusive): 3 */
+/** Safe area right column (inclusive): 36 */
+#define NG_FIX_SAFE_RIGHT (NG_FIX_SAFE_LEFT + NG_FIX_SAFE_WIDTH - 1)
+/** Safe area top row (inclusive): 3 */
+#define NG_FIX_SAFE_TOP (NG_FIX_VISIBLE_TOP + NG_SAFE_TOP / 8)
+/** Safe area bottom row (inclusive): 28 */
+#define NG_FIX_SAFE_BOTTOM (NG_FIX_SAFE_TOP + NG_FIX_SAFE_HEIGHT - 1)
 
 #define NG_FIX_COLOR_TEXT   1 /**< Main text color index */
 #define NG_FIX_COLOR_SHADOW 2 /**< Shadow/outline color index */
@@ -68,7 +73,7 @@ typedef enum {
     NG_ALIGN_BOTTOM = 2  /**< Align to bottom edge */
 } NGFixVAlign;
 
-/** Layout descriptor for text positioning */
+/** Layout descriptor for text positioning. The edges are those of the safe area */
 typedef struct {
     u8 h_align;  /**< Horizontal alignment */
     u8 v_align;  /**< Vertical alignment */
@@ -96,7 +101,7 @@ NGFixLayout NGFixLayoutOffset(NGFixHAlign h, NGFixVAlign v, s8 offset_x, s8 offs
 
 /**
  * Create layout for exact position.
- * @param x Column (0-39)
+ * @param x Column (0-39); TVs show those from NG_FIX_SAFE_LEFT to NG_FIX_SAFE_RIGHT
  * @param y Row (0-31); the first one on screen is NG_FIX_VISIBLE_TOP
  * @return Layout descriptor
  */

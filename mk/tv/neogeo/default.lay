@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<!-- `make mame TV=1`: the picture as on a TV that cuts off the edges, and the safe area. The
+     numbers are those of ng_hardware.h -->
+<mamelayout version="2">
+    <element name="hidden"><rect><color red="0.04" green="0.04" blue="0.05" /></rect></element>
+    <element name="line"><rect><color red="0.2" green="1.0" blue="0.4" /></rect></element>
+    <group name="tv">
+        <screen index="0"><bounds x="0" y="0" width="320" height="224" /></screen>
+        <element ref="hidden"><bounds x="0" y="0" width="16" height="224" /></element>
+        <element ref="hidden"><bounds x="304" y="0" width="16" height="224" /></element>
+        <element ref="hidden"><bounds x="0" y="0" width="320" height="4" /></element>
+        <element ref="hidden"><bounds x="0" y="220" width="320" height="4" /></element>
+    </group>
+    <view name="TV"><group ref="tv" /></view>
+    <view name="TV with the safe area">
+        <group ref="tv" />
+        <element ref="line"><bounds x="23" y="7" width="274" height="1" /></element>
+        <element ref="line"><bounds x="23" y="216" width="274" height="1" /></element>
+        <element ref="line"><bounds x="23" y="7" width="1" height="210" /></element>
+        <element ref="line"><bounds x="296" y="7" width="1" height="210" /></element>
+    </view>
+</mamelayout>

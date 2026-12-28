@@ -118,6 +118,9 @@ repository, or name its directory with `NEOGEO_BIOS_PATH`. Without it, `make mam
 SDK's own system ROM, which is built from source. MAME then says that some ROMs are incorrect:
 press any key. A coin is 5 on the keyboard, and start is 1.
 
+Real TVs cut off the edges of the picture. `make mame TV=1` hides what is usually missing, see
+`ng_hardware.h` in the [HAL README](hal/README.md).
+
 The SDK's own takes coins and keeps save data, and all ROM tests run on it. It has no logo, no
 menus and no clock that runs, see [`hal/bios/bios.s`](hal/bios/bios.s). Try a game with the
 official BIOS too before you release it.
@@ -182,7 +185,7 @@ pip install -r requirements.txt
 | Component | Specification |
 |-----------|---------------|
 | CPU | Motorola 68000 @ 12 MHz (no FPU) |
-| Resolution | 320x224 pixels |
+| Resolution | 320x224 pixels, of which a TV shows the inner 272x208 for sure |
 | Sprites | 381 total, 96 per scanline |
 | Palettes | 256 palettes × 16 colors |
 

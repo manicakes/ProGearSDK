@@ -234,6 +234,8 @@ It cannot check numbers. When a change makes something faster or slower, look fo
 ## Hardware Constraints
 
 - 320x224 resolution, 381 sprites (96 per scanline)
+- TVs cut off the edges: text, gauges and portraits belong into the safe area (from `NG_FIX_SAFE_LEFT`
+  in tiles, `NG_SAFE_LEFT` in pixels), the background fills everything. `make mame TV=1` shows what is left
 - 256 palettes of 16 colors each
 - Fix layer: 40x32 tiles for text/HUD (always on top)
 - Scene Y-axis limited to 512 pixels due to hardware

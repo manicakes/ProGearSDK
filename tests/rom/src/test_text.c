@@ -87,6 +87,58 @@ static void test_layer(void) {
     NGFixClearAll();
 }
 
+/* Is the fix layer empty but for the safe area? */
+static u8 is_safe(void) {
+    for (u8 x = 0; x < NG_FIX_WIDTH; x++) {
+        for (u8 y = NG_FIX_VISIBLE_TOP; y <= NG_FIX_VISIBLE_BOTTOM; y++) {
+            u8 inside = x >= NG_FIX_SAFE_LEFT && x <= NG_FIX_SAFE_RIGHT && y >= NG_FIX_SAFE_TOP &&
+                        y <= NG_FIX_SAFE_BOTTOM;
+            u16 tile = rt_vram_read((u16)(NG_FIX_VRAM + (x << 5) + y)) & 0xFFF;
+            if (!inside && tile && tile != (NGTextGetFont() + ' '))
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static void test_safe_area(void) {
+    rt_case("the safe area is 24 pixels from the sides, and 8 from the top and bottom");
+    RT_CHECK_EQ(NG_FIX_SAFE_LEFT, 3);
+    RT_CHECK_EQ(NG_FIX_SAFE_RIGHT, 36);
+    RT_CHECK_EQ(NG_FIX_SAFE_TOP, 3);
+    RT_CHECK_EQ(NG_FIX_SAFE_BOTTOM, 28);
+
+    rt_case("text is aligned to its edges");
+    NGFixClearAll();
+    NGTextPrint(NGFixLayoutAlign(NG_ALIGN_LEFT, NG_ALIGN_TOP), 0, "ABC");
+    NGTextPrint(NGFixLayoutAlign(NG_ALIGN_RIGHT, NG_ALIGN_BOTTOM), 0, "XYZ");
+    NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "MID!");
+    RT_CHECK(same(row_text(3, 3, 3), "ABC"));
+    RT_CHECK(same(row_text(34, 28, 3), "XYZ"));
+    RT_CHECK(same(row_text(18, 3, 4), "MID!"));
+    RT_CHECK(is_safe());
+
+    rt_case("a menu stays inside, wherever it should be");
+    rt_reset();
+    NGMenuHandle menu = NGMenuCreateFix(&ng_arena_state, 10);
+    NGMenuSetTitle(menu, "WIDE");
+    NGMenuAddItem(menu, "AN ITEM THAT IS AS LONG AS IT CAN");
+    NGMenuAddItem(menu, "SHORT");
+    NGEngineSetActiveMenu(menu);
+    NGMenuShow(menu);
+    static const s16 places[4][2] = {{0, 0}, {300, 0}, {0, 220}, {300, 220}};
+    for (u8 i = 0; i < 4; i++) {
+        NGMenuSetPosition(menu, places[i][0], places[i][1]);
+        for (u8 n = 0; n < 4; n++) {
+            NGMenuUpdate(menu);
+            rt_frames(1);
+        }
+        RT_CHECK(is_safe());
+    }
+    NGEngineSetActiveMenu(NULL);
+    NGFixClearAll();
+}
+
 /* Row of the menu cursor, or 0 */
 static u8 cursor_row(void) {
     for (u8 y = 2; y < 30; y++) {

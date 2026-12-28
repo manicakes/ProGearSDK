@@ -15,7 +15,8 @@
 #   NEO_NGH       The game's number, 4 digits. Save data in arcade cabinets and on
 #                 memory cards belongs to this number, so give each game its own
 #   NEO_NAME, NEO_MANU, NEO_YEAR   Title, publisher and year
-#   MAME, MAME_FLAGS   How `make mame` runs
+#   MAME, MAME_FLAGS   How `make mame` runs. With TV=1 it hides what a TV cuts off, and the
+#                      menu (Tab, Video Options) has a view with the safe area
 #   NEOGEO_BIOS_PATH   Where your neogeo.zip is (default bios/ in the SDK). If there is
 #                      none, `make mame` takes the system ROM of the SDK, hal/bios
 #
@@ -197,6 +198,7 @@ mame: all mame-files sdk-bios
 		-rompath "$(MAME_DIR)/roms;$(if $(HAS_OWN_BIOS),$(OWN_BIOS),$(HAL_BIOS))" \
 		$(if $(HAS_OWN_BIOS),,-nvram_directory $(MAME_DIR)/nvram) \
 		$(if $(filter 1,$(NG_DEBUG)),-autoboot_delay 0 -autoboot_script $(TOOLS_PATH)/log.lua) \
+		$(if $(filter 1,$(TV)),-artpath $(SDK_ROOT)/mk/tv -view TV) \
 		$(MAME_FLAGS)
 $(MAME_DIR)/hash/neogeo.xml: $(ROMS) $(TOOLS_PATH)/neo_cart.py
 	$(call say,MAME,$@)

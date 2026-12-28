@@ -93,6 +93,19 @@ NG_VRAM_WRITE_FAST(value);
 The video chip needs time after each VRAM access. These macros keep the distances
 that SNK prescribes.
 
+A TV with a picture tube cuts off the edges of the picture, usually `NG_OVERSCAN_X` (16) pixels at
+the left and at the right, and `NG_OVERSCAN_Y` (4) at the top and at the bottom. Fill the whole
+screen with the background, and place what has to be read inside of the safe area:
+
+```c
+NG_SAFE_LEFT, NG_SAFE_TOP, NG_SAFE_WIDTH, NG_SAFE_HEIGHT    // In pixels: 272x208 from 24, 8
+NG_FIX_SAFE_LEFT, NG_FIX_SAFE_RIGHT, NG_FIX_SAFE_WIDTH      // In tiles of the fix layer: 34x26
+NG_FIX_SAFE_TOP, NG_FIX_SAFE_BOTTOM, NG_FIX_SAFE_HEIGHT
+```
+
+`NGFixLayoutAlign()` and the menus of the engine keep to it. `make mame TV=1` shows a game as on
+such a TV, and MAME's menu (Tab, Video Options) has a second view with the safe area.
+
 ### ng_vramq.h - VRAM Command Queue
 
 A program that writes to VRAM while the picture is drawn slows itself down and tears
@@ -177,6 +190,7 @@ The fix layer is a 40x32 tile layer that renders above all sprites, perfect for 
 // Print text
 NGTextPrint(NGFixLayoutXY(x, y), palette, "Hello World")
 NGTextPrintf(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), palette, "Score: %d", score)
+NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, NG_FIX_SAFE_TOP), palette, "1P")
 
 // Clear regions
 NGFixClear(x, y, width, height)

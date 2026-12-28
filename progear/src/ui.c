@@ -179,12 +179,12 @@ static void draw_menu_text(NGMenu *menu) {
     if (menu->fix_mode) {
         /* Zero-sprite Fix-layer panel: border + padded interior + '>' cursor */
         u8 box_w = (u8)(content_w + 6); /* border + space + '>' + space + text + space + border */
-        if (box_w > (NG_FIX_SAFE_RIGHT - NG_FIX_SAFE_LEFT + 1)) {
-            box_w = (u8)(NG_FIX_SAFE_RIGHT - NG_FIX_SAFE_LEFT + 1);
+        if (box_w > NG_FIX_SAFE_WIDTH) {
+            box_w = NG_FIX_SAFE_WIDTH;
         }
         u8 box_h = (u8)(menu->item_count + (menu->title ? 5 : 3));
-        if (box_h > (NG_FIX_SAFE_BOTTOM - NG_FIX_SAFE_TOP + 1)) {
-            box_h = (u8)(NG_FIX_SAFE_BOTTOM - NG_FIX_SAFE_TOP + 1);
+        if (box_h > NG_FIX_SAFE_HEIGHT) {
+            box_h = NG_FIX_SAFE_HEIGHT;
         }
 
         s16 bx = (s16)(menu->viewport_x / 8);
@@ -193,10 +193,10 @@ static void draw_menu_text(NGMenu *menu) {
             bx = NG_FIX_SAFE_LEFT;
         if (by < NG_FIX_SAFE_TOP)
             by = NG_FIX_SAFE_TOP;
-        if (bx + box_w > NG_FIX_WIDTH)
-            bx = (s16)(NG_FIX_WIDTH - box_w);
-        if (by + box_h > NG_FIX_VISIBLE_BOTTOM + 1)
-            by = (s16)(NG_FIX_VISIBLE_BOTTOM + 1 - box_h);
+        if (bx + box_w > NG_FIX_SAFE_RIGHT + 1)
+            bx = (s16)(NG_FIX_SAFE_RIGHT + 1 - box_w);
+        if (by + box_h > NG_FIX_SAFE_BOTTOM + 1)
+            by = (s16)(NG_FIX_SAFE_BOTTOM + 1 - box_h);
 
         /* Clear old footprint if box size or position moved */
         if (menu->drawn_w > 0 && (menu->drawn_x != (u8)bx || menu->drawn_y != (u8)by ||
@@ -370,7 +370,7 @@ NGMenuHandle NGMenuCreate(NGArena *arena, const NGVisualAsset *panel_asset,
             return 0;
         }
         NGActorSetScreenSpace(menu->cursor_actor, 1);
-        menu->viewport_x = (s16)((320 - panel_asset->width_pixels) / 2);
+        menu->viewport_x = (s16)((SCREEN_WIDTH - panel_asset->width_pixels) / 2);
         menu->panel_pal = panel_asset->palette;
         menu->cursor_pal = cursor_asset->palette;
     } else {

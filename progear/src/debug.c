@@ -437,9 +437,9 @@ void NGDebugDrawHUD(u8 row) {
 
     u16 font_base = NGTextGetFont();
     u16 length = (u16)(p - buf);
-    if (length > NG_FIX_WIDTH - 1)
-        length = NG_FIX_WIDTH - 1;
-    u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (1 << 5) + row), 32, length);
+    if (length > NG_FIX_SAFE_WIDTH)
+        length = NG_FIX_SAFE_WIDTH;
+    u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (NG_FIX_SAFE_LEFT << 5) + row), 32, length);
     for (u16 i = 0; i < length; i++)
         out[i] = (u16)(font_base + (u8)buf[i]);
 }
@@ -481,7 +481,7 @@ void NGDebugDrawProfile(u8 row) {
         p = fmt_u16_3(p, z->shown_longest);
 
         u16 length = (u16)(p - buf);
-        u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (1 << 5) + row), 32, length);
+        u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (NG_FIX_SAFE_LEFT << 5) + row), 32, length);
         for (u16 c = 0; c < length; c++)
             out[c] = (u16)(font_base + (u8)buf[c]);
         row++;
