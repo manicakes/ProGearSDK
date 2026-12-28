@@ -103,6 +103,12 @@ static inline NGColor pack_diff_rgb(u16 dr, u16 dg, u16 db, const NGDynLightBuck
 }
 #endif
 
+/* The tables end at 63, and the ways for a single light do not look. `row` is what it adds to a
+ * color at each angle, the most at the end */
+static inline u8 has_room(const u8 *row, u16 ambient) {
+    return row[31] + ambient < 64;
+}
+
 /* Pre-split NeoGeo 16-bit RGB5 packing LUTs with built-in saturation at 31
  * (64 entries each = 384 bytes ROM; eliminates per-channel clamp branches). */
 static const u16 PACK_R64[64] = {
@@ -1093,6 +1099,16 @@ static __attribute__((noinline)) void compute_1light_m68k(const NGDynLightMateri
     }
 }
 
+/* The sums are bytes. A light adds up to 60 to them, so after three of them this is necessary.
+ * What stops at 63 now would have done so in the end */
+#define LIGHTS_IN_A_BYTE 3
+static void stop_at_63(u8 *sums, u8 count) {
+    for (; count; count--, sums++) {
+        if (*sums > 63)
+            *sums = 63;
+    }
+}
+
 typedef struct {
     u16 dx_off; /* +0  */
     u16 dy_off; /* +2  */
@@ -1148,6 +1164,8 @@ compute_nlight_diffuse_m68k(const NGDynLightMaterial *mat, const PreparedLight *
     const s8 *smul = &DL_SMUL33[0][0];
     const u8 *mdiff = &DL_MUL_DIFF[0][0];
     for (u8 l = 0; l < light_count; l++) {
+        if (l == LIGHTS_IN_A_BYTE || l == 2 * LIGHTS_IN_A_BYTE)
+            stop_at_63(diff_buf, (u8)(n * 3));
         LightNDiffEntry ent;
         ent.dx_off = (u16)(pl[l].dx_row - smul);
         ent.dy_off = (u16)(pl[l].dy_row - smul);
@@ -1289,7 +1307,8 @@ void NGDynLightComputePaletteFlipped(const NGDynLightWorld *world, const NGDynLi
 
     /* Fast path for 1 active light (common case for localized point lights):
      * zero-spill 68000 inner loop with single-lookup DL_PACK_RGB packing. */
-    if (light_count == 1) {
+    if (light_count == 1 && has_room(pl[0].lr_row, amb_r) && has_room(pl[0].lg_row, amb_g) &&
+        has_room(pl[0].lb_row, amb_b)) {
 #if defined(__m68k__) && !defined(__CPPCHECK__)
         if (n > 0) {
             compute_1light_m68k(mat, &pl[0], amb_r, amb_g, amb_b, spec_str, n, out_pal);
@@ -1613,6 +1632,8 @@ compute_nlight_prepped_diffuse_m68k(const NGDynLightPrepped *prep, const Prepare
     const s8 *smul = &DL_SMUL33[0][0];
     const u8 *mdiff = &DL_MUL_DIFF[0][0];
     for (u8 l = 0; l < light_count; l++) {
+        if (l == LIGHTS_IN_A_BYTE || l == 2 * LIGHTS_IN_A_BYTE)
+            stop_at_63(diff_buf, (u8)(n * 3));
         const NGDynLightPrepBucket *pb = prep->buckets;
         u8 *dp = diff_buf;
         const PreparedDiffuseLight *ep = &pl[l];
@@ -2087,7 +2108,9 @@ void NGDynLightComputePreppedFlipped(const NGDynLightWorld *world, const NGDynLi
             compute_prepped_ambient(prep, amb_r, amb_g, amb_b, n, out_pal);
         } else if (n > 0) {
 #if defined(__m68k__) && !defined(__CPPCHECK__)
-            if (light_count == 1) {
+            const u8 *adds = &DL_MUL_DIFF[0][0];
+            if (light_count == 1 && has_room(adds + pl[0].lr_off, amb_r) &&
+                has_room(adds + pl[0].lg_off, amb_g) && has_room(adds + pl[0].lb_off, amb_b)) {
                 run_1light_prepped_diffuse_m68k(prep, &pl[0], amb_r, amb_g, amb_b, n, out_pal);
             } else {
                 compute_nlight_prepped_diffuse_m68k(prep, pl, light_count, amb_r, amb_g, amb_b, n,

@@ -38,6 +38,48 @@ static void create_stone(void) {
                                               (i & 1) ? 100 : -100, (i & 2) ? 40 : -40, 60};
 }
 
+/* The fast way for things without a shine has to say the same as the one that is written in C. There
+ * a shine of 1 is too weak to show */
+static void test_many_lights(void) {
+    static const NGDynLightBeams beam = {.width = 512,
+                                         .edge = 14,
+                                         .top = 0,
+                                         .bottom = 224,
+                                         .r = 31,
+                                         .g = 20,
+                                         .b = 6,
+                                         .from_x = -30,
+                                         .from_y = -60,
+                                         .from_z = 70};
+    rt_case("lights that add up to more than white");
+    NGDynLightMaterial fast = {.bucket_count = 15};
+    for (u8 i = 0; i < 15; i++)
+        fast.buckets[i] =
+            (NGDynLightBucket){(u8)(3 + i * 2),   (u8)(31 - i * 2),  (u8)(16 + i),
+                               (s8)(i * 14 - 98), (s8)(i * 6 - 102), (s8)(110 - i * 5)};
+    NGDynLightMaterial plain = fast;
+    plain.specular = 1;
+    NGDynLightPrepped prepped;
+    NGDynLightPrepMaterial(&fast, &prepped);
+    NGDynLightWorldInit(&world, 11, 7, 16);
+    for (u8 lights = 0; lights < 5; lights++) {
+        if (lights)
+            NGDynLightSetPoint(&world, lights, (s16)(100 + lights * 20), 60, 70, 31, 24, 28, 300);
+        for (u8 beams = 0; beams < 2; beams++) {
+            NGDynLightSetBeams(&world, beams ? &beam : NULL);
+            NGColor expect[NG_PAL_SIZE], got[NG_PAL_SIZE], also[NG_PAL_SIZE];
+            NGDynLightComputePaletteFlipped(&world, &plain, 140, 110, 0, 0, expect);
+            NGDynLightComputePaletteFlipped(&world, &fast, 140, 110, 0, 0, got);
+            NGDynLightComputePreppedFlipped(&world, &prepped, 140, 110, 0, 0, also);
+            for (u8 i = 1; i < NG_PAL_SIZE; i++) {
+                RT_CHECK_EQ(got[i], expect[i]);
+                RT_CHECK_EQ(also[i], expect[i]);
+            }
+        }
+    }
+    NGDynLightSetBeams(&world, NULL);
+}
+
 static void create_things(void) {
     NGDynLightWorldInit(&world, 6, 6, 9);
     palettes = NGPalAlloc(THINGS);
@@ -537,6 +579,7 @@ static void test_speed(void) {
 int main(void) {
     NGEngineInit();
     create_stone();
+    test_many_lights();
     test_follow();
     test_time();
     test_floor();
