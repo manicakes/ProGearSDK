@@ -12,6 +12,7 @@
 #include <scene.h>
 #include <camera.h>
 #include <ng_input.h>
+#include <ng_arcade.h>
 #include <ng_audio.h>
 #include <ng_bios.h>
 #include <ui.h>
@@ -320,6 +321,8 @@ void NGEngineFrameEnd(void) {
             _NGEngineWaitShown();
         _ng_raster_update();
     }
+    if (ng_coin_due) /* Hardly ever, so without a call */
+        NGArcadeUpdate();
     NGAudioFrame();
 
     _NGDebugFrameEnd();

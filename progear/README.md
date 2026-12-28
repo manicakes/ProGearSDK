@@ -488,7 +488,7 @@ Several effects run at the same time. Each step costs about 330 cycles in the ti
 interrupt: a gradient over the whole screen with a step every 4 lines takes a tenth of
 the frame.
 
-### hud.h and sprite_text.h - Life Bars, Scores, Dialog
+### hud.h and sprite_text.h - Life Bars, Scores, Credits, Dialog
 
 ```c
 NGGauge life;                           // A life bar on the fix layer, exact to the pixel
@@ -501,6 +501,10 @@ NGCounter score;                        // Rolls up to its value
 NGCounterInit(&score, 28, 2, 7, 0);
 NGCounterSet(&score, points);
 NGCounterUpdate(&score);
+
+NGCredits credits;                      // "CREDIT 02" or "FREE PLAY", nothing at home
+NGCreditsInit(&credits, NG_ARCADE_P1, NGFixLayoutAlign(NG_ALIGN_RIGHT, NG_ALIGN_BOTTOM), 0);
+NGCreditsUpdate(&credits);
 
 NGTextBox box;                          // Dialog, letter by letter, page by page
 NGTextBoxInit(&box, 3, 20, 34, 6, 0);

@@ -132,6 +132,13 @@ void rt_press(char button) {
     rt_frames(8);
 }
 
+void rt_dip(NGDipBit bit, u8 on) {
+    rt_print("@dip ");
+    rt_print_int(bit);
+    rt_print(on ? " 1\n" : " 0\n");
+    rt_frames(2);
+}
+
 void rt_reset(void) {
     NGSceneReset();
     NGCameraInit();

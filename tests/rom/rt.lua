@@ -74,6 +74,15 @@ local function command(text)
         press_button(button)
         return
     end
+    local mask, on = text:match("^@dip (%d+) (%d)$")
+    if mask then
+        for _, field in pairs(machine.ioport.ports[":DSW"].fields) do
+            if field.mask == tonumber(mask) then
+                field.user_value = on == "1" and 0 or field.mask
+            end
+        end
+        return
+    end
     local awaited = text:match("^@expect (.+)$")
     if awaited then
         expect = awaited
@@ -162,7 +171,7 @@ end)
 local inputs = {}
 local buttons = { A = "P1 A", B = "P1 B", C = "P1 C", D = "P1 D",
                   U = "P1 Up", J = "P1 Down", L = "P1 Left", R = "P1 Right",
-                  S = "1 Player Start", T = "2 Players Start", N = "Coin 1" }
+                  S = "1 Player Start", T = "2 Players Start", N = "Coin 1", M = "Coin 2" }
 local function add_input(at, key)
     for _, port in pairs(machine.ioport.ports) do
         if port.fields[buttons[key]] then

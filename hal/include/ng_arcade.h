@@ -16,6 +16,7 @@
  * @code
  * int main(void) {
  *     NGEngineInit();
+ *     NGArcadeSetCoinSound(NGSFX_COIN);
  *     NGArcadeSetMode(NG_ARCADE_DEMO);
  *     NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2);
  *
@@ -26,6 +27,7 @@
  *             draw_title();        // A coin is in: "PRESS START"
  *         else
  *             draw_demo();
+ *         NGCreditsUpdate(&credits);  // "CREDIT 01", see hud.h
  *         NGEngineFrameEnd();
  *     }
  *     play(players);               // Until the game is over
@@ -72,6 +74,13 @@ void NGArcadeSetMode(NGArcadeMode mode);
 u8 NGArcadeIsTitle(void);
 
 /**
+ * Does the operator want to hear the attract mode? The system ROM's menu has a setting for all
+ * games of a cabinet. Coins and the title always have sound.
+ * @return 1 if sound is on, and always on AES
+ */
+u8 NGArcadeDemoSound(void);
+
+/**
  * End the game and go back to the system ROM, like returning from main().
  *
  * Music and sounds stop. On MVS the system ROM keeps NG_SAVE_DATA (see
@@ -90,11 +99,28 @@ void NGArcadeEnd(void) __attribute__((noreturn));
 #define NG_ARCADE_P4 0x08 /**< Player 4 */
 
 /**
+ * For NGArcadeAcceptStart(), together with players: only one of them can start, and pays for one.
+ * Then nobody else can. This is for games for one player: some system ROMs take the start button of
+ * player 2 for a game of two, and would take two credits.
+ */
+#define NG_ARCADE_ONE 0x80
+
+/**
  * Choose the players who may start now. A start costs the player a credit, unless
  * the cabinet is on free play or the system is an AES.
- * @param players Set of NG_ARCADE_P1..P4, 0 = nobody (also when main() starts)
+ * @param players Set of NG_ARCADE_P1..P4, 0 = nobody (also when main() starts). NG_ARCADE_ONE lets
+ *                only one of them start
  */
 void NGArcadeAcceptStart(u8 players);
+
+/**
+ * Get the players who have the credits to start, to ask for a coin or for the start button.
+ *
+ * Most cabinets count the credits of both coin slots together, and all of them are player 1's here.
+ * Where each player has a slot, as in the USA, player 2 can have credits while player 1 has none.
+ * @return Set of NG_ARCADE_P1 and P2. Both of them on free play and on AES
+ */
+u8 NGArcadeCanStart(void);
 
 /**
  * Get the players who have started since the last call. Their credits are paid.
@@ -126,10 +152,26 @@ void NGArcadeSetPlayer(u8 player, NGPlayerState state);
 u8 NGArcadeGetCredits(u8 player);
 
 /**
- * Get the number of coins inserted since the last call, to play a sound for each.
- * The system ROM has already counted them.
+ * Get the number of coins inserted since the last call. The system ROM has already
+ * counted them. A coin that led to the title is not among them.
  */
 u8 NGArcadeGetCoins(void);
+
+/**
+ * Set the sound of a coin. The engine plays it from now on, before all other sounds.
+ *
+ * Call this once, after NGEngineInit(). If a coin has just started the program again for the
+ * title, it is heard right away: the sound driver was started again too, so nothing that began
+ * before that could still be heard.
+ * @param sfx_index NGSFX_* from the generated asset header
+ */
+void NGArcadeSetCoinSound(u8 sfx_index);
+
+/** Play the sound for new coins. Call this once per frame without the engine, which does it. */
+void NGArcadeUpdate(void);
+
+/** A coin has fallen whose sound NGArcadeUpdate() has to play */
+extern volatile u8 ng_coin_due;
 /** @} */
 
 /** @name Soft DIPs

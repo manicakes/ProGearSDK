@@ -34,6 +34,12 @@ __attribute__((weak)) void NGSaveDefaults(void) {}
 
 #define DATA_START ((u8 *)(&ng_save_header + 1))
 
+/* In the size, which is far smaller: the program gave control back while there were credits. The
+ * header is the only thing that the system ROM keeps from one start to the next */
+#define ENDED_WITH_CREDITS 0x8000u
+
+u8 ng_save_ended = 0; /* That is how it was before this start, see ng_arcade.c */
+
 static u16 data_size(void) {
     return (u16)((u32)__save_end - (u32)DATA_START);
 }
@@ -57,9 +63,16 @@ static u8 is_valid(void) {
 }
 
 void NGSaveCommit(void) {
-    ng_save_header.size = data_size();
+    ng_save_header.size = (u16)(data_size() | (ng_save_header.size & ENDED_WITH_CREDITS));
     ng_save_header.version = ng_save_version;
     ng_save_header.checksum = checksum();
+}
+
+/* Called by NGArcadeEnd() */
+void ng_save_end(u8 with_credits) {
+    ng_save_header.size &= (u16)~ENDED_WITH_CREDITS;
+    if (with_credits)
+        ng_save_header.size |= ENDED_WITH_CREDITS;
 }
 
 void NGSaveReset(void) {
@@ -73,6 +86,9 @@ void NGSaveReset(void) {
 /* Called by crt0.s before main(): fresh is set for the system ROM's request to
  * set up new data */
 void ng_save_start(u8 fresh) {
+    if (!fresh)
+        ng_save_ended = (ng_save_header.size & ENDED_WITH_CREDITS) ? 1 : 0;
+    ng_save_end(0);
     if (fresh) {
         ng_save_header.debug_dips = 0;
         for (u8 i = 0; i < NG_CARD_TITLE_LEN; i++)

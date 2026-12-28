@@ -17,11 +17,17 @@
 #include <ng_bios.h>
 #include <ng_hardware.h>
 #include <ng_interrupt.h>
+#include <ng_system.h>
 
 /* Shared with crt0.s */
 volatile u8 ng_start_accept = 0; /* Players who may start */
 volatile u8 ng_started = 0;      /* Players who did */
-volatile u8 ng_coins = 0;
+volatile u8 ng_coins = 0;        /* All since the start. It runs over */
+volatile u8 ng_coin_due = 0;     /* Its sound, see NGArcadeUpdate() */
+
+/* ng_save.c */
+extern u8 ng_save_ended;
+void ng_save_end(u8 with_credits);
 
 /* Settings block of a game without soft DIPs. neo_cart.py puts the game's name in. */
 __attribute__((weak)) const char ng_soft_dips[32] __attribute__((nonstring)) =
@@ -35,6 +41,7 @@ __attribute__((weak)) const char ng_soft_dips[32] __attribute__((nonstring)) =
 #define BIOS_PLAYER_MOD   ((vu8 *)0x10FDB6) /* One byte per player */
 #define BIOS_GAME_DIP     ((const vu8 *)0x10FD84)
 #define BACKUP_CREDITS    ((const vu8 *)0xD00034) /* BCD, two players */
+#define BACKUP_DEMO_SOUND (*(vu8 *)0xD00046)      /* 0 = with sound */
 
 static u8 from_bcd(u8 bcd) {
     return (u8)(bcd - 6 * (bcd >> 4));
@@ -48,7 +55,17 @@ u8 NGArcadeIsTitle(void) {
     return (BIOS_USER_REQUEST == 3) ? 1 : 0;
 }
 
+u8 NGArcadeDemoSound(void) {
+    return (!NG_BIOS_MVS_FLAG || !BACKUP_DEMO_SOUND) ? 1 : 0;
+}
+
 void NGArcadeEnd(void) {
+    /* Nobody plays any more. Somebody who does could not start */
+    for (u8 i = 0; i < 4; i++) {
+        if (BIOS_PLAYER_MOD[i] != NG_PLAYER_NONE)
+            BIOS_PLAYER_MOD[i] = NG_PLAYER_GAME_OVER;
+    }
+    ng_save_end(NG_BIOS_MVS_FLAG && (BACKUP_CREDITS[0] || BACKUP_CREDITS[1]));
     NGSongStop();
     NGMusicStop();
     NGSfxStopAll();
@@ -85,12 +102,54 @@ u8 NGArcadeGetCredits(u8 player) {
     return from_bcd(BACKUP_CREDITS[player]);
 }
 
+u8 NGArcadeCanStart(void) {
+    if (!NG_BIOS_MVS_FLAG || NGDipFreePlay())
+        return NG_ARCADE_P1 | NG_ARCADE_P2;
+    u8 players = BACKUP_CREDITS[0] ? NG_ARCADE_P1 : 0;
+    if (BACKUP_CREDITS[1])
+        players |= NG_ARCADE_P2;
+    return players;
+}
+
 u8 NGArcadeGetCoins(void) {
-    u16 sr = NGInterruptDisable();
-    u8 coins = ng_coins;
-    ng_coins = 0;
-    NGInterruptRestore(sr);
+    static u8 told;
+    u8 now = ng_coins;
+    u8 coins = (u8)(now - told);
+    told = now;
     return coins;
+}
+
+/* === The sound of a coin ===
+ *
+ * A coin in the attract mode starts the program again, and the sound driver with it: a sound that
+ * began before would be cut off, and variables are lost. So the title begins with that sound,
+ * unless it follows a game that ended with credits left. */
+
+/* A system ROM may report the coin that led to the title only when that is there */
+#define SAME_COIN_FRAMES 30
+
+static u8 coin_sound, has_coin_sound;
+static u32 title_coin_frame;
+
+static void play_coin(void) {
+    NGSfxPlayPriority(coin_sound, NG_PAN_CENTER, NG_SFX_PRIORITY_MAX);
+}
+
+void NGArcadeSetCoinSound(u8 sfx_index) {
+    coin_sound = sfx_index;
+    if (!has_coin_sound && NG_BIOS_MVS_FLAG && NGArcadeIsTitle() && !ng_save_ended) {
+        play_coin();
+        title_coin_frame = NGGetFrameCount() + SAME_COIN_FRAMES;
+    }
+    has_coin_sound = 1;
+}
+
+void NGArcadeUpdate(void) {
+    if (!ng_coin_due)
+        return;
+    ng_coin_due = 0;
+    if (has_coin_sound && NGGetFrameCount() >= title_coin_frame)
+        play_coin();
 }
 
 /* The system ROM keeps two times (minutes and seconds in BCD), two counts and

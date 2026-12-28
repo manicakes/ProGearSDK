@@ -289,17 +289,24 @@ On an arcade board the system ROM counts coins, takes credits and switches betwe
 games. A program that does nothing about it runs undisturbed. To take part:
 
 ```c
+NGArcadeSetCoinSound(NGSFX_COIN)        // Once, at the beginning. The engine plays it
 NGArcadeSetMode(NG_ARCADE_DEMO)         // Attract mode: a coin restarts main() for the title
 NGArcadeIsTitle()                       // A coin is in
-NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2)
+NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2)    // | NG_ARCADE_ONE in a game for one
+NGArcadeCanStart()                      // Who has credits: "PRESS START" or "INSERT COIN"?
 NGArcadeGetStarted()                    // Players who pressed start and have paid
 NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE)
 NGArcadeGetCredits(0)
-NGArcadeGetCoins()                      // To play a sound for each
+NGArcadeDemoSound()                     // Does the operator want to hear the attract mode?
 NGArcadeEnd()                           // Game over, the same as returning from main()
 
 NGSoftDipGet(NG_SOFT_DIP_DIFFICULTY)    // The operator's settings, see tools/README.md
 ```
+
+A coin in the attract mode starts the whole program again, so a sound that began before is cut off.
+That is why the coin's sound is not played with `NGSfxPlay()`: the title begins with it. The credits
+have to be on the screen as well, for which `hud.h` of the engine has `NGCreditsUpdate()`. Without
+the engine, call `NGArcadeUpdate()` once per frame for the sound.
 
 ### ng_save.h - Save Data
 

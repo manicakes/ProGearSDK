@@ -23,6 +23,7 @@
 static NGGauge life, energy, boss_life;
 static NGCounter score;
 static NGTextBox box;
+static NGCredits credits;
 static u8 shown, boss_shown;
 
 static NGSpriteText *banner, *combo;
@@ -234,6 +235,8 @@ void HudInit(void) {
 
     NGCounterInit(&score, 17, ROW + 1, 7, PAL_TEXT);
     NGCounterSetZeros(&score, 1);
+    NGCreditsInit(&credits, NG_ARCADE_P1, NGFixLayoutAlign(NG_ALIGN_RIGHT, NG_ALIGN_BOTTOM),
+                  PAL_TEXT);
     NGTextBoxInit(&box, NG_FIX_SAFE_LEFT, 9, NG_FIX_SAFE_WIDTH, 7, PAL_TEXT);
     NGTextBoxSetFont(&box, NGFIX_FONT_BOX);
     NGTextBoxSetSound(&box, NGSFX_TICK);
@@ -272,6 +275,7 @@ void HudUpdate(void) {
             NGGaugeUpdate(&boss_life);
         }
     }
+    NGCreditsUpdate(&credits);
     NGTextBoxUpdate(&box);
     update_combo();
     update_banner();

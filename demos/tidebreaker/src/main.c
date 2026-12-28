@@ -153,7 +153,7 @@ void GameSetAct(u8 act) {
             NGMusicStop();
             NGSongPlay(NGSONG_TIDEBREAKER);
             NGArcadeSetMode(NG_ARCADE_DEMO);
-            NGArcadeAcceptStart(NG_ARCADE_P1);
+            NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_ONE);
             break;
         case ACT_INTRO:
             HudHint(0);
@@ -196,7 +196,7 @@ void GameSetAct(u8 act) {
             NGMusicFadeOut(60);
             HudShowText("GAME OVER", 240);
             NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE);
-            NGArcadeAcceptStart(NG_ARCADE_P1);
+            NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_ONE);
             break;
         default:
             break;
@@ -208,7 +208,7 @@ static void update_title(void) {
     if (game.act_frames % 420 == 200)
         FoesSpawnDrone(DRONE_BOMBER, (game.act_frames & 512) ? -1 : 1, 120);
     if ((game.act_frames & 63) == 40)
-        HudHint(NGArcadeGetCredits(0) || !NGSystemIsMVS() ? "PRESS START" : "INSERT COIN");
+        HudHint((NGArcadeCanStart() & NG_ARCADE_P1) ? "PRESS START" : "INSERT COIN");
     else if ((game.act_frames & 63) == 20)
         HudHint(0);
     if (NGArcadeGetStarted() || NGInputPressed(NG_PLAYER_1, NG_BTN_START))
@@ -299,8 +299,9 @@ static void update_game_over(void) {
         fought_boss = BossIsHere();
     u16 left = (u16)(600 - game.act_frames);
     if (game.act_frames > 60 && game.act_frames % 60 == 0) {
-        char text[24];
-        NGTextFormat(text, sizeof(text), "START TO CONTINUE  %u", left / 60);
+        char text[32];
+        NGTextFormat(text, sizeof(text), "%s TO CONTINUE  %u",
+                     (NGArcadeCanStart() & NG_ARCADE_P1) ? "START" : "INSERT COIN", left / 60);
         HudHint(text);
         NGSfxPlay(NGSFX_TICK);
     }
@@ -416,6 +417,7 @@ int main(void) {
     /* The pools have many actors, most of them hidden */
     static const NGEngineLimits limits = {.actors = 76, .graphics = 100};
     NGEngineInitWith(&limits);
+    NGArcadeSetCoinSound(NGSFX_PICKUP);
     /* Everything lives as long as the game, in one arena */
     NGArenaSystemConfigure(0, 512);
 

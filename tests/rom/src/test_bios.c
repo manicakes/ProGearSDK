@@ -13,8 +13,12 @@
 #define RETURNS         (*(vu8 *)0x10FFED)
 #define SYSTEM_IO_CALLS (*(vu16 *)0x10FFF8)
 #define USER_MODE       (*(vu8 *)0x10FDAF)
+#define COUNTRY         (*(vu8 *)0x10FD83)
+#define TITLE_TIMER     (*(vu8 *)0x10FDDA)
+#define DEMO_SOUND      (*(vu8 *)0xD00046)
 
 #define COIN     'N'
+#define COIN_2   'M' /* In the other slot */
 #define START_P1 'S'
 #define START_P2 'T'
 
@@ -25,7 +29,35 @@ NG_SAVE_DATA static struct {
     u32 score;
     u16 games;
     char name[6];
+    u32 sounds;
 } save;
+
+static NGCredits credits;
+
+/* Samples that have started so far, also before the system ROM started the program again */
+static u16 sounds(void) {
+    u16 all = 0;
+    for (u8 channel = 0; channel < 6; channel++) {
+        u16 started = rt_ym(2, channel);
+        if (started != 0xFFFF)
+            all = (u16)(all + started);
+    }
+    return all;
+}
+
+/* The credits on the screen */
+static void check_credits(const char *text) {
+    NGCreditsUpdate(&credits);
+    rt_frames(2);
+    u8 ok = 1;
+    for (u8 i = 0; i < NG_CREDITS_WIDTH; i++) {
+        u16 at = (u16)(0x7000 + ((NG_FIX_SAFE_RIGHT + 1 - NG_CREDITS_WIDTH + i) << 5) +
+                       NG_FIX_SAFE_BOTTOM);
+        u16 letter = (u16)(NGTextGetFont() + (u8)text[i]);
+        ok &= (rt_vram_read(at) & 0xFFF) == letter;
+    }
+    RT_CHECK(ok);
+}
 
 static u8 defaults_calls;
 static u16 initialized = 1234;
@@ -107,6 +139,74 @@ static void test_no_arcade(void) {
     RT_CHECK_EQ(NGArcadeGetCredits(0), 1);
 }
 
+/* A credit is there, and the program runs like a game */
+static void test_starts(void) {
+    rt_case("a game for one takes one credit, whoever starts it");
+    check_credits("CREDIT 01");
+    rt_press(COIN_2); /* Both slots count together */
+    check_credits("CREDIT 02");
+    RT_CHECK_EQ(NGArcadeCanStart(), NG_ARCADE_P1);
+    NGArcadeSetMode(NG_ARCADE_DEMO);
+    NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2 | NG_ARCADE_ONE);
+    rt_press(START_P2); /* On the title this is a game for two */
+    RT_CHECK_EQ(NGArcadeGetStarted(), NG_ARCADE_P1);
+    check_credits("CREDIT 01");
+    NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE);
+    rt_press(START_P1); /* Nobody was asked again */
+    RT_CHECK_EQ(NGArcadeGetStarted(), 0);
+    check_credits("CREDIT 01");
+
+    rt_case("the title starts by itself after a while");
+    NGArcadeSetPlayer(0, NG_PLAYER_NONE);
+    NGArcadeSetMode(NG_ARCADE_DEMO);
+    NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2 | NG_ARCADE_ONE);
+    TITLE_TIMER = 0x02;
+    rt_frames(50);
+    RT_CHECK_EQ(NGArcadeGetStarted(), 0);
+    rt_frames(80);
+    RT_CHECK_EQ(NGArcadeGetStarted(), NG_ARCADE_P1);
+    RT_CHECK_EQ(USER_MODE, NG_ARCADE_GAME);
+    check_credits("CREDIT 00");
+    RT_CHECK_EQ(NGArcadeCanStart(), 0);
+
+    rt_case("each player has credits, as in the USA");
+    COUNTRY = 1;
+    rt_press(COIN_2);
+    RT_CHECK_EQ(NGArcadeGetCredits(0), 0);
+    RT_CHECK_EQ(NGArcadeGetCredits(1), 1);
+    RT_CHECK_EQ(NGArcadeCanStart(), NG_ARCADE_P2);
+    check_credits("CREDIT 01");
+    NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE);
+    NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2 | NG_ARCADE_ONE);
+    rt_press(START_P1); /* Has not paid */
+    RT_CHECK_EQ(NGArcadeGetStarted(), 0);
+    rt_press(START_P2);
+    RT_CHECK_EQ(NGArcadeGetStarted(), NG_ARCADE_P2);
+    RT_CHECK_EQ(NGArcadeGetCredits(1), 0);
+    COUNTRY = 2;
+
+    rt_case("free play");
+    rt_dip(NG_DIP_FREE_PLAY, 1);
+    RT_CHECK_EQ(NGDipFreePlay(), 1);
+    RT_CHECK_EQ(NGArcadeCanStart(), NG_ARCADE_P1 | NG_ARCADE_P2);
+    check_credits("FREE PLAY");
+    NGArcadeSetMode(NG_ARCADE_DEMO);
+    NGArcadeAcceptStart(NG_ARCADE_P1);
+    NGArcadeSetPlayer(0, NG_PLAYER_NONE);
+    rt_press(START_P1);
+    RT_CHECK_EQ(NGArcadeGetStarted(), NG_ARCADE_P1);
+    rt_dip(NG_DIP_FREE_PLAY, 0);
+    check_credits("CREDIT 00");
+
+    rt_case("the operator's setting for sound in the attract mode");
+    RT_CHECK_EQ(NGArcadeDemoSound(), 1);
+    NGSramUnlock();
+    DEMO_SOUND = 1;
+    RT_CHECK_EQ(NGArcadeDemoSound(), 0);
+    DEMO_SOUND = 0;
+    NGSramLock();
+}
+
 static void test_card(void) {
     rt_case("memory card");
     u16 slots = 1;
@@ -142,6 +242,9 @@ static void test_card(void) {
 
 int main(void) {
     NGEngineInit();
+    NGArcadeSetCoinSound(NGSFX_KICK);
+    NGCreditsInit(&credits, NG_ARCADE_P1 | NG_ARCADE_P2,
+                  NGFixLayoutAlign(NG_ALIGN_RIGHT, NG_ALIGN_BOTTOM), 0);
     test_variables();
 
     switch (RETURNS) {
@@ -157,6 +260,8 @@ int main(void) {
             test_no_arcade();
             save.score = 70000;
             save.games = 1;
+            save.sounds = sounds();
+            RT_CHECK_EQ(save.sounds, 1);
             return 0; /* Game over */
 
         case 2:
@@ -164,6 +269,8 @@ int main(void) {
             RT_CHECK_EQ(save.score, 70000);
             RT_CHECK_EQ(save.games, 1);
             RT_CHECK_EQ(NGArcadeIsTitle(), 1);
+            rt_frames(10);
+            RT_CHECK_EQ(sounds(), save.sounds); /* No coin has fallen */
 
             NGArcadeSetMode(NG_ARCADE_DEMO);
             NGArcadeAcceptStart(NG_ARCADE_P1);
@@ -182,6 +289,7 @@ int main(void) {
             rt_press(COIN);
             RT_CHECK_EQ(NGArcadeGetCoins(), 2);
             RT_CHECK_EQ(NGArcadeGetCoins(), 0);
+            RT_CHECK_EQ(sounds(), save.sounds + 2);
             rt_press(START_P1); /* Plays already */
             RT_CHECK_EQ(NGArcadeGetStarted(), 0);
             NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE);
@@ -207,13 +315,16 @@ int main(void) {
                 rt_case("a coin in the attract mode leads to the title");
                 NGArcadeSetMode(NG_ARCADE_DEMO);
                 save.games = 2;
+                save.sounds = sounds();
                 NGSaveCommit();
                 rt_press(COIN);
                 RT_CHECK(0); /* The system ROM starts the game again */
             }
             RT_CHECK_EQ(save.games, 2);
             RT_CHECK_EQ(NGArcadeGetCredits(0), 1);
-            RT_CHECK_EQ(NGBiosUseCredit(), 1);
+            rt_frames(10);
+            RT_CHECK_EQ(sounds(), save.sounds + 1); /* It is heard here */
+            test_starts();
             test_card();
 
             save.score = 666; /* A defect in the backup RAM */

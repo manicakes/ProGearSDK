@@ -10,9 +10,11 @@
  */
 
 #include <hud.h>
+#include <ng_arcade.h>
 #include <ng_audio.h>
 #include <ng_math.h>
 #include <ng_palette.h>
+#include <ng_system.h>
 
 #define NOT_DRAWN 0xFFFF
 
@@ -226,6 +228,42 @@ void NGCounterUpdate(NGCounter *counter) {
             NGFixPut((u8)(counter->x + i), counter->y, (u16)(font + (u8)c), counter->palette);
         }
     }
+}
+
+/* ---- Credits ---- */
+
+#define FREE_PLAY         0xFE
+#define CREDITS_NOT_DRAWN 0xFF
+
+void NGCreditsInit(NGCredits *credits, u8 players, NGFixLayout layout, u8 palette) {
+    credits->layout = layout;
+    credits->players = players;
+    credits->palette = palette;
+    NGCreditsRedraw(credits);
+}
+
+void NGCreditsRedraw(NGCredits *credits) {
+    credits->drawn = CREDITS_NOT_DRAWN;
+}
+
+void NGCreditsUpdate(NGCredits *credits) {
+    if (!NGSystemIsMVS())
+        return;
+    u8 now = FREE_PLAY;
+    if (!NGDipFreePlay()) {
+        now = (credits->players & NG_ARCADE_P1) ? NGArcadeGetCredits(0) : 0;
+        if (credits->players & NG_ARCADE_P2)
+            now = (u8)(now + NGArcadeGetCredits(1));
+        if (now > 99)
+            now = 99;
+    }
+    if (now == credits->drawn)
+        return;
+    credits->drawn = now;
+    if (now == FREE_PLAY)
+        NGTextPrint(credits->layout, credits->palette, "FREE PLAY");
+    else
+        NGTextPrintf(credits->layout, credits->palette, "CREDIT %02u", now);
 }
 
 /* ---- Text boxes ---- */

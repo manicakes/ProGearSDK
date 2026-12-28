@@ -35,6 +35,7 @@
     .extern ng_start_accept
     .extern ng_started
     .extern ng_coins
+    .extern ng_coin_due
     .extern ng_system_io_late
     .extern ng_system_io_due
     .extern ng_save_start
@@ -203,18 +204,27 @@ _run:
 | BIOS_START_FLAG holds the players who pressed start and can pay. Those left in
 | it on return have started: the system ROM takes their credits.
 _player_start:
-    move.w  %d0, -(%sp)
+    movem.l %d0-%d1, -(%sp)
     move.b  BIOS_START_FLAG, %d0
+    and.b   #0x0F, %d0
     and.b   ng_start_accept, %d0
     move.b  %d0, BIOS_START_FLAG
     beq.s   1f
-    or.b    %d0, ng_started
+    tst.b   ng_start_accept
+    bpl.s   0f
+    move.b  %d0, %d1            | NG_ARCADE_ONE: only the first of them,
+    neg.b   %d1
+    and.b   %d1, %d0
+    move.b  %d0, BIOS_START_FLAG
+    clr.b   ng_start_accept     | and nobody after that
+0:  or.b    %d0, ng_started
     move.b  #2, BIOS_USER_MODE  | From now on this is a game
-1:  move.w  (%sp)+, %d0
+1:  movem.l (%sp)+, %d0-%d1
     rts
 
 _coin_sound:
     addq.b  #1, ng_coins
+    st      ng_coin_due
 _demo_end:                      | Everything worth keeping has been committed already
     rts
 

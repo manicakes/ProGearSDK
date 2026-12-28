@@ -65,9 +65,12 @@ u16 rt_ym(u8 bank, u8 reg);
 void rt_frames(u16 count);
 
 /** Press a button of the emulated machine for a moment: the letters of `run.py
- * --press`, such as A, S for start, T for the start of player 2, and N for a coin.
- * Runs a few engine frames. */
+ * --press`, such as A, S for start, T for the start of player 2, N for a coin, and M
+ * for one in the second slot. Runs a few engine frames. */
 void rt_press(char button);
+
+/** Turn a switch of the emulated arcade board. */
+void rt_dip(NGDipBit bit, u8 on);
 
 /** Reset scene, camera and lighting between cases. */
 void rt_reset(void);

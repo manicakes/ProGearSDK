@@ -118,7 +118,7 @@ The codebase is split into three libraries:
 - `visual.h` - Visual asset structures
 - `spring.h` - Animation easing
 - `ui.h` - Menu system
-- `hud.h` - Gauges, counters and text boxes on the fix layer
+- `hud.h` - Gauges, counters, credits and text boxes on the fix layer
 - `sprite_text.h` - Large text made of sprites
 - `engine.h` - Game loop lifecycle
 - `debug.h` - Frame time, profiler zones, sprite budget, box overlays
@@ -147,7 +147,9 @@ assets are stored column by column so that VBlank can copy them from ROM.
 `COIN_SOUND`. `hal/bios/bios.s` is a small system ROM that behaves like an arcade board.
 `make mame` uses it if there is no `neogeo.zip` in `NEOGEO_BIOS_PATH`, and the ROM tests
 always do; extend it when a test needs more of the real one. `rt_press()` presses a button of
-the emulated machine from inside a test.
+the emulated machine from inside a test, and `rt_dip()` turns a switch of the board.
+A coin in the attract mode starts the program again. Nothing survives that but the save block, whose
+header (`ng_save.c`) notes how the program ended, for the sound of the coin (`ng_arcade.c`).
 
 ### Dynamic Light
 

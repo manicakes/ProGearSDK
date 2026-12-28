@@ -3,8 +3,9 @@
 | For everybody who has no neogeo.zip, and for the ROM tests. It does what a
 | cartridge depends on: clears memory, maps the cartridge's vectors and fix tiles,
 | and jumps to its USER entry with the requests of an arcade system. It takes coins,
-| calls the game when somebody presses start, keeps the game's save data in backup
-| RAM, and saves to a memory card. Like the real one it saves no registers, and
+| calls the game when somebody presses start or has thought about it for 30 seconds,
+| obeys the switch for free play, keeps the game's save data in backup RAM, and saves
+| to a memory card. Both coin slots count together, unless the country is the USA. Like the real one it saves no registers, and
 | between two runs of the game it spoils the work RAM. It is written from public
 | documentation and contains no SNK code.
 |
@@ -38,6 +39,8 @@
     .equ    BIOS_START_HELD, 0x10FDAC   | Like STATUS_B, but 1 is pressed
     .equ    BIOS_START_NEW, 0x10FDAD
     .equ    BIOS_CREDIT_DEC, 0x10FDB0
+    .equ    BIOS_TIMER,     0x10FDDA    | Seconds until the title starts by itself, BCD
+    .equ    BIOS_TIMER_FRAMES, 0x10FDDB
     .equ    BIOS_START_FLAG, 0x10FDB4
     .equ    BIOS_PLAYER_MOD, 0x10FDB6
     .equ    BIOS_CARD_COMMAND, 0x10FDC4
@@ -50,6 +53,7 @@
     .equ    SRAM_LOCK,      0x3A000D
     .equ    SRAM_UNLOCK,    0x3A001D
     .equ    CREDITS,        0xD00034    | BCD
+    .equ    CREDITS_P2,     0xD00035    | Only in the USA
     .equ    GAME_BLOCK,     0xD00320
     .equ    BLOCK_OWNER,    0xD00310    | Whose it is: "PG", number and size
     .equ    CARD_FORMATTED, 0xD0C000    | 0xCA2D
@@ -174,10 +178,12 @@ system_return:
     bsr.s   keep_block
 begin:
     moveq   #2, %d7                 | Attract mode
-    tst.b   CREDITS
+    tst.w   CREDITS
     beq.s   start_game
 title:
     moveq   #3, %d7
+    move.b  #0x30, BIOS_TIMER
+    move.b  #60, BIOS_TIMER_FRAMES
 start_game:
     move.w  #0x2700, %sr
     lea     STACK, %sp
@@ -227,14 +233,18 @@ system_io:
     not.b   %d1
     and.b   %d1, %d0
     beq.s   1f
-    move.b  CREDITS, %d0
+    lea     CREDITS, %a0
+    btst    #1, %d0                 | The second slot
+    beq.s   0f
+    bsr     second_credits
+0:  move.b  (%a0), %d0
     cmp.b   #0x99, %d0
     beq.s   0f
     moveq   #1, %d1
     move    #0, %ccr
     abcd    %d1, %d0
     move.b  %d0, SRAM_UNLOCK
-    move.b  %d0, CREDITS
+    move.b  %d0, (%a0)
     move.b  %d0, SRAM_LOCK
 0:  jsr     COIN_SOUND.l
     cmp.b   #1, BIOS_USER_MODE
@@ -256,7 +266,27 @@ system_io:
     lsr.b   #1, %d0
     or.b    %d0, %d7
     and.b   #3, %d7
-
+    cmp.b   #1, BIOS_USER_MODE      | On the title,
+    bne.s   2f
+    cmp.b   #3, BIOS_USER_REQ
+    bne.s   1f
+    subq.b  #1, BIOS_TIMER_FRAMES   | player 1 starts when the time is over,
+    bne.s   1f
+    move.b  #60, BIOS_TIMER_FRAMES
+    move.b  BIOS_TIMER, %d0
+    beq.s   1f
+    moveq   #1, %d1
+    move    #0, %ccr
+    sbcd    %d1, %d0
+    move.b  %d0, BIOS_TIMER
+    bne.s   1f
+    moveq   #1, %d7
+1:  cmp.b   #1, BIOS_COUNTRY        | and where both have the same credits, the button
+    beq.s   2f                      | of player 2 starts a game for two
+    btst    #1, %d7
+    beq.s   2f
+    moveq   #3, %d7
+2:
     moveq   #0, %d6                 | Players who press start,
     lea     BIOS_PLAYER_MOD, %a5
 2:  btst    %d6, %d7
@@ -268,18 +298,40 @@ system_io:
     addq.b  #1, %d6
     cmp.b   #2, %d6
     bne.s   2b
+    btst    #6, WATCHDOG            | Free play? Reading this shows the switches
+    beq.s   call_start
+    move.b  CREDITS, %d0            | Those who can pay
+    cmp.b   #1, BIOS_COUNTRY
+    beq.s   1f
+    cmp.b   #3, %d7
+    bne.s   3f
+    cmp.b   #2, %d0                 | Two of them, with the same credits
+    bhs.s   call_start
+    bra     trash
+1:  tst.b   CREDITS_P2
+    bne.s   3f
+    bclr    #1, %d7
+3:  tst.b   %d0
+    bne.s   4f
+    cmp.b   #1, BIOS_COUNTRY
+    bne     trash
+    bclr    #0, %d7
+4:
+call_start:
     tst.b   %d7
-    beq     trash
-    tst.b   CREDITS                 | and can pay
     beq     trash
     move.b  %d7, BIOS_START_FLAG
     jsr     PLAYER_START.l
+    btst    #6, WATCHDOG
+    beq.s   trash
     btst    #0, BIOS_START_FLAG
     beq.s   5f
+    lea     CREDITS, %a0
     moveq   #1, %d0
     bsr.s   take_credits
 5:  btst    #1, BIOS_START_FLAG
     beq.s   trash
+    bsr.s   second_credits
     moveq   #1, %d0
     bsr.s   take_credits
 
@@ -290,15 +342,22 @@ trash:                              | No routine preserves registers
     .long   0xDEADBEEF
     .endr
 
-take_credits:                       | As many as %d0 says, in BCD, or all
-    move.b  CREDITS, %d1
+second_credits:                     | Where those of player 2 are, in %a0
+    lea     CREDITS, %a0
+    cmp.b   #1, BIOS_COUNTRY
+    bne.s   1f
+    addq.l  #1, %a0
+1:  rts
+
+take_credits:                       | From (%a0), as many as %d0 says, in BCD, or all
+    move.b  (%a0), %d1
     cmp.b   %d0, %d1
     bhs.s   1f
     move.b  %d1, %d0
 1:  move    #0, %ccr
     sbcd    %d0, %d1
     move.b  %d0, SRAM_UNLOCK
-    move.b  %d1, CREDITS
+    move.b  %d1, (%a0)
     move.b  %d0, SRAM_LOCK
     rts
 
@@ -310,6 +369,7 @@ credit_check:
     bra     trash
 
 credit_down:
+    lea     CREDITS, %a0
     move.b  BIOS_CREDIT_DEC, %d0
     bsr.s   take_credits
     bra     trash

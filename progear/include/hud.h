@@ -6,7 +6,7 @@
 
 /**
  * @file hud.h
- * @brief Gauges, counters and text boxes.
+ * @brief Gauges, counters, credits and text boxes.
  *
  * All of them are drawn on the fix layer, so they need no sprites, and write only
  * the tiles that change. They are plain structs that belong to the game. Call the
@@ -150,6 +150,38 @@ void NGCounterUpdate(NGCounter *counter);
 
 /** Draw all digits, after something else was drawn there. */
 void NGCounterRedraw(NGCounter *counter);
+/** @} */
+
+/** @name Credits */
+/** @{ */
+
+/** "CREDIT 02" or "FREE PLAY". Showing it is the game's duty on an arcade board */
+typedef struct {
+    NGFixLayout layout;
+    u8 players;
+    u8 palette;
+    u8 drawn;
+} NGCredits;
+
+/** Letters in both texts */
+#define NG_CREDITS_WIDTH 9
+
+/**
+ * Set up the credits. They appear with the next NGCreditsUpdate(), and never on a home console,
+ * which has none.
+ *
+ * @param credits Credits
+ * @param players NG_ARCADE_P1, NG_ARCADE_P2, or both of them for the sum
+ * @param layout  Where, for example NGFixLayoutAlign(NG_ALIGN_RIGHT, NG_ALIGN_BOTTOM)
+ * @param palette Fix palette (0-15)
+ */
+void NGCreditsInit(NGCredits *credits, u8 players, NGFixLayout layout, u8 palette);
+
+/** Draw them if they have changed. Call this once per frame. */
+void NGCreditsUpdate(NGCredits *credits);
+
+/** Draw them again, after something else was drawn there. */
+void NGCreditsRedraw(NGCredits *credits);
 /** @} */
 
 /** @name Text Boxes */
