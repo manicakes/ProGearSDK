@@ -74,6 +74,13 @@ void NGArcadeSetMode(NGArcadeMode mode);
 u8 NGArcadeIsTitle(void);
 
 /**
+ * The system ROM starts the game by itself if nobody presses start on the title for a while,
+ * unless the operator has turned that off. The title has to show the time that is left.
+ * @return Seconds, or 0 if there is no such time. The first second of the title counts as none
+ */
+u8 NGArcadeGetStartTimer(void);
+
+/**
  * Does the operator want to hear the attract mode? The system ROM's menu has a setting for all
  * games of a cabinet. Coins and the title always have sound.
  * @return 1 if sound is on, and always on AES

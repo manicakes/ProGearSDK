@@ -49,6 +49,7 @@
 #define CMD_SFX_CH_VOL  0x60
 #define CMD_MUSIC_PITCH 0x61
 #define CMD_SFX_PAN_EX  0x62
+#define SFX_ALWAYS      0x10 /* Beside pan and priority */
 
 static u8 current_music_index = 0xFF;
 static u8 current_song_index = 0xFF;
@@ -297,6 +298,11 @@ void NGSfxPlayPriority(u8 sfx_index, NGPan pan, u8 priority) {
     if (priority > NG_SFX_PRIORITY_MAX)
         priority = NG_SFX_PRIORITY_MAX;
     audio_send_3(CMD_SFX_PAN_EX, sfx_index, (u8)((u8)pan | priority));
+}
+
+/* For ng_arcade.c: also at volume 0 */
+void ng_sfx_play_always(u8 sfx_index) {
+    audio_send_3(CMD_SFX_PAN_EX, sfx_index, (u8)(NG_PAN_CENTER | SFX_ALWAYS | NG_SFX_PRIORITY_MAX));
 }
 
 void NGSfxStopChannel(u8 channel) {

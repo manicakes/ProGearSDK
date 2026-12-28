@@ -294,6 +294,7 @@ NGArcadeSetMode(NG_ARCADE_DEMO)         // Attract mode: a coin restarts main() 
 NGArcadeIsTitle()                       // A coin is in
 NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2)    // | NG_ARCADE_ONE in a game for one
 NGArcadeCanStart()                      // Who has credits: "PRESS START" or "INSERT COIN"?
+NGArcadeGetStartTimer()                 // Seconds until the title starts by itself, to be shown
 NGArcadeGetStarted()                    // Players who pressed start and have paid
 NGArcadeSetPlayer(0, NG_PLAYER_CONTINUE)
 NGArcadeGetCredits(0)

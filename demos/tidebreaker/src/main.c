@@ -207,9 +207,14 @@ static void update_title(void) {
     /* Something to look at for those who only watch */
     if (game.act_frames % 420 == 200)
         FoesSpawnDrone(DRONE_BOMBER, (game.act_frames & 512) ? -1 : 1, 120);
-    if ((game.act_frames & 63) == 40)
-        HudHint((NGArcadeCanStart() & NG_ARCADE_P1) ? "PRESS START" : "INSERT COIN");
-    else if ((game.act_frames & 63) == 20)
+    u8 seconds = NGArcadeGetStartTimer(); /* Until this starts by itself */
+    if ((game.act_frames & 63) == 40) {
+        char text[20] = "INSERT COIN";
+        if (NGArcadeCanStart() & NG_ARCADE_P1)
+            NGTextFormat(text, sizeof(text), seconds ? "PRESS START  %02u" : "PRESS START",
+                         seconds);
+        HudHint(text);
+    } else if ((game.act_frames & 63) == 20)
         HudHint(0);
     if (NGArcadeGetStarted() || NGInputPressed(NG_PLAYER_1, NG_BTN_START))
         GameSetAct(ACT_INTRO);

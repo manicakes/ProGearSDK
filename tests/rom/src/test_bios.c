@@ -160,12 +160,16 @@ static void test_starts(void) {
     NGArcadeSetPlayer(0, NG_PLAYER_NONE);
     NGArcadeSetMode(NG_ARCADE_DEMO);
     NGArcadeAcceptStart(NG_ARCADE_P1 | NG_ARCADE_P2 | NG_ARCADE_ONE);
+    NGArcadeGetStartTimer();
+    TITLE_TIMER = 0x12;
+    RT_CHECK_EQ(NGArcadeGetStartTimer(), 12);
     TITLE_TIMER = 0x02;
     rt_frames(50);
     RT_CHECK_EQ(NGArcadeGetStarted(), 0);
     rt_frames(80);
     RT_CHECK_EQ(NGArcadeGetStarted(), NG_ARCADE_P1);
     RT_CHECK_EQ(USER_MODE, NG_ARCADE_GAME);
+    RT_CHECK_EQ(NGArcadeGetStartTimer(), 0);
     check_credits("CREDIT 00");
     RT_CHECK_EQ(NGArcadeCanStart(), 0);
 
@@ -285,7 +289,10 @@ int main(void) {
 
             rt_case("coins during the game, and a continue");
             RT_CHECK_EQ(NGArcadeGetCoins(), 0);
+            NGAudioSetVolume(0); /* That does not count for coins */
             rt_press(COIN);
+            RT_CHECK_EQ(rt_ym(1, 1), 0x3F);
+            NGAudioSetVolume(15);
             rt_press(COIN);
             RT_CHECK_EQ(NGArcadeGetCoins(), 2);
             RT_CHECK_EQ(NGArcadeGetCoins(), 0);

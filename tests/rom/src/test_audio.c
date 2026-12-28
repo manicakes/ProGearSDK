@@ -199,6 +199,29 @@ static void test_duck(void) {
     RT_CHECK_EQ(NGMusicIsPlaying(), 0);
 }
 
+static void test_silence(void) {
+    rt_case("at volume 0 no sample starts, but songs go on");
+    NGAudioSetVolume(0);
+    rt_frames(2);
+    u16 before = starts();
+    NGSfxPlay(NGSFX_HIT);
+    NGSongPlay(0);
+    u8 drums = 0;
+    for (u8 i = 0; i < 60; i++) {
+        NGAudioBeat beat;
+        NGAudioPollBeat(&beat);
+        drums |= beat.drum_hit;
+        rt_frames(1);
+    }
+    RT_CHECK_EQ(starts(), before);
+    RT_CHECK_EQ(drums, 1);
+    RT_CHECK_EQ(rt_ym(PORT_B, 1), 0);
+    NGAudioSetVolume(15);
+    rt_frames(40);
+    RT_CHECK(starts() > before);
+    quiet();
+}
+
 static void test_reset(void) {
     rt_case("reset at any time");
     for (u8 i = 0; i < 8; i++) {
@@ -219,6 +242,7 @@ int main(void) {
     test_channels();
     test_music();
     test_duck();
+    test_silence();
     test_reset();
     rt_done();
 }

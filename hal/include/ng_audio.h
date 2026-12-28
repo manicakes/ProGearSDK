@@ -249,6 +249,7 @@ u8 NGMusicIsPaused(void);
 
 /**
  * Set master volume for all audio (ADPCM-A, ADPCM-B, FM, SSG).
+ * At 0 only the sound of a coin is heard, see NGArcadeSetCoinSound().
  * @param volume Volume level (0-15, 0=silent, 15=max)
  */
 void NGAudioSetVolume(u8 volume);

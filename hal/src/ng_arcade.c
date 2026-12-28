@@ -29,6 +29,9 @@ volatile u8 ng_coin_due = 0;     /* Its sound, see NGArcadeUpdate() */
 extern u8 ng_save_ended;
 void ng_save_end(u8 with_credits);
 
+/* ng_audio.c */
+void ng_sfx_play_always(u8 sfx_index);
+
 /* Settings block of a game without soft DIPs. neo_cart.py puts the game's name in. */
 __attribute__((weak)) const char ng_soft_dips[32] __attribute__((nonstring)) =
     "@GAME TITLE HERE"
@@ -38,7 +41,8 @@ __attribute__((weak)) const char ng_soft_dips[32] __attribute__((nonstring)) =
 /* System ROM work RAM */
 #define BIOS_USER_REQUEST (*(vu8 *)0x10FDAE) /* 2 = attract mode, 3 = title */
 #define BIOS_USER_MODE    (*(vu8 *)0x10FDAF)
-#define BIOS_PLAYER_MOD   ((vu8 *)0x10FDB6) /* One byte per player */
+#define BIOS_PLAYER_MOD   ((vu8 *)0x10FDB6)  /* One byte per player */
+#define BIOS_START_TIMER  (*(vu8 *)0x10FDDA) /* Seconds in BCD, on the title */
 #define BIOS_GAME_DIP     ((const vu8 *)0x10FD84)
 #define BACKUP_CREDITS    ((const vu8 *)0xD00034) /* BCD, two players */
 #define BACKUP_DEMO_SOUND (*(vu8 *)0xD00046)      /* 0 = with sound */
@@ -53,6 +57,19 @@ void NGArcadeSetMode(NGArcadeMode mode) {
 
 u8 NGArcadeIsTitle(void) {
     return (BIOS_USER_REQUEST == 3) ? 1 : 0;
+}
+
+u8 NGArcadeGetStartTimer(void) {
+    static u8 first, is_known, is_running;
+    if (!NG_BIOS_MVS_FLAG || !NGArcadeIsTitle() || BIOS_USER_MODE != NG_ARCADE_DEMO)
+        return 0;
+    u8 now = BIOS_START_TIMER;
+    if (!is_known) {
+        first = now;
+        is_known = 1;
+    }
+    is_running |= now != first; /* If the operator does not want this, it stands still */
+    return is_running ? from_bcd(now) : 0;
 }
 
 u8 NGArcadeDemoSound(void) {
@@ -131,14 +148,10 @@ u8 NGArcadeGetCoins(void) {
 static u8 coin_sound, has_coin_sound;
 static u32 title_coin_frame;
 
-static void play_coin(void) {
-    NGSfxPlayPriority(coin_sound, NG_PAN_CENTER, NG_SFX_PRIORITY_MAX);
-}
-
 void NGArcadeSetCoinSound(u8 sfx_index) {
     coin_sound = sfx_index;
     if (!has_coin_sound && NG_BIOS_MVS_FLAG && NGArcadeIsTitle() && !ng_save_ended) {
-        play_coin();
+        ng_sfx_play_always(coin_sound);
         while (ng_audio_pending) /* Now, not when the title is loaded */
             NGAudioUpdate();
         title_coin_frame = NGGetFrameCount() + SAME_COIN_FRAMES;
@@ -151,7 +164,7 @@ void NGArcadeUpdate(void) {
         return;
     ng_coin_due = 0;
     if (has_coin_sound && NGGetFrameCount() >= title_coin_frame)
-        play_coin();
+        ng_sfx_play_always(coin_sound);
 }
 
 /* The system ROM keeps two times (minutes and seconds in BCD), two counts and

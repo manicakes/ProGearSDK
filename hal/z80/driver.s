@@ -723,7 +723,7 @@ _c3_61:
     jp      ym_write_a
 
 _c3_62:
-    ;; 0x62: Play SFX idx=D (0..255) with pan (bits 6-7) and priority (bits 0-3) E
+    ;; 0x62: Play SFX idx=D (0..255), E as in play_sfx
     cp      #0x62
     ret     nz
     jp      play_sfx
@@ -1022,14 +1022,24 @@ _aemv_done:
 
     .equ    SFX_PRIO_NORMAL,    8
 
-;;; Play SFX sample D (0..255), E = pan (bits 6-7) | priority (bits 0-3).
+;;; Play SFX sample D (0..255), E = pan (bits 6-7) | also at volume 0 (bit 4) | priority (bits 0-3).
 ;;;
 ;;; Takes a silent channel if there is one, and the last of these: songs have their drums
 ;;; on the first ones, and a song that starts would cut the sound off. If there is none,
 ;;; takes over from the sound
 ;;; with the lowest priority, and of these from the oldest. If every sound that
 ;;; is playing is more important, the new one is left out.
+;;;
+;;; At volume 0 nothing starts, except a sound with bit 4 of E: a coin is always heard.
 play_sfx:
+    ld      a, (master_vol_15)
+    or      a
+    jr      nz, _ps_audible
+    bit     4, e
+    ret     z
+    ld      a, #0x3F            ; Until the volume is set again. The other sounds stay away
+    call    set_master_volume
+_ps_audible:
     call    find_channel        ; C = channel, IX = its state
     ret     c
 
@@ -2719,8 +2729,15 @@ _sdt_vwr:
     or      #0xC0                   ; Center pan
     ld      e, a
     ld      c, SEQ_CH (ix)
+    ld      a, (master_vol_15)
+    or      a
+    jr      z, _sdt_silent          ; A coin may have the channels turned up, see play_sfx
     pop     af
     call    start_adpcm_a
+    jr      _sdt_hit
+_sdt_silent:
+    pop     af
+_sdt_hit:
 
     ;; Atomically flag ADPCM-A drum hit (bit 1) for 68k beat visualizer telemetry
     ld      hl, #seq_hit_flags
