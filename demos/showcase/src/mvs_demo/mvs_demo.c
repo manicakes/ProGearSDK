@@ -45,7 +45,7 @@ static MVSDemoState *state;
 #define ACT_COIN2  2
 
 /* Display positions */
-#define INFO_X   2
+#define INFO_X   NG_FIX_SAFE_LEFT
 #define VALUE_X  22
 #define SYSTEM_Y 4
 #define DIP_Y    8

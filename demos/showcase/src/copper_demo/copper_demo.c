@@ -213,9 +213,9 @@ static const char *mode_name(CopperMode m) {
 
 static void draw_header(void) {
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "NEOCOPPER ASM RASTER");
-    NGTextPrint(NGFixLayoutXY(2, 4), 0, mode_name(state->mode));
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 4), 0, mode_name(state->mode));
     NGTextPrint(NGFixLayoutXY(20, 4), 0, state->shadow_enabled ? "SHADOW:ON " : "SHADOW:OFF");
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0,
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 0, -1), 0,
                 "DPAD:STEER/SPD  A:SHADOW  B:MODE");
 }
 

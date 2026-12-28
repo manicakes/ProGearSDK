@@ -330,9 +330,9 @@ static void set_hero_anim(u8 anim) {
 
 static void draw_hud(void) {
     if (state->stage_cleared) {
-        NGTextPrint(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, -1, 1), 0, "STAGE CLEAR! ");
+        NGTextPrint(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, 0, 1), 0, "STAGE CLEAR! ");
     } else {
-        NGTextPrintf(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, -1, 1), 0, "MECHS %d/%d  ",
+        NGTextPrintf(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, 0, 1), 0, "MECHS %d/%d  ",
                      state->defeated, MAX_WALKERS);
     }
 }
@@ -354,7 +354,7 @@ static void draw_charge_hud(u8 force) {
         "CHG [===-]  ", "CHG [====]  ", "CHG [MAX!!] ",
     };
     u8 pal = (tier == 5) ? 3 : 0;
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_TOP, 1, 2), pal, BARS[tier]);
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_TOP, 0, 2), pal, BARS[tier]);
 }
 
 static void spawn_sparks(fixed x, fixed y, u8 count, u8 pal, u8 use_fx) {
@@ -1360,8 +1360,8 @@ void TilemapDemoInit(void) {
     NGDebugSetBoxPalette(NG_BOX_HURT, 2);
     NGDebugSetBoxPalette(NG_BOX_USER1, 3);
 
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_TOP, 1, 1), 0, "NEO-TOKYO SHOWCASE");
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, 0), 0,
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_TOP, 0, 1), 0, "NEO-TOKYO SHOWCASE");
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 0, 0), 0,
                 "A:FIRE/HOLD CHG B:JUMP D:ZOOM");
 
     reset_level_state();

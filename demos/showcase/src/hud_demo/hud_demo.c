@@ -60,10 +60,10 @@ static const char *const story =
     "colors in the middle of a line.\nEnough. " NG_TEXT_PAL_1 "Show me what you have!";
 
 static void draw_hud(void) {
-    NGTextPrint(NGFixLayoutXY(2, HUD_ROW - 1), 0, "PLAYER");
-    NGTextPrint(NGFixLayoutXY(33, HUD_ROW - 1), 0, "RIVAL");
-    NGTextPrint(NGFixLayoutXY(2, 26), 0, "POWER");
-    NGTextPrint(NGFixLayoutXY(24, 26), 0, "SCORE");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, HUD_ROW - 1), 0, "PLAYER");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_RIGHT - 4, HUD_ROW - 1), 0, "RIVAL");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 26), 0, "POWER");
+    NGTextPrint(NGFixLayoutXY(23, 26), 0, "SCORE");
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_BOTTOM), 0,
                 "A PUNCH  B TALK  C NEW ROUND");
     NGGaugeRedraw(&state->player_gauge);
@@ -111,16 +111,17 @@ void HudDemoInit(void) {
     state->player = add_fighter(NEAR_X, 11, 0);
     state->rival = add_fighter(FAR_X, 10, 1);
 
-    NGGaugeInit(&state->player_gauge, 2, HUD_ROW, GAUGE_WIDTH, MAX_HEALTH, 0);
+    NGGaugeInit(&state->player_gauge, NG_FIX_SAFE_LEFT, HUD_ROW, GAUGE_WIDTH, MAX_HEALTH, 0);
     NGGaugeSetMirrored(&state->player_gauge, 1);
-    NGGaugeInit(&state->rival_gauge, 40 - 2 - GAUGE_WIDTH, HUD_ROW, GAUGE_WIDTH, MAX_HEALTH, 0);
+    NGGaugeInit(&state->rival_gauge, NG_FIX_SAFE_RIGHT + 1 - GAUGE_WIDTH, HUD_ROW, GAUGE_WIDTH,
+                MAX_HEALTH, 0);
 
     NGPalSetColor(PAL_POWER, NG_FIX_COLOR_TEXT, NG_RGB(31, 28, 8));
     NGPalSetColor(PAL_POWER, NG_FIX_COLOR_SHADOW, NG_COLOR_BLACK);
     NGGaugeSetColors(PAL_POWER, NG_RGB(8, 22, 31), NG_COLOR_WHITE, NG_RGB(6, 6, 9));
-    NGGaugeInit(&state->power_gauge, 8, 26, 10, 8, PAL_POWER);
+    NGGaugeInit(&state->power_gauge, 9, 26, 10, 8, PAL_POWER);
 
-    NGCounterInit(&state->score, 30, 26, 8, 0);
+    NGCounterInit(&state->score, 29, 26, 8, 0);
     NGCounterSetZeros(&state->score, 1);
     NGTextBoxInit(&state->dialog, 4, 8, 32, 6, 0);
     NGTextBoxSetSound(&state->dialog, NGSFX_PROGEARSDK_UI_CLICK);

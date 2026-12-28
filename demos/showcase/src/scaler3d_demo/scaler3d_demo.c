@@ -118,9 +118,9 @@ static const u16 FLOOR_B[4] = {
 static void draw_header(void) {
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0,
                 "3D SUPER-SCALER + C-ROM FLIPBOOK");
-    NGTextPrint(NGFixLayoutXY(2, 4), 0, "Z-SORT:32  1/Z LUT  BOOST:");
-    NGTextPrint(NGFixLayoutXY(28, 4), 0, state->boost ? "HYPER!" : "CRUISE");
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0,
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 4), 0, "Z-SORT:32  1/Z LUT  BOOST:");
+    NGTextPrint(NGFixLayoutXY(29, 4), 0, state->boost ? "HYPER!" : "CRUISE");
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 0, -1), 0,
                 "DPAD:FLY  A:LASER  B:BOOST");
 }
 

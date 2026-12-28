@@ -39,16 +39,16 @@ static u8 title_shown;
 void HudRedraw(void) {
     if (!shown)
         return;
-    NGFixDrawImage(1, ROW, &NGFixImage_portrait_hero);
+    NGFixDrawImage(NG_FIX_SAFE_LEFT, ROW, &NGFixImage_portrait_hero);
     NGGaugeRedraw(&life);
     NGGaugeRedraw(&energy);
-    NGTextPrint(NGFixLayoutXY(6, ROW), PAL_TEXT, "LIFE");
-    NGTextPrint(NGFixLayoutXY(6, ROW + 2), PAL_TEXT, "TIDE");
+    NGTextPrint(NGFixLayoutXY(8, ROW), PAL_TEXT, "LIFE");
+    NGTextPrint(NGFixLayoutXY(8, ROW + 2), PAL_TEXT, "TIDE");
     NGTextPrint(NGFixLayoutXY(18, ROW), PAL_HINT, "SCORE");
     NGCounterRedraw(&score);
     if (boss_shown) {
-        NGFixDrawImage(35, ROW, &NGFixImage_portrait_boss);
-        NGTextPrint(NGFixLayoutXY(25, ROW), PAL_BOSS, "LEVIATHAN");
+        NGFixDrawImage(NG_FIX_SAFE_RIGHT - 3, ROW, &NGFixImage_portrait_boss);
+        NGTextPrint(NGFixLayoutXY(24, ROW), PAL_BOSS, "LEVIATHAN");
         NGGaugeRedraw(&boss_life);
     }
 }
@@ -66,7 +66,7 @@ void HudShow(u8 visible) {
 void HudShowBoss(u8 visible) {
     boss_shown = visible;
     if (visible) {
-        NGGaugeInit(&boss_life, 24, ROW + 1, 11, BossGetMaxLife(), PAL_BOSS);
+        NGGaugeInit(&boss_life, 25, ROW + 1, 8, BossGetMaxLife(), PAL_BOSS);
         NGGaugeSetMirrored(&boss_life, 1);
         NGGaugeSet(&boss_life, BossGetLife());
         HudRedraw();
@@ -76,8 +76,8 @@ void HudShowBoss(u8 visible) {
 }
 
 void HudReset(void) {
-    NGGaugeInit(&life, 6, ROW + 1, 9, hero.max_life, PAL_LIFE);
-    NGGaugeInit(&energy, 6, ROW + 3, 9, HERO_ENERGY, PAL_ENERGY);
+    NGGaugeInit(&life, 8, ROW + 1, 8, hero.max_life, PAL_LIFE);
+    NGGaugeInit(&energy, 8, ROW + 3, 8, HERO_ENERGY, PAL_ENERGY);
     NGGaugeJump(&energy, hero.energy);
     game.score = 0;
     NGCounterJump(&score, 0);
@@ -134,7 +134,7 @@ static void update_combo(void) {
     NGSpringSetTarget(&combo_scale, combo_frames < 8 ? FIX(24) : FIX(176));
     NGSpringUpdate(&combo_scale);
     if (hits >= 3 || combo_frames < 8)
-        NGSpriteTextPlace(combo, 270, 82, (u16)NGClamp(NGSpringGetInt(&combo_scale), 24, 256));
+        NGSpriteTextPlace(combo, 248, 82, (u16)NGClamp(NGSpringGetInt(&combo_scale), 24, 256));
 }
 
 /* === Large text === */
@@ -234,7 +234,7 @@ void HudInit(void) {
 
     NGCounterInit(&score, 17, ROW + 1, 7, PAL_TEXT);
     NGCounterSetZeros(&score, 1);
-    NGTextBoxInit(&box, 2, 9, 36, 7, PAL_TEXT);
+    NGTextBoxInit(&box, NG_FIX_SAFE_LEFT, 9, NG_FIX_SAFE_WIDTH, 7, PAL_TEXT);
     NGTextBoxSetFont(&box, NGFIX_FONT_BOX);
     NGTextBoxSetSound(&box, NGSFX_TICK);
 

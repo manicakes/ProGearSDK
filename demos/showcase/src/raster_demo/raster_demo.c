@@ -166,16 +166,16 @@ static const char *get_effect_name(RasterEffect effect) {
 static void draw_info(void) {
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "RASTER EFFECTS DEMO");
 
-    NGTextPrint(NGFixLayoutXY(2, 4), 0, "LINE BY LINE");
-    NGTextPrint(NGFixLayoutXY(2, 5), 0, "------------");
-    NGTextPrint(NGFixLayoutXY(2, 7), 0, "Effect:");
-    NGTextPrint(NGFixLayoutXY(2, 8), 0, "Status:");
-    NGTextPrint(NGFixLayoutXY(2, 10), 0, "Timer interrupts change");
-    NGTextPrint(NGFixLayoutXY(2, 11), 0, "colors and positions while");
-    NGTextPrint(NGFixLayoutXY(2, 12), 0, "the picture is drawn.");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 4), 0, "LINE BY LINE");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 5), 0, "------------");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 7), 0, "Effect:");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 8), 0, "Status:");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 10), 0, "Timer interrupts change");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 11), 0, "colors and positions while");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 12), 0, "the picture is drawn.");
 
-    NGTextPrint(NGFixLayoutXY(2, 14), 0, "Press A to toggle effect");
-    NGTextPrint(NGFixLayoutXY(2, 15), 0, "Press B for next effect");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 14), 0, "Press A to toggle effect");
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 15), 0, "Press B for next effect");
 }
 
 static void update_info(void) {

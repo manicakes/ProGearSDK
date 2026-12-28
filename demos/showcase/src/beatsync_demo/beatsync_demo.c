@@ -90,8 +90,8 @@ static void draw_static_labels(void) {
     NGTextPrint(NGFixLayoutXY(12, 22), 0, "DRUM");
     NGTextPrint(NGFixLayoutXY(24, 22), 0, "SSG");
     NGTextPrint(NGFixLayoutXY(31, 22), 0, "LPF");
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0,
-                "UP/DN:FM LPF  A:UNDERWATER  B:PAUSE");
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 0, -1), 0,
+                "UP/DN:LPF  A:UNDERWATER  B:PAUSE");
 }
 
 static void draw_status_line(void) {
@@ -140,7 +140,7 @@ static void draw_status_line(void) {
     }
     buf[34] = '\0';
 
-    NGTextPrint(NGFixLayoutXY(2, 4), 0, buf);
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 4), 0, buf);
     state->last_hud_beat = state->cur_beat;
     state->last_hud_filter = state->fm_filter;
     state->last_hud_paused = state->music_paused_user;

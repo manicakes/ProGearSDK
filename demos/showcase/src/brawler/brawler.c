@@ -136,7 +136,7 @@ static fixed arena_camera_x(u8 arena) {
 }
 
 static void draw_hud(void) {
-    NGTextPrintf(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, -1, 1), 0, "AREA %d  KO %d",
+    NGTextPrintf(NGFixLayoutOffset(NG_ALIGN_RIGHT, NG_ALIGN_TOP, 0, 1), 0, "AREA %d  KO %d",
                  state->arena + 1, state->defeated);
 }
 
@@ -395,7 +395,7 @@ void BrawlerInit(void) {
     NGEngineSetActiveMenu(state->menu);
 
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "BRAWLER");
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0, "DPAD:WALK  A:PUNCH");
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 0, -1), 0, "DPAD:WALK  A:PUNCH");
 
     NGDebugSetEnabled(1);
     NGDebugResetPeaks();

@@ -134,9 +134,9 @@ static const char *mode_label(BossMode m) {
 
 static void draw_header(void) {
     NGTextPrint(NGFixLayoutAlign(NG_ALIGN_CENTER, NG_ALIGN_TOP), 0, "SKELETAL FK/IK + VERLET BOSS");
-    NGTextPrint(NGFixLayoutXY(2, 4), 0, "RIG:18  TAIL:10  MODE:");
-    NGTextPrint(NGFixLayoutXY(24, 4), 0, mode_label(state->mode));
-    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 1, -1), 0,
+    NGTextPrint(NGFixLayoutXY(NG_FIX_SAFE_LEFT, 4), 0, "RIG:18  TAIL:10  MODE:");
+    NGTextPrint(NGFixLayoutXY(25, 4), 0, mode_label(state->mode));
+    NGTextPrint(NGFixLayoutOffset(NG_ALIGN_LEFT, NG_ALIGN_BOTTOM, 0, -1), 0,
                 "DPAD:TARGET  A:LUNGE  B:MODE");
 }
 
