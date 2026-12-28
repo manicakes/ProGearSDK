@@ -139,6 +139,8 @@ void NGArcadeSetCoinSound(u8 sfx_index) {
     coin_sound = sfx_index;
     if (!has_coin_sound && NG_BIOS_MVS_FLAG && NGArcadeIsTitle() && !ng_save_ended) {
         play_coin();
+        while (ng_audio_pending) /* Now, not when the title is loaded */
+            NGAudioUpdate();
         title_coin_frame = NGGetFrameCount() + SAME_COIN_FRAMES;
     }
     has_coin_sound = 1;

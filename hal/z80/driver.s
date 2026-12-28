@@ -1024,7 +1024,9 @@ _aemv_done:
 
 ;;; Play SFX sample D (0..255), E = pan (bits 6-7) | priority (bits 0-3).
 ;;;
-;;; Takes a silent channel if there is one. If not, takes over from the sound
+;;; Takes a silent channel if there is one, and the last of these: songs have their drums
+;;; on the first ones, and a song that starts would cut the sound off. If there is none,
+;;; takes over from the sound
 ;;; with the lowest priority, and of these from the oldest. If every sound that
 ;;; is playing is more important, the new one is left out.
 play_sfx:
@@ -1140,15 +1142,21 @@ find_channel:
     ld      l, a                ; L = channels open to sounds
     ld      a, (adpcm_a_busy)
     cpl
-    and     l
-    ld      h, a                ; H = silent ones of these
+    and     l                   ; A = silent ones of these
+    ld      c, #6
+    jr      z, _fc_busy
+_fc_silent:
+    dec     c
+    bit     5, a
+    jr      nz, _fc_found
+    add     a, a
+    jr      _fc_silent
 
+_fc_busy:
     ld      ix, #sfx_channels
     ld      bc, #0x06FF         ; B = channels left, C = best channel
     ld      d, #0               ; D = age of the best
 _fc_try:
-    srl     h
-    jr      c, _fc_silent
     srl     l
     jr      nc, _fc_next        ; Belongs to the song
     ld      a, SFX_PRIO (ix)
@@ -1186,10 +1194,6 @@ _fc_next:
     pop     de
     scf
     ret
-_fc_silent:
-    ld      a, #6
-    sub     b
-    ld      c, a
 _fc_found:
     call    sfx_channel
     pop     de

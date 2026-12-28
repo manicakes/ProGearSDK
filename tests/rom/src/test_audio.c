@@ -85,8 +85,8 @@ static void test_channels(void) {
     NGSfxPlayPan(NGSFX_HIT, NG_PAN_LEFT);
     NGSfxPlayPan(NGSFX_HIT, NG_PAN_RIGHT);
     rt_frames(2);
-    RT_CHECK_EQ(pan_of(0), 0x80);
-    RT_CHECK_EQ(pan_of(1), 0x40);
+    RT_CHECK_EQ(pan_of(5), 0x80); /* From the last one on */
+    RT_CHECK_EQ(pan_of(4), 0x40);
     quiet();
 
     rt_case("important sounds are kept");
@@ -97,17 +97,17 @@ static void test_channels(void) {
     for (u8 i = 0; i < 7; i++) /* Goes round over the five others */
         NGSfxPlay(NGSFX_HIT);
     rt_frames(2);
-    RT_CHECK_EQ(pan_of(0), 0x80);
+    RT_CHECK_EQ(pan_of(5), 0x80);
 
     before = (u8)starts();
     NGSfxPlayPriority(NGSFX_KICK, NG_PAN_CENTER, NG_SFX_PRIORITY_LOW);
     rt_frames(2);
     RT_CHECK_EQ((u8)starts(), before); /* Not important enough */
 
-    u8 on_three = starts_on(3);
-    NGSfxPlay(NGSFX_HIT); /* 1 and 2 were restarted last, so 3 is the oldest */
+    u8 on_two = starts_on(2);
+    NGSfxPlay(NGSFX_HIT); /* 4 and 3 were restarted last, so 2 is the oldest */
     rt_frames(2);
-    RT_CHECK_EQ(starts_on(3), on_three + 1);
+    RT_CHECK_EQ(starts_on(2), on_two + 1);
     quiet();
 }
 
@@ -141,6 +141,17 @@ static void test_music(void) {
     NGMusicFadeOut(30);
     frames = frames_until_silent(200);
     RT_CHECK(frames >= 28 && frames <= 34);
+
+    rt_case("the drums of a song that starts leave sounds alone");
+    NGSfxPlay(NGSFX_HIT);
+    rt_frames(2);
+    u8 sound = starts_on(5);
+    u16 all = starts();
+    NGSongPlay(0);
+    rt_frames(15); /* The sound takes 19 */
+    RT_CHECK(starts() > all);
+    RT_CHECK_EQ(starts_on(5), sound);
+    quiet();
 
     rt_case("songs");
     NGSongPlay(0);
