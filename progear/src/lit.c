@@ -202,6 +202,7 @@ static void link_engine(void) {
     _ng_lit_first = light_first;
     _ng_lit_rest = light_rest;
     _ng_lit_clear = clear;
+    _ng_lit_active = 1;
 }
 
 static Thing *resolve(NGLitHandle handle) {

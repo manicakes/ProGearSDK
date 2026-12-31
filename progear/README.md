@@ -518,6 +518,37 @@ NGSpriteTextSet(combo, "12 HITS");
 NGSpriteTextPlace(combo, 160, 60, 256);
 ```
 
+### transition.h - From One Place to the Next
+
+```c
+// The room burns away, and the next one opens with a circle around the hero
+static const NGTransition out = {.wipe = &NGWipe_patches, .tiles = &NGWipeTiles_burn, .frames = 60,
+                                 .edge = NG_RGB(31, 13, 2)};
+static const NGTransition in = {.wipe = &NGWipe_circle_out, .frames = 40};
+
+NGTransitionCover(&out);                // It goes on by itself
+
+if (NGTransitionIsCovered()) {          // Every frame. Nobody sees what happens now
+    load_next_room();
+    draw_life_bars();                   // They appear together with the picture
+    NGCameraWorldToScreen(hero_x, hero_y, &x, &y);
+    NGTransitionSetFocus(x, y);
+    NGTransitionReveal(&in);
+}
+```
+
+Any combination works, in any color:
+
+- **Wipe**, what goes first: `right`, `left`, `down`, `up`, `diagonal`, `blinds`, `clock`, `patches`,
+  `scattered`, `everywhere`, and around a focus `circle_in`, `circle_out`, `box_in`, `box_out`,
+  `curtain_in`, `curtain_out`. An own one is a small table, see `NGWipe`.
+- **Tiles**, how each part goes: `dots` like a fade, `diamonds`, or `burn` with a glowing edge. Own
+  ones come from `fix_tiles`, see `NGWipeTiles`.
+- **`tile_frames`**, how soft the edge is: few for a hard one, as many as `frames` for an even fade.
+
+It is made of tiles of the fix layer, so it needs no sprites. The colors 8 to 11 of one fix palette
+are all it takes, and a frame of it costs 25 to 65 lines.
+
 ### ui.h - Menus
 
 ```c

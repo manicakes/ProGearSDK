@@ -119,6 +119,7 @@ The codebase is split into three libraries:
 - `spring.h` - Animation easing
 - `ui.h` - Menu system
 - `hud.h` - Gauges, counters, credits and text boxes on the fix layer
+- `transition.h` - Covers the screen tile by tile and shows it again: wipes, dither, diamonds, burning edges
 - `sprite_text.h` - Large text made of sprites
 - `engine.h` - Game loop lifecycle
 - `debug.h` - Frame time, profiler zones, sprite budget, box overlays
@@ -139,6 +140,12 @@ interrupt uploads it, while the game works on the next frame (`engine.c`, "Worki
 Do not write VRAM directly from engine code. Tile maps of visual
 assets are stored column by column so that VBlank can copy them from ROM.
 `progear/src/graphic_internal.h` describes how graphics get their sprites.
+
+The fix layer is drawn on directly, not through the queue. While a transition (`transition.c`)
+runs or covers the screen, `ng_fix_layer` sends all of that to a hidden copy of the layer in VRAM,
+and `transition.c` alone writes what one sees. Draw on the fix layer with `ng_fix.h`, or do the
+same as it: write to `ng_fix_layer` and call `_NGFixDrawsAt()`. `tools/gen_transitions.py` draws the
+tiles and works out the maps.
 
 ### System ROM
 

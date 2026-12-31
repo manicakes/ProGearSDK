@@ -10,10 +10,20 @@
 #include <stdarg.h>
 
 static u16 font_base = 0;
+u16 ng_fix_layer = NG_FIX_VRAM;
+u8 ng_fix_watched;
+u8 ng_fix_touched[NG_FIX_WIDTH];
+
+void _NGFixTouch(u8 x, u8 width) {
+    for (u8 *t = &ng_fix_touched[x]; width && t < &ng_fix_touched[NG_FIX_WIDTH]; width--)
+        *t++ = 1;
+}
 
 void NGFixPut(u8 x, u8 y, u16 tile, u8 palette) {
     if (x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
         return;
+
+    _NGFixDrawsAt(x, 1);
 
     /* Use optimized indexed addressing for VRAM access.
      * "move.w X,d(An)" is faster than "move.w X,xxx.L" */
@@ -21,7 +31,7 @@ void NGFixPut(u8 x, u8 y, u16 tile, u8 palette) {
     NG_VRAM_DECLARE_BASE();
 
     /* Fix layer is column-major: address = base + (x * 32) + y */
-    NG_VRAM_SET_ADDR_FAST(NG_FIX_VRAM + (x << 5) + y);
+    NG_VRAM_SET_ADDR_FAST(ng_fix_layer + (x << 5) + y);
     NG_VRAM_WRITE_FAST(((u16)palette << 12) | (tile & 0x0FFF));
     NGInterruptRestore(sr);
 }
@@ -31,12 +41,13 @@ void NGFixClear(u8 x, u8 y, u8 w, u8 h) {
 }
 
 void NGFixClearAll(void) {
+    _NGFixDrawsAt(0, NG_FIX_WIDTH);
     /* Optimized full-screen clear using DBF loop.
      * Total tiles: 40 columns * 32 rows = 1280 words.
      * DBF loop is significantly faster than C for-loop. */
     u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
-    NG_VRAM_SETUP_FAST(NG_FIX_VRAM, 1);
+    NG_VRAM_SETUP_FAST(ng_fix_layer, 1);
     NG_VRAM_CLEAR_FAST(NG_FIX_WIDTH * NG_FIX_HEIGHT);
     NGInterruptRestore(sr);
 }
@@ -45,6 +56,7 @@ void NGFixFill(u8 x, u8 y, u8 w, u8 h, u16 tile, u8 palette) {
     if (w == 0 || h == 0 || x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
         return;
 
+    _NGFixDrawsAt(x, w);
     u8 cols = w;
     if ((u16)x + cols > NG_FIX_WIDTH)
         cols = (u8)(NG_FIX_WIDTH - x);
@@ -54,7 +66,7 @@ void NGFixFill(u8 x, u8 y, u8 w, u8 h, u16 tile, u8 palette) {
 
     for (u8 row = 0; row < h && (u16)y + row < NG_FIX_HEIGHT; row++) {
         u16 sr = NGInterruptDisable();
-        NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + (y + row), 32);
+        NG_VRAM_SETUP_FAST(ng_fix_layer + (x << 5) + (y + row), 32);
         for (u8 col = 0; col < cols; col++) {
             NG_VRAM_WRITE_FAST(entry);
         }
@@ -68,6 +80,7 @@ void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 b
     if (w < 2 || h < 2 || x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
         return;
 
+    _NGFixDrawsAt(x, w);
     u16 pal = (u16)((u16)(palette & 0x0Fu) << 12);
     u16 e_tl = (u16)(pal | (tl & 0x0FFFu));
     u16 e_tr = (u16)(pal | (tr & 0x0FFFu));
@@ -84,7 +97,7 @@ void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 b
 
     for (u8 row = y; row <= bottom && row < NG_FIX_HEIGHT; row++) {
         u16 sr = NGInterruptDisable();
-        NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + row, 32);
+        NG_VRAM_SETUP_FAST(ng_fix_layer + (x << 5) + row, 32);
         for (u8 col = x; col <= right && col < NG_FIX_WIDTH; col++) {
             u16 val;
             if (row == y) {
@@ -117,13 +130,14 @@ void NGFixDrawBoxTiles(u8 x, u8 y, u8 w, u8 h, u8 palette, u16 tl, u16 tr, u16 b
 void NGFixDrawImage(u8 x, u8 y, const NGFixImage *image) {
     if (!image || x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
         return;
+    _NGFixDrawsAt(x, image->width);
     u16 entry = (u16)(((u16)image->palette << 12) | image->tile);
     NG_VRAM_DECLARE_BASE();
 
     for (u8 col = 0; col < image->width && x + col < NG_FIX_WIDTH; col++) {
         u16 e = (u16)(entry + col);
         u16 sr = NGInterruptDisable();
-        NG_VRAM_SETUP_FAST(NG_FIX_VRAM + ((x + col) << 5) + y, 1);
+        NG_VRAM_SETUP_FAST(ng_fix_layer + ((x + col) << 5) + y, 1);
         for (u8 row = 0; row < image->height && y + row < NG_FIX_HEIGHT; row++) {
             NG_VRAM_WRITE_FAST(e);
             e = (u16)(e + image->width);
@@ -213,13 +227,14 @@ void NGTextPrint(NGFixLayout layout, u8 palette, const char *str) {
     u8 x = calc_x(layout, text_len);
     u8 y = calc_y(layout);
 
+    _NGFixDrawsAt(x, text_len);
     u16 pal = (u16)palette << 12;
 
     /* Use optimized indexed addressing for faster VRAM writes.
      * Guarded against raster timer ISRs modifying VRAMADDR/VRAMMOD. */
     u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
-    NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + y, 32);
+    NG_VRAM_SETUP_FAST(ng_fix_layer + (x << 5) + y, 32);
 
     while (*str && x < NG_FIX_WIDTH) {
         u8 c = (u8)*str++;
@@ -433,6 +448,7 @@ void NGFixPrintU16(u8 x, u8 y, u8 palette, u16 value, u8 min_digits) {
     if (x >= NG_FIX_WIDTH || y >= NG_FIX_HEIGHT)
         return;
 
+    _NGFixDrawsAt(x, 5);
     char digits[5];
     u8 n = 0;
     do {
@@ -451,7 +467,7 @@ void NGFixPrintU16(u8 x, u8 y, u8 palette, u16 value, u8 min_digits) {
     u16 pal = (u16)palette << 12;
     u16 sr = NGInterruptDisable();
     NG_VRAM_DECLARE_BASE();
-    NG_VRAM_SETUP_FAST(NG_FIX_VRAM + (x << 5) + y, 32);
+    NG_VRAM_SETUP_FAST(ng_fix_layer + (x << 5) + y, 32);
 
     while (n > 0 && x < NG_FIX_WIDTH) {
         NG_VRAM_WRITE_FAST(pal | (u16)(font_base + (u8)digits[--n]));

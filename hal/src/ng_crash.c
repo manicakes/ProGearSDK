@@ -77,6 +77,8 @@ static void prepare_screen(void) {
         NG_VRAM_SET_ADDR_FAST((u16)(NG_SCB3_BASE + i));
         NG_VRAM_WRITE_FAST(0);
     }
+    ng_fix_layer = NG_FIX_VRAM;
+    ng_fix_watched = 0;
     NGFixClearAll();
     NGTextSetFont(768);
     row = 3;

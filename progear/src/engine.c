@@ -45,9 +45,12 @@ static u32 g_reported_lag = 0;
 void (*_ng_raster_update)(void);
 void (*_ng_raster_clear)(void);
 u8 _ng_raster_active;
+void (*_ng_transition_update)(void);
+u8 _ng_transition_active;
 void (*_ng_lit_first)(void);
 void (*_ng_lit_rest)(void);
 void (*_ng_lit_clear)(void);
+u8 _ng_lit_active;
 
 // Weak default - games using progear_assets.py provide a strong definition that loads palette data
 __attribute__((weak)) void NGPalInitAssets(void) {}
@@ -310,7 +313,7 @@ void NGEngineFrameEnd(void) {
 
     // Advance the simulation and queue what changed on screen
     NGSceneUpdate();
-    if (_ng_lit_first)
+    if (_ng_lit_active) /* Quicker than a look at the pointer */
         _ng_lit_first();
     NGLightingUpdate();
     NGVramQReserve(_NGLightingVBlankCost());
@@ -321,6 +324,8 @@ void NGEngineFrameEnd(void) {
             _NGEngineWaitShown();
         _ng_raster_update();
     }
+    if (_ng_transition_active)
+        _ng_transition_update();
     if (ng_coin_due) /* Hardly ever, so without a call */
         NGArcadeUpdate();
     NGAudioFrame();
@@ -328,7 +333,7 @@ void NGEngineFrameEnd(void) {
     _NGDebugFrameEnd();
 
     // In the time that is left
-    if (_ng_lit_rest)
+    if (_ng_lit_active)
         _ng_lit_rest();
 }
 

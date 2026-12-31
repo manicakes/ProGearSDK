@@ -73,6 +73,7 @@ These tools are used for development and testing:
 | `gen_solid_tile.py` | Creates solid color test tiles for C-ROM debugging |
 | `gen_test_sprite.py` | Creates test sprite sheets for pipeline testing |
 | `gen_hud_tiles.py` | Draws the gauge and the frame that the engine brings along |
+| `gen_transitions.py` | Draws the tiles of `transition.h` and works out the order of its wipes |
 | `gen_drums.py` | Synthesizes a small drum kit for songs |
 | `gen_ball.py`, `gen_big_font.py`, `gen_demo_sprites.py`, `gen_fighter.py`, `gen_phase4_assets.py` | Art of the showcase |
 | `srom_utils.py` | Used by the scripts for the fix layer |
@@ -349,7 +350,7 @@ with 32 different instruments between them.
 
 ### Fonts, Pictures and Gauges for the Fix Layer
 
-`fix_tiles:` puts your own 8x8 tiles into the S-ROM. There is room for almost 3000.
+`fix_tiles:` puts your own 8x8 tiles into the S-ROM. There is room for about 2600.
 
 ```yaml
 fix_palettes:                       # The fix layer uses palettes 0 to 15

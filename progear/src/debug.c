@@ -240,14 +240,16 @@ static inline void put_cell(u8 cx, u8 cy, u16 vram_word) {
     if (g_cell_count >= DEBUG_MAX_BOX_CELLS)
         return;
 
-    NGVramQPut((u16)(NG_FIX_VRAM + ((u16)cx << 5) + cy), vram_word);
+    _NGFixDrawsAt(cx, 1);
+    NGVramQPut((u16)(ng_fix_layer + ((u16)cx << 5) + cy), vram_word);
     g_cells[g_cell_count++] = (u16)(((u16)cx << 8) | cy);
 }
 
 void NGDebugClearBoxes(void) {
     for (u16 i = 0; i < g_cell_count; i++) {
         u16 cell = g_cells[i];
-        NGVramQPut((u16)(NG_FIX_VRAM + ((cell >> 8) << 5) + (cell & 0xFFu)), 0);
+        _NGFixDrawsAt((u8)(cell >> 8), 1);
+        NGVramQPut((u16)(ng_fix_layer + ((cell >> 8) << 5) + (cell & 0xFFu)), 0);
     }
     g_cell_count = 0;
 }
@@ -439,7 +441,8 @@ void NGDebugDrawHUD(u8 row) {
     u16 length = (u16)(p - buf);
     if (length > NG_FIX_SAFE_WIDTH)
         length = NG_FIX_SAFE_WIDTH;
-    u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (NG_FIX_SAFE_LEFT << 5) + row), 32, length);
+    _NGFixDrawsAt(NG_FIX_SAFE_LEFT, (u8)length);
+    u16 *out = NGVramQRun((u16)(ng_fix_layer + (NG_FIX_SAFE_LEFT << 5) + row), 32, length);
     for (u16 i = 0; i < length; i++)
         out[i] = (u16)(font_base + (u8)buf[i]);
 }
@@ -481,7 +484,8 @@ void NGDebugDrawProfile(u8 row) {
         p = fmt_u16_3(p, z->shown_longest);
 
         u16 length = (u16)(p - buf);
-        u16 *out = NGVramQRun((u16)(NG_FIX_VRAM + (NG_FIX_SAFE_LEFT << 5) + row), 32, length);
+        _NGFixDrawsAt(NG_FIX_SAFE_LEFT, (u8)length);
+        u16 *out = NGVramQRun((u16)(ng_fix_layer + (NG_FIX_SAFE_LEFT << 5) + row), 32, length);
         for (u16 c = 0; c < length; c++)
             out[c] = (u16)(font_base + (u8)buf[c]);
         row++;

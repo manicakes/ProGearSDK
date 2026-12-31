@@ -52,6 +52,7 @@ as well.
 | Super-Scaler 3D | A flight through a canyon of sprites placed in 3D |
 | Beat Visualizer | A sequenced song, a scene that moves with it, and a filter for its sound |
 | HUD and Text | Life bars, counters, dialog boxes, large text |
+| Transitions | Covering the screen and showing it again: 13 wipes, 3 kinds of tiles, any color |
 
 ## Project Structure
 

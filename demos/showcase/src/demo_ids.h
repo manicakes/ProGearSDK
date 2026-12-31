@@ -22,5 +22,6 @@
 #define DEMO_ID_SCALER3D    11
 #define DEMO_ID_BEATSYNC    12
 #define DEMO_ID_HUD         13
+#define DEMO_ID_TRANSITIONS 14
 
 #endif // DEMO_IDS_H

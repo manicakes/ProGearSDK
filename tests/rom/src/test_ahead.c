@@ -246,6 +246,40 @@ static void test_zoom(void) {
     NGCameraSetScale(NG_CAM_SCALE_100);
 }
 
+/* The cover is on the screen when the game is told so, and nothing comes late after the end */
+static void test_transition(void) {
+    rt_case("transitions");
+    static const NGTransition t = {.wipe = &NGWipe_box_in, .frames = 20};
+    u16 covered = 0, empty = 0;
+    NGFixClearAll();
+    NGTransitionCover(&t);
+    while (!NGTransitionIsCovered()) {
+        NGEngineFrameStart();
+        NGEngineFrameEnd();
+    }
+    for (u16 i = 0; i < NG_FIX_WIDTH; i++) {
+        for (u16 y = NG_FIX_VISIBLE_TOP; y <= NG_FIX_VISIBLE_BOTTOM; y++)
+            covered = (u16)(covered + (rt_vram_read((u16)(NG_FIX_VRAM + i * 32 + y)) ==
+                                       NGWipeTiles_dots.tile + 16));
+    }
+    RT_CHECK_EQ(covered, 40 * 28);
+    NGTransitionReveal(&t);
+    while (NGTransitionIsRunning()) {
+        NGFixPut(3, 5, 0x123, 1);
+        NGEngineFrameStart();
+        NGEngineFrameEnd();
+    }
+    NGFixPut(3, 5, 0x124, 1);
+    settle();
+    RT_CHECK_EQ(rt_vram_read(NG_FIX_VRAM + 3 * 32 + 5), 0x1124);
+    for (u16 i = 0; i < NG_FIX_WIDTH; i++) {
+        for (u16 y = NG_FIX_VISIBLE_TOP; y <= NG_FIX_VISIBLE_BOTTOM; y++)
+            empty = (u16)(empty + (rt_vram_read((u16)(NG_FIX_VRAM + i * 32 + y)) == 0));
+    }
+    RT_CHECK_EQ(empty, 40 * 28 - 1);
+    NGFixClearAll();
+}
+
 int main(void) {
     static const NGEngineLimits limits = {.frames_ahead = 1};
     NGEngineInitWith(&limits);
@@ -255,5 +289,6 @@ int main(void) {
     test_effects();
     test_crowd();
     test_zoom();
+    test_transition();
     rt_done();
 }

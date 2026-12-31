@@ -15,7 +15,7 @@ visual_assets:
     source: ui/cursor.png
     palette: progearsdk_cursor_red
 
-# NG_HUD_GAUGE_TILES and NG_HUD_FRAME_TILES in hud.h: keep the order
+# NG_HUD_*_TILES in hud.h and NG_WIPE_TILES in transition.h: keep the order
 fix_tiles:
   - name: progearsdk_gauge
     source: ui/gauge.png
@@ -23,6 +23,15 @@ fix_tiles:
     gauge: true
   - name: progearsdk_frame
     source: ui/frame.png
+    indexed: true
+  - name: progearsdk_dots
+    source: ui/transition_dots.png
+    indexed: true
+  - name: progearsdk_diamonds
+    source: ui/transition_diamonds.png
+    indexed: true
+  - name: progearsdk_burn
+    source: ui/transition_burn.png
     indexed: true
 
 sound_effects:

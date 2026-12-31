@@ -136,10 +136,15 @@ extern void (*_ng_raster_clear)(void);
 /** The command list that runs is that of the raster effects */
 extern u8 _ng_raster_active;
 
+/** Set by the first transition. It is called as long as one runs or covers the screen */
+extern void (*_ng_transition_update)(void);
+extern u8 _ng_transition_active;
+
 /** The same for lit.c: before the graphics, and at the very end of a frame */
 extern void (*_ng_lit_first)(void);
 extern void (*_ng_lit_rest)(void);
 extern void (*_ng_lit_clear)(void);
+extern u8 _ng_lit_active;
 
 /** Expect the graphic to be scaled down this far, so it gets enough sprites at once */
 void _NGGraphicPlanScale(NGGraphic *g, u16 scale);

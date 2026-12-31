@@ -34,6 +34,7 @@ static int g_failures;
 void (*_ng_lit_first)(void);
 void (*_ng_lit_rest)(void);
 void (*_ng_lit_clear)(void);
+u8 _ng_lit_active;
 
 static u32 now;         /* In lines */
 static u8 lit_cost;     /* For each palette of a thing, 0 for floors */

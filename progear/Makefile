@@ -29,6 +29,7 @@ C_SOURCES = src/lighting.c \
             src/pool.c \
             src/raster.c \
             src/hud.c \
+            src/transition.c \
             src/sprite_text.c \
             src/dynlight.c \
             src/lit.c \

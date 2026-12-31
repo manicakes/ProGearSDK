@@ -98,6 +98,7 @@ High-level game development abstractions.
 | @ref dynlight.h | Lights at a place, and what they do to a palette |
 | @ref raster.h | Effects from line to line: gradients, waves, floors in perspective |
 | @ref hud.h | Gauges, counters, credits and text boxes on the fix layer |
+| @ref transition.h | Covers the screen with dots, diamonds or fire in any order, and shows it again |
 | @ref sprite_text.h | Large text made of sprites |
 | @ref ui.h | Menu system with spring animations |
 | @ref spring.h | Values that swing into place |

@@ -33,6 +33,7 @@
  * - @ref lit - Decides which palettes follow those lights in which frame
  * - @ref raster - Effects that change from line to line
  * - @ref hud - Gauges, counters and text boxes
+ * - @ref transition - Covering the screen in style, and showing it again
  * - @ref sprite_text - Large text made of sprites
  * - @ref ui - Menu system
  * - @ref spring - Spring physics animations
@@ -64,6 +65,7 @@
 
 /* Gauges, counters and text boxes */
 #include <hud.h>
+#include <transition.h>
 
 /* Large text made of sprites */
 #include <sprite_text.h>

@@ -56,6 +56,21 @@
 #define NG_FIX_COLOR_SHADOW 2 /**< Shadow/outline color index */
 /** @} */
 
+/** @cond INTERNAL
+ * Where everything is drawn: NG_FIX_VRAM, or as long as a transition covers the layer, a
+ * hidden copy of it. That is in a part of VRAM that only cartridges with a NEO-CMC use. */
+#define _NG_FIX_HIDDEN 0x7600
+extern u16 ng_fix_layer;
+/* While a transition watches: columns in which something was drawn */
+extern u8 ng_fix_watched;
+extern u8 ng_fix_touched[NG_FIX_WIDTH];
+void _NGFixTouch(u8 x, u8 width);
+static inline void _NGFixDrawsAt(u8 x, u8 width) {
+    if (ng_fix_watched)
+        _NGFixTouch(x, width);
+}
+/** @endcond */
+
 /** @name Text Layout System */
 /** @{ */
 
