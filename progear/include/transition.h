@@ -33,6 +33,9 @@
  *
  * A frame of it takes 25 to 65 lines. A cover begins 4 frames after the call, because the copy
  * is made first.
+ *
+ * What the game draws where the picture is open already appears within two frames, every other
+ * column first. For a large box that is a flicker, so open it after NGTransitionIsRunning().
  */
 
 #ifndef NG_TRANSITION_H
