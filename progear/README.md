@@ -521,6 +521,32 @@ NGSpriteTextSet(combo, "12 HITS");
 NGSpriteTextPlace(combo, 160, 60, 256);
 ```
 
+### flapboard.h - A Board of Split Flaps
+
+The board of an old station. Each place has a drum of flaps that only turns forward, letter by letter,
+until the right one is there. The asset has a few pictures for each character of the drum, in its order:
+the letter at rest, and then the flap that falls over it.
+
+```c
+static const NGFlapBoardConfig config = {
+    .flaps = &NGVisualAsset_flaps, .drum = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", .steps = 3,
+    .columns = 27, .rows = 7, .pitch = 10, .layer = NG_GRAPHIC_LAYER_BACKGROUND,
+};
+NGFlapBoard *board = NGFlapBoardCreate(&ng_arena_state, &config);
+NGFlapBoardSetPos(board, 24, 60);
+NGFlapBoardSet(board, 0, 0, "11:50 WHITE PLAINS");      // It is there already
+NGFlapBoardPrint(board, 0, 1, "NOW BOARDING", 2);       // Turns, each letter 2 frames after the last
+
+u16 fallen = NGFlapBoardUpdate(board);                  // Each frame. So many clicks are to be heard
+if (NGInputPressed(NG_PLAYER_1, NG_BTN_A))
+    NGFlapBoardHurry(board, 1);                         // Only the last two flaps of each letter
+if (!NGFlapBoardIsTurning(board, 1))
+    ;                                                   // All of the line can be read
+```
+
+It is a single graphic with one sprite for each column. While 80 flaps fall it takes about a fifth of a
+frame. A flap takes 6 bytes of RAM and 4 for each of its tiles.
+
 ### transition.h - From One Place to the Next
 
 ```c

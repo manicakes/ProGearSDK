@@ -121,6 +121,7 @@ The codebase is split into three libraries:
 - `hud.h` - Gauges, counters, credits and text boxes on the fix layer
 - `transition.h` - Covers the screen tile by tile and shows it again: wipes, dither, diamonds, burning edges
 - `sprite_text.h` - Large text made of sprites
+- `flapboard.h` - Boards of split flaps, as in old stations: letters flip until the right one is there
 - `engine.h` - Game loop lifecycle
 - `debug.h` - Frame time, profiler zones, sprite budget, box overlays
 - `progear.h` - Master header (includes HAL + all ProGear modules)

@@ -100,6 +100,7 @@ High-level game development abstractions.
 | @ref hud.h | Gauges, counters, credits and text boxes on the fix layer |
 | @ref transition.h | Covers the screen with dots, diamonds or fire in any order, and shows it again |
 | @ref sprite_text.h | Large text made of sprites |
+| @ref flapboard.h | Boards of split flaps, whose letters flip through the alphabet |
 | @ref ui.h | Menu system with spring animations |
 | @ref spring.h | Values that swing into place |
 | @ref graphic.h | Rectangles of hardware sprites, which everything above is made of |

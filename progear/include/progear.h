@@ -35,6 +35,7 @@
  * - @ref hud - Gauges, counters and text boxes
  * - @ref transition - Covering the screen in style, and showing it again
  * - @ref sprite_text - Large text made of sprites
+ * - @ref flapboard - Boards of split flaps
  * - @ref ui - Menu system
  * - @ref spring - Spring physics animations
  * - @ref screen - Game screen / mode switching
@@ -69,6 +70,9 @@
 
 /* Large text made of sprites */
 #include <sprite_text.h>
+
+/* Boards of split flaps */
+#include <flapboard.h>
 
 /* Physics */
 #include <physics.h>

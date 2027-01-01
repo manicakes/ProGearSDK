@@ -31,6 +31,7 @@ C_SOURCES = src/lighting.c \
             src/hud.c \
             src/transition.c \
             src/sprite_text.c \
+            src/flapboard.c \
             src/dynlight.c \
             src/lit.c \
             src/rig.c \
