@@ -81,23 +81,23 @@ typedef struct {
 
 static struct {
     LightingLayer layers[NG_LIGHTING_MAX_LAYERS];
-    u8 dirty; /* The layers changed: CHANGED_NOW or CHANGED_FADED */
-    u8 initialized;
+    u8 dirty;       /* The layers changed: CHANGED_NOW or CHANGED_FADED */
+    u8 initialized; /* And the tables are there */
 
     u8 excluded[NG_PAL_COUNT / 8]; /* Bit per palette that lighting leaves alone */
     u8 wanted[NG_PAL_COUNT / 8];   /* Bit per palette to shadow in the next VBlank */
     u8 wanted_count;
 
     /* Palettes in use. The first three belong together by index. */
-    NGPalShadow shadows[NG_LIGHTING_MAX_PALETTES];
-    const NGColor *baked[NG_LIGHTING_MAX_PALETTES]; /* From the preset, or NULL */
+    NGPalShadow *shadows;  /* NULL if the game wants no lighting, like the other tables */
+    const NGColor **baked; /* From the preset, or NULL */
     u8 count;
     u8 next;    /* First one to show, so that all get their turn */
     u8 waiting; /* There is no room for some of the new palettes */
 
     Transform transform;
     u8 neutral;
-    ColorTables tables;
+    ColorTables *tables;
 
     NGLightingLayerHandle preset_handle; /* NG_LIGHTING_INVALID = none */
     u8 preset_gen;
@@ -111,6 +111,16 @@ static struct {
     fixed preset_position; /* In steps */
     fixed preset_speed;
 } g_lighting;
+
+void _NGLightingSystemReserve(u8 wanted) {
+    g_lighting.shadows = NULL;
+    if (!wanted)
+        return;
+    g_lighting.baked = NGArenaSystemReserve(NG_LIGHTING_MAX_PALETTES * sizeof(g_lighting.baked[0]));
+    g_lighting.tables = NGArenaSystemReserve(sizeof(ColorTables));
+    if (g_lighting.baked && g_lighting.tables)
+        g_lighting.shadows = NGArenaSystemReserve(NG_LIGHTING_MAX_PALETTES * sizeof(NGPalShadow));
+}
 
 u8 _ng_lighting_version;
 u8 _ng_lighting_new; /* There are bits in the mask below */
@@ -334,7 +344,7 @@ void NGLightingInit(void) {
 
     g_lighting.dirty = CHANGED_NOW;
     g_lighting.neutral = 1;
-    g_lighting.initialized = 1;
+    g_lighting.initialized = g_lighting.shadows != NULL;
 
     g_lighting.preset_handle = NG_LIGHTING_INVALID;
     if (g_lighting.preset_gen == 0) {
@@ -380,6 +390,10 @@ void NGLightingReset(void) {
 }
 
 NGLightingLayerHandle NGLightingPush(u8 priority) {
+    if (!g_lighting.shadows) {
+        NG_LOG("no lighting: the game has set no_lighting in NGEngineLimits");
+        return NG_LIGHTING_INVALID;
+    }
     for (u8 i = 0; i < NG_LIGHTING_MAX_LAYERS; i++) {
         LightingLayer *layer = &g_lighting.layers[i];
         if (layer->active)
@@ -664,8 +678,8 @@ static void set_transform(Transform t) {
     if (g_lighting.neutral)
         return;
 
-    u16 *red = g_lighting.tables.red;
-    u16 *green_blue = g_lighting.tables.green_blue;
+    u16 *red = g_lighting.tables->red;
+    u16 *green_blue = g_lighting.tables->green_blue;
     u16 scaled = 0;
     for (u8 pair = 16; pair > 0; pair--) {
         s16 even = (s16)(scaled >> 8);
@@ -680,7 +694,7 @@ static void set_transform(Transform t) {
         green_blue[1] = BLUE_BITS[clamp_channel((s16)(odd + t.b))];
         green_blue += 16;
     }
-    green_blue = g_lighting.tables.green_blue + 2;
+    green_blue = g_lighting.tables->green_blue + 2;
     scaled = 0;
     for (u8 v = 32; v > 0; v--) {
         *green_blue = GREEN_BITS[clamp_channel((s16)((s16)(scaled >> 8) + t.g))];
@@ -691,7 +705,7 @@ static void set_transform(Transform t) {
 
 /* About 145 cycles per color */
 static void light_colors(NGColor *dst, const NGColor *src, u16 count) {
-    const ColorTables *t = &g_lighting.tables;
+    const ColorTables *t = g_lighting.tables;
 #if defined(__m68k__) && !defined(__CPPCHECK__)
     count--;
     u16 color, bits, out;
@@ -935,7 +949,7 @@ void NGLightingRegisterPrebaked(NGLightingApplyStepFn apply_fn, NGLightingGetInf
 }
 
 NGLightingLayerHandle NGLightingPushPreset(u8 preset_id, u16 fade_frames) {
-    if (g_lighting.preset_handle != NG_LIGHTING_INVALID) {
+    if (!g_lighting.shadows || g_lighting.preset_handle != NG_LIGHTING_INVALID) {
         return NG_LIGHTING_INVALID;
     }
     const NGLightingPresetInfo *info = g_preset_info ? g_preset_info(preset_id) : NULL;

@@ -54,6 +54,8 @@ typedef struct {
                       sprite text and menu. About 150 bytes each */
     u8 frames_ahead; /**< 1 = work out each frame while the one before still waits for its VBlank.
                           See below. Takes 6660 bytes */
+    u8 no_lighting;  /**< 1 = the game uses nothing from lighting.h, which leaves it 3 KB more.
+                          dynlight.h and lit.h work, and menus do not dim what is behind them */
 } NGEngineLimits;
 
 /**

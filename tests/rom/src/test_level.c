@@ -116,5 +116,16 @@ int main(void) {
     NGEngineInitWith(&ahead);
     rt_case("one frame ahead");
     test_scene(1);
+
+    rt_case("a game without lighting");
+    u32 room = NGArenaSystemTotalFree();
+    static const NGEngineLimits no_lighting = {.frames_ahead = 1, .no_lighting = 1};
+    NGEngineInitWith(&no_lighting);
+    RT_CHECK(NGArenaSystemTotalFree() >= room + 3000);
+    RT_CHECK_EQ(NGLightingPush(NG_LIGHTING_PRIORITY_AMBIENT), NG_LIGHTING_INVALID);
+    RT_CHECK_EQ(NGLightingPushPreset(0, 0), NG_LIGHTING_INVALID);
+    NGLevelLoad(NGLEVEL_TOWN);
+    rt_frames(3);
+    RT_CHECK(shows(NGPAL_CITY_P0, NGPal_city_p0));
     rt_done();
 }

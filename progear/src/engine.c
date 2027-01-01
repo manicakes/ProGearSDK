@@ -134,6 +134,7 @@ void NGEngineInitWith(const NGEngineLimits *limits) {
     NGArenaSystemRelease();
     _NGActorSystemReserve(limit_or(limits->actors, NG_ACTOR_MAX));
     _NGGraphicSystemReserve(limit_or(limits->graphics, NG_GRAPHIC_MAX));
+    _NGLightingSystemReserve(!limits->no_lighting);
     set_ahead(limits->frames_ahead);
     NGArenaSystemInit();
     NGPalInitDefault();

@@ -149,6 +149,9 @@ takes 6.6 KB of RAM, and what a controller does is seen one frame (17 ms) later.
 the game stays the same. In a beat 'em up with four large people on a busy street it was the
 difference between one late frame in twenty and one in 300.
 
+RAM is short: 64 KB, and a quarter of that goes to these tables. A game that uses nothing from
+`lighting.h` sets `.no_lighting = 1` and has 3 KB more in `ng_arena_state`.
+
 Work that nobody misses for a moment can wait until there is time for it:
 
 ```c

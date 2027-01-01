@@ -44,6 +44,9 @@ static inline void _NGPaletteMaskSet(u8 *mask, u8 palette) {
 extern u8 _ng_lighting_new_palettes[32];
 extern u8 _ng_lighting_new;
 
+/** Reserve the tables, or none if the game wants no lighting */
+void _NGLightingSystemReserve(u8 wanted);
+
 /** Read palettes that came into use. Call in VBlank, after the palette flush. */
 void _NGLightingCapture(void);
 
